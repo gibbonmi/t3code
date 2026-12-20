@@ -3,9 +3,9 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { isElectron } from "../env";
+import { isElectron, rakazoOrigin } from "../env";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
@@ -22,6 +22,8 @@ import {
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 
+const RakazoHome = lazy(() => import("../components/RakazoHome"));
+
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
@@ -31,6 +33,13 @@ function ChatIndexRouteView() {
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
+  if (rakazoOrigin) {
+    return (
+      <Suspense fallback={null}>
+        <RakazoHome origin={rakazoOrigin} />
+      </Suspense>
+    );
+  }
   return <IndexDraftLanding />;
 }
 

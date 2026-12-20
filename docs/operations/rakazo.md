@@ -1,0 +1,38 @@
+# Run the Rakazo project view
+
+Choose **Rakazo projects** in the sidebar to see the signed-in user's default Rakazo space. T3 keeps its own providers, projects and threads. Rakazo authorizes bot and project data separately.
+
+## Use the installed desktop app
+
+Start the local Rakazo API and web app. Use a checkout that matches the installed T3 release and follow the [custom frontend guide](../user/custom-frontends.md). From the fork root run the web client alone.
+
+```sh
+RAKAZO_DESKTOP=1 VITE_RAKAZO_ORIGIN=http://127.0.0.1:5173 VITE_RAKAZO_API_ORIGIN=http://127.0.0.1:3100 T3CODE_PORT_OFFSET=0 pnpm exec vp run dev:web
+```
+
+Leave the T3 HTTP and WebSocket overrides unset. Save drafts before switching. Paste the printed Local URL into **View → Use Custom Frontend…** in T3. Choose **Trust and Use** only for a checkout you trust, including future edits. Keep Vite running. **View → Restore Bundled Frontend** switches back.
+
+Select **Rakazo projects** and sign in with a local Rakazo email and password. This development-only relay requires IPv4 loopback for both Vite and the API. It streams a fixed set of reads and handles native sign-in and sign-out without forwarding cookies. The renderer holds the session in memory while you navigate. A reload requires a new sign-in. Links to the Rakazo web app use the browser's separate login. If Projects is restricted, the authorized bot roster remains available.
+
+## Use a standalone browser
+
+1. Start Rakazo with Projects enabled for the space and user. Use a disposable development instance first. Open a repository and create a task in Rakazo.
+2. Choose the exact browser origin where this fork will run. Add that origin to the Rakazo API's `RAKAZO_EXTRA_AUTH_ORIGINS` and restart the API. Only trust an origin you control. This setting allows credentialed API requests from that origin. Remove it when the pilot ends.
+3. Open the Rakazo web app and sign in. Use the same browser profile and a same-site hostname for both apps so the session cookie can travel. For local development use 127.0.0.1 for both, with distinct ports.
+4. From the fork root, start T3 with the Rakazo web **origin**, without a path or trailing slash. Set `VITE_RAKAZO_API_ORIGIN` separately when using the Rakazo Vite development server. Its preflight response omits the credential header. For a single origin that handles credentialed requests directly, omit the API override. Use HTTPS except on loopback.
+
+```sh
+VITE_RAKAZO_ORIGIN=http://127.0.0.1:5173 VITE_RAKAZO_API_ORIGIN=http://127.0.0.1:3100 pnpm exec vp run dev
+```
+
+5. Open the local web URL the T3 development runner prints, pair with that T3 instance, and choose **Rakazo projects**. Check that the actual browser origin matches the one authorized in step 2. The runner may choose another port. Serving a built app requires setting the same variable at build time.
+
+## Verify the connection
+
+Choose a task, open it in Rakazo, and run a check there. The T3 pane should update on the project signal. When a patch is replaced, its old results stay off the replacement. Refresh reconnects the stream after an interruption. A failed read clears the old task content. If sign-in fails, verify Projects access and the selected browser profile.
+
+The workspace roster includes visible bots even when the selected project has no tasks. Select a bot to open its chat in Rakazo, or use **Open project** to start work there. The bot status covers the workspace. Task counts apply only to the selected project.
+
+The panel reads the bot roster, project lists, task lists, the selected task and the notification stream. It never copies a browser credential to the T3 server, sends a patch into a model prompt or modifies project work. The notification endpoint is shared across the space. The connector discards unrelated frames. Keep approval, recovery and branch creation in Rakazo.
+
+Unset `VITE_RAKAZO_ORIGIN` and restart or rebuild to restore the standard home screen. This leaves all tasks and threads in place.

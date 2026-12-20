@@ -99,7 +99,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { isElectron } from "../env";
+import { isElectron, rakazoOrigin } from "../env";
 import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -255,7 +255,7 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
-import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -3509,6 +3509,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
+            {rakazoOrigin && (
+              <SidebarMenuButton
+                onClick={() => {
+                  if (isMobile) setOpenMobile(false);
+                  void router.navigate({ to: "/" });
+                }}
+              >
+                <T>Rakazo projects</T>
+              </SidebarMenuButton>
+            )}
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={

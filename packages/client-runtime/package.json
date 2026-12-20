@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./rakazo": "./src/rakazo.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./navigation-entries": {
@@ -802,6 +803,7 @@
     "test": "vp test run"
   },
   "dependencies": {
+    "@orpc/client": "1.16.2",
     "@pierre/diffs": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",

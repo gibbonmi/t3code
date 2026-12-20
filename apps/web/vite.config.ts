@@ -18,6 +18,7 @@ import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { rakazoDesktopPlugin } from "./vite/rakazo";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
@@ -402,6 +403,10 @@ export default defineConfig(({ command, mode }) => {
     (command === "build" && !builtDev
       ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
       : pkg.version);
+  const desktopApi =
+    command === "serve" && host === "127.0.0.1" && process.env.RAKAZO_DESKTOP === "1"
+      ? process.env.VITE_RAKAZO_API_ORIGIN
+      : undefined;
   return {
     run: {
       tasks: {},
@@ -411,6 +416,7 @@ export default defineConfig(({ command, mode }) => {
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       desktopFrontendPlugin(),
+      desktopApi ? rakazoDesktopPlugin(desktopApi) : undefined,
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
@@ -448,6 +454,9 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     define: {
+      "import.meta.env.RAKAZO_DESKTOP_URL": JSON.stringify(
+        desktopApi ? `http://127.0.0.1:${port}/__rakazo` : "",
+      ),
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
@@ -488,6 +497,7 @@ export default defineConfig(({ command, mode }) => {
       port,
       strictPort: true,
       allowedHosts,
+      ...(desktopApi ? { cors: { preflightContinue: true } } : {}),
       // Warm the module graph before first request to avoid serial import transforms over tailnet.
       // Bundled dev ignores this; warmBundledDevPlugin handles it there.
       warmup: {
