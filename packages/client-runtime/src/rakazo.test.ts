@@ -4,7 +4,9 @@ import {
   rakazoClient,
   readProject as readRakazoProject,
   taskGroup,
+  watchProject,
   workspaceBots,
+  type RakazoState,
 } from "./rakazo.ts";
 
 it("keeps a previous pass off a repair and refuses a detail that raced the list", () => {
@@ -121,9 +123,16 @@ it("keeps the roster when Projects is disabled but never treats a lost session a
   const read = (status: 401 | 403) => {
     const client = rakazoClient("http://127.0.0.1:5173", async (input) => {
       const path = new URL(input instanceof Request ? input.url : input).pathname;
-      if (path === "/rpc/bots/list") {
+      if (path === "/rpc/spaces/list") {
         return Response.json({
-          json: [{ id: "bot", name: "Atlas", status: "idle", runErrorId: null }],
+          json: {
+            current: {
+              id: "home",
+              name: "Home",
+              bots: [{ id: "bot", name: "Atlas", status: "idle", runErrorId: null }],
+            },
+            spaces: [{ id: "home", name: "Home" }],
+          },
         });
       }
       if (path === "/rpc/devWorkspace/projects/list") {
@@ -141,7 +150,7 @@ it("keeps the roster when Projects is disabled but never treats a lost session a
       }
       throw new Error("Unexpected read");
     });
-    return readRakazoProject(client, {}, new AbortController().signal);
+    return readRakazoProject(client, { spaceId: "home" }, new AbortController().signal);
   };
   await expect(read(403)).resolves.toMatchObject({
     bots: [{ name: "Atlas" }],
@@ -157,17 +166,96 @@ it("uses native authorization only on the local desktop relay and never includes
   const web = "http://127.0.0.1:5173";
   const browser: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
-    expect(request.url).toBe(relay + "/rpc/bots/list");
+    expect(request.url).toBe(relay + "/rpc/spaces/list");
     expect(request.headers.get("authorization")).toBe("Bearer example");
+    expect(request.headers.get("x-rakazo-space-id")).toBe("work");
     expect(request.credentials).toBe("omit");
     expect(request.redirect).toBe("error");
-    return Response.json({ json: [] });
+    return Response.json({ json: {} });
   };
-  await rakazoClient(web, browser, undefined, { url: relay, token: "example" }).bots.list();
+  await rakazoClient(web, browser, undefined, { url: relay, token: "example" }).spaces.list(
+    undefined,
+    { context: { spaceId: "work" } },
+  );
   expect(() =>
     rakazoClient(web, browser, undefined, {
       url: "https://example.org/__rakazo",
       token: "example",
     }),
   ).toThrow();
+});
+
+it("acts in one workspace per watch, from the first read to the stream, and switches cleanly", async () => {
+  const workspaces = [
+    { id: "home", name: "Personal" },
+    { id: "work", name: "Personal" },
+  ];
+  const requests: Array<{ path: string; spaceId: string | null }> = [];
+  const client = rakazoClient("http://127.0.0.1:5173", async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    // Without a chosen workspace the server opens the session's own.
+    const spaceId = request.headers.get("x-rakazo-space-id");
+    requests.push({ path, spaceId });
+    const workspaceId = spaceId ?? "home";
+    switch (path) {
+      case "/rpc/spaces/list":
+        return Response.json({
+          json: {
+            current: {
+              id: workspaceId,
+              name: "Personal",
+              bots: [{ id: workspaceId + "-bot", name: "Atlas", status: "idle", runErrorId: null }],
+            },
+            spaces: workspaces,
+          },
+        });
+      case "/rpc/devWorkspace/projects/list":
+        return Response.json({
+          json: [{ id: workspaceId + "-project", name: "App", defaultBaseRef: "main" }],
+        });
+      case "/rpc/devWorkspace/tasks/list":
+        return Response.json({ json: [] });
+      case "/rpc/notifications/subscribe":
+        return new Promise((_, reject) => {
+          request.signal.addEventListener("abort", () => reject(request.signal.reason));
+        });
+      default:
+        throw new Error("Unexpected read " + path);
+    }
+  });
+  async function watch(selection: { spaceId?: string }) {
+    const ready = Promise.withResolvers<Extract<RakazoState, { kind: "ready" }>>();
+    const published: RakazoState[] = [];
+    const stop = watchProject(client, selection, (state) => {
+      published.push(state);
+      if (state.kind === "ready") ready.resolve(state);
+    });
+    return { stop, published, data: (await ready.promise).data };
+  }
+
+  const home = await watch({});
+  expect(home.data).toMatchObject({
+    workspace: { id: "home", name: "Personal" },
+    workspaces,
+    bots: [{ id: "home-bot" }],
+    project: { id: "home-project" },
+  });
+  expect(requests[0]).toEqual({ path: "/rpc/spaces/list", spaceId: null });
+  expect(requests.slice(1).every((request) => request.spaceId === "home")).toBe(true);
+  expect(requests.map((request) => request.path)).toContain("/rpc/notifications/subscribe");
+
+  home.stop();
+  const switchedAt = requests.length;
+  const work = await watch({ spaceId: "work" });
+  expect(work.data).toMatchObject({
+    workspace: { id: "work" },
+    bots: [{ id: "work-bot" }],
+    project: { id: "work-project" },
+  });
+  const afterSwitch = requests.slice(switchedAt);
+  expect(afterSwitch.map((request) => request.path)).toContain("/rpc/notifications/subscribe");
+  expect(afterSwitch.every((request) => request.spaceId === "work")).toBe(true);
+  expect(home.published.map((state) => state.kind)).toEqual(["ready"]);
+  work.stop();
 });

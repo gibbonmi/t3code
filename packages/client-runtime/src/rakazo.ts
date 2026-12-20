@@ -95,10 +95,32 @@ const Detail = Schema.Struct({
 const decodeDetail = Schema.decodeUnknownSync(Detail);
 const decodeProjects = Schema.decodeUnknownSync(Schema.Array(Project));
 const decodeTasks = Schema.decodeUnknownSync(Schema.Array(Task));
+const Workspace = Schema.Struct({ id: Schema.String, name: Schema.String });
+// Rakazo calls a workspace a Space. `current` is the one the request acted in, with its roster.
+const decodeNavigation = Schema.decodeUnknownSync(
+  Schema.Struct({
+    current: Schema.Struct({ ...Workspace.fields, bots: Schema.Unknown }),
+    spaces: Schema.Array(Workspace),
+  }),
+);
+const isSignIn = Schema.is(
+  Schema.Struct({
+    token: Schema.NonEmptyString,
+    user: Schema.Struct({ email: Schema.String }),
+  }),
+);
+
+/** The native session and the account it belongs to, from Rakazo's email sign-in reply. */
+export function desktopSession(reply: unknown) {
+  return isSignIn(reply) ? { token: reply.token, email: reply.user.email } : null;
+}
+
 export type RakazoTask = typeof Task.Type;
-type Read<Input, Output = unknown> = Client<Record<never, never>, Input, Output, unknown>;
+/** null only asks which workspace the session opens. */
+type WorkspaceContext = { spaceId: string | null };
+type Read<Input, Output = unknown> = Client<WorkspaceContext, Input, Output, unknown>;
 type Router = {
-  bots: { list: Read<undefined> };
+  spaces: { list: Read<undefined> };
   devWorkspace: {
     projects: { list: Read<Record<never, never>> };
     tasks: { list: Read<{ projectId: string }>; get: Read<{ taskId: string }> };
@@ -136,9 +158,12 @@ export function rakazoClient(
       throw new Error("Expected the local desktop relay");
   }
   return createORPCClient<Router>(
-    new RPCLink({
+    new RPCLink<WorkspaceContext>({
       url: desktop ? desktop.url + "/rpc" : new URL("/rpc", url),
-      headers: desktop ? { Authorization: `Bearer ${desktop.token}` } : {},
+      headers: ({ context }) => ({
+        ...(desktop ? { Authorization: `Bearer ${desktop.token}` } : {}),
+        ...(context.spaceId === null ? {} : { "x-rakazo-space-id": context.spaceId }),
+      }),
       fetch: (request, init, options) =>
         requestFromBrowser(request, {
           ...init,
@@ -212,14 +237,19 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
   } as const;
 }
 
-export type RakazoSelection = { projectId?: string; taskId?: string };
+export type RakazoSelection = { spaceId?: string; projectId?: string; taskId?: string };
 
-export async function readProject(client: Router, selection: RakazoSelection, signal: AbortSignal) {
+export async function readProject(
+  client: Router,
+  selection: RakazoSelection & { spaceId: string },
+  signal: AbortSignal,
+) {
+  const options = { signal, context: { spaceId: selection.spaceId } };
   const api = client.devWorkspace;
-  const [bots, accessibleProjects] = await Promise.all([
-    client.bots.list(undefined, { signal }).then(workspaceBots),
+  const [navigation, accessibleProjects] = await Promise.all([
+    client.spaces.list(undefined, options).then(decodeNavigation),
     api.projects
-      .list({}, { signal })
+      .list({}, options)
       .then(decodeProjects)
       .catch((error: unknown) => {
         // Projects is an optional lab. A viewer can still have access to the bot roster.
@@ -233,16 +263,18 @@ export async function readProject(client: Router, selection: RakazoSelection, si
       ? projects[0]
       : projects.find((p) => p.id === selection.projectId);
   const tasks = project
-    ? decodeTasks(await api.tasks.list({ projectId: project.id }, { signal })).filter(
+    ? decodeTasks(await api.tasks.list({ projectId: project.id }, options)).filter(
         (t) => t.projectId === project.id,
       )
     : [];
   const task = tasks.find((t) => t.id === selection.taskId);
   const evidence = task
-    ? currentEvidence(task, await api.tasks.get({ taskId: task.id }, { signal }))
+    ? currentEvidence(task, await api.tasks.get({ taskId: task.id }, options))
     : null;
   return {
-    bots,
+    workspace: { id: navigation.current.id, name: navigation.current.name },
+    workspaces: navigation.spaces,
+    bots: workspaceBots(navigation.current.bots),
     projects,
     projectAccessDenied: accessibleProjects === null,
     project,
@@ -259,13 +291,11 @@ export type RakazoState =
 
 export function watchProject(
   client: Router,
-  selection: RakazoSelection,
+  chosen: RakazoSelection,
   publish: (state: RakazoState) => void,
 ) {
   const controller = new AbortController();
   const { signal } = controller;
-  let reading = false;
-  let dirty = false;
   function fail(error: unknown) {
     if (signal.aborted) return;
     controller.abort();
@@ -273,38 +303,52 @@ export function watchProject(
       kind: error instanceof ORPCError && [401, 403].includes(error.status) ? "denied" : "offline",
     });
   }
-  async function refresh() {
-    dirty = true;
-    if (reading || signal.aborted) return;
-    reading = true;
-    try {
-      while (dirty && !signal.aborted) {
-        dirty = false;
-        const data = await readProject(client, selection, signal);
-        if (signal.aborted) return;
-        if (selection.projectId === undefined && data.project)
-          selection = { projectId: data.project.id };
-        if (!dirty) publish({ kind: "ready", data });
+  // Settle the workspace before any other call, so every read and the stream act in the same one.
+  async function start() {
+    const spaceId =
+      chosen.spaceId ??
+      decodeNavigation(await client.spaces.list(undefined, { signal, context: { spaceId: null } }))
+        .current.id;
+    let selection = { ...chosen, spaceId };
+    let reading = false;
+    let dirty = false;
+    async function refresh() {
+      dirty = true;
+      if (reading || signal.aborted) return;
+      reading = true;
+      try {
+        while (dirty && !signal.aborted) {
+          dirty = false;
+          const data = await readProject(client, selection, signal);
+          if (signal.aborted) return;
+          if (selection.projectId === undefined && data.project)
+            selection = { spaceId, projectId: data.project.id };
+          if (!dirty) publish({ kind: "ready", data });
+        }
+      } catch (error) {
+        fail(error);
+      } finally {
+        reading = false;
       }
-    } catch (error) {
-      fail(error);
-    } finally {
-      reading = false;
     }
-  }
-  async function follow() {
-    const stream = await client.notifications.subscribe(undefined, { signal });
-    if (signal.aborted) return;
-    // Cover writes between the initial read and establishing the subscription.
-    void refresh();
-    for await (const frame of stream) {
+    async function follow() {
+      const stream = await client.notifications.subscribe(undefined, {
+        signal,
+        context: { spaceId },
+      });
       if (signal.aborted) return;
-      if (frame.type === "projects" || frame.type === "runs" || frame.type === "roster")
-        void refresh();
+      // Cover writes between the initial read and establishing the subscription.
+      void refresh();
+      for await (const frame of stream) {
+        if (signal.aborted) return;
+        if (frame.type === "projects" || frame.type === "runs" || frame.type === "roster")
+          void refresh();
+      }
+      fail(null);
     }
-    fail(null);
+    void follow().catch(fail);
+    void refresh();
   }
-  void follow().catch(fail);
-  void refresh();
+  void start().catch(fail);
   return () => controller.abort();
 }

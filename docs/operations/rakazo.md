@@ -1,6 +1,6 @@
 # Run the Rakazo project view
 
-Choose **Rakazo projects** in the sidebar to see the signed-in user's default Rakazo space. T3 keeps its own providers, projects and threads. Rakazo authorizes bot and project data separately.
+Choose **Rakazo projects** in the sidebar to see one Rakazo workspace (a Rakazo Space). The header names it and opens the account's other workspaces. On desktop that menu also shows the signed-in email. T3 keeps its own providers, projects and threads. Rakazo authorizes bot and project data separately.
 
 ## Use the installed desktop app
 
@@ -31,8 +31,8 @@ VITE_RAKAZO_ORIGIN=http://127.0.0.1:5173 VITE_RAKAZO_API_ORIGIN=http://127.0.0.1
 
 Choose a task, open it in Rakazo, and run a check there. The T3 pane should update on the project signal. When a patch is replaced, its old results stay off the replacement. Refresh reconnects the stream after an interruption. A failed read clears the old task content. If sign-in fails, verify Projects access and the selected browser profile.
 
-The workspace roster includes visible bots even when the selected project has no tasks. Select a bot to open its chat in Rakazo, or use **Open project** to start work there. The bot status covers the workspace. Task counts apply only to the selected project.
+The workspace roster includes visible bots even when the selected project has no tasks. Select a bot to open its chat in Rakazo, or use **Open project** to start work there. The bot status covers the workspace. Task counts apply only to the selected project. Every read and the notification stream name the chosen workspace with `x-rakazo-space-id`. If its membership ends, the panel returns to the session's own workspace. Links open the Rakazo web app in the browser's own workspace selection, which T3 does not set.
 
-The panel reads the bot roster, project lists, task lists, the selected task and the notification stream. It never copies a browser credential to the T3 server, sends a patch into a model prompt or modifies project work. The notification endpoint is shared across the space. The connector discards unrelated frames. Keep approval, recovery and branch creation in Rakazo.
+The panel reads the workspace list with its bot roster, project lists, task lists, the selected task and the notification stream. It never copies a browser credential to the T3 server, sends a patch into a model prompt or modifies project work. The notification endpoint is shared across the space. The connector discards unrelated frames. Keep approval, recovery and branch creation in Rakazo.
 
 Unset `VITE_RAKAZO_ORIGIN` and restart or rebuild to restore the standard home screen. This leaves all tasks and threads in place.

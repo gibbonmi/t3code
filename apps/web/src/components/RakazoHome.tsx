@@ -1,4 +1,5 @@
 import {
+  desktopSession,
   rakazoClient,
   taskGroup,
   watchProject,
@@ -6,7 +7,7 @@ import {
   type RakazoState,
 } from "@t3tools/client-runtime/rakazo";
 import { T, useGT } from "gt-react";
-import { ArrowUpRightIcon, GitBranchIcon, LayersIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronsUpDownIcon, GitBranchIcon, LayersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { rakazoDesktopUrl } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -14,6 +15,15 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 import { Input } from "./ui/input";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "./ui/menu";
 import { SidebarInset } from "./ui/sidebar";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 
@@ -46,10 +56,18 @@ function useLabels(): Record<string, string> {
   };
 }
 
-// Retain the native session across route changes, never across renderer reloads.
-let desktopToken: string | undefined;
+type DesktopSession = NonNullable<ReturnType<typeof desktopSession>>;
 
-function DesktopSignIn({ url, onSignedIn }: { url: string; onSignedIn: (token: string) => void }) {
+// Retain the native session across route changes, never across renderer reloads.
+let signedInSession: DesktopSession | undefined;
+
+function DesktopSignIn({
+  url,
+  onSignedIn,
+}: {
+  url: string;
+  onSignedIn: (session: DesktopSession) => void;
+}) {
   const [status, setStatus] = useState<"idle" | "busy" | "denied" | "offline">("idle");
   async function signIn(form: HTMLFormElement) {
     const data = new FormData(form);
@@ -67,18 +85,12 @@ function DesktopSignIn({ url, onSignedIn }: { url: string; onSignedIn: (token: s
         setStatus(result.status >= 500 ? "offline" : "denied");
         return;
       }
-      const body: unknown = await result.json();
-      if (
-        !body ||
-        typeof body !== "object" ||
-        !("token" in body) ||
-        typeof body.token !== "string" ||
-        !body.token
-      ) {
+      const session = desktopSession(await result.json());
+      if (!session) {
         setStatus("denied");
         return;
       }
-      if (form.isConnected) onSignedIn(body.token);
+      if (form.isConnected) onSignedIn(session);
     } catch {
       setStatus("offline");
     }
@@ -136,19 +148,26 @@ export default function RakazoHome({ origin }: { origin: string }) {
   const [state, setState] = useState<RakazoState>({ kind: "loading" });
   const [selection, select] = useState<RakazoSelection>({});
   const [query, setQuery] = useState("");
-  const [client, setClient] = useState(() => makeClient(origin, desktopToken));
+  const [session, setSession] = useState(signedInSession);
+  const [client, setClient] = useState(() => makeClient(origin, signedInSession?.token));
   const signedIn = Boolean(rakazoDesktopUrl && client);
-  function connect(token?: string) {
-    desktopToken = token;
+  function connect(next?: DesktopSession) {
+    signedInSession = next;
+    setSession(next);
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
-    setClient(() => makeClient(origin, token));
+    setClient(() => makeClient(origin, next?.token));
     setState({ kind: "loading" });
     setQuery("");
     select({});
   }
+  function openWorkspace(spaceId: string) {
+    setState({ kind: "loading" });
+    setQuery("");
+    select({ spaceId });
+  }
   function signOut() {
-    if (!rakazoDesktopUrl || !desktopToken) return;
-    const token = desktopToken;
+    if (!rakazoDesktopUrl || !session) return;
+    const { token } = session;
     connect();
     const failed = () => {
       toastManager.add({
@@ -173,8 +192,15 @@ export default function RakazoHome({ origin }: { origin: string }) {
   useEffect(() => {
     if (!client) return;
     const stop = watchProject(client, selection, (next) => {
+      if (next.kind === "denied" && selection.spaceId !== undefined) {
+        // Membership of a chosen workspace can end while the session lives on.
+        setState({ kind: "loading" });
+        select({});
+        return;
+      }
       if (next.kind === "denied" && rakazoDesktopUrl) {
-        desktopToken = undefined;
+        signedInSession = undefined;
+        setSession(undefined);
         setClient(null);
       }
       setState(next);
@@ -219,6 +245,33 @@ export default function RakazoHome({ origin }: { origin: string }) {
         <h1 className="font-medium text-sm">
           <T>Rakazo projects</T>
         </h1>
+        {data && (
+          <Menu>
+            <MenuTrigger render={<Button variant="ghost" size="sm" className="min-w-0" />}>
+              <span className="text-muted-foreground">
+                <T>Workspace</T>
+              </span>
+              <span className="truncate">{data.workspace.name}</span>
+              <ChevronsUpDownIcon className="text-muted-foreground" />
+            </MenuTrigger>
+            <MenuPopup align="start">
+              <MenuGroup>
+                {session && (
+                  <MenuGroupLabel>
+                    <span className="block truncate">{session.email}</span>
+                  </MenuGroupLabel>
+                )}
+                <MenuRadioGroup value={data.workspace.id} onValueChange={openWorkspace}>
+                  {data.workspaces.map((workspace) => (
+                    <MenuRadioItem key={workspace.id} value={workspace.id}>
+                      <span className="truncate">{workspace.name}</span>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+            </MenuPopup>
+          </Menu>
+        )}
         <div className="ms-auto flex gap-2">
           {signedIn && (
             <Button variant="ghost" size="sm" onClick={signOut}>
@@ -264,7 +317,7 @@ export default function RakazoHome({ origin }: { origin: string }) {
                       if (projectId) {
                         setQuery("");
                         setState({ kind: "loading" });
-                        select({ projectId });
+                        select({ spaceId: data.workspace.id, projectId });
                       }
                     }}
                   >
@@ -397,7 +450,13 @@ export default function RakazoHome({ origin }: { origin: string }) {
                               key={row.id}
                               type="button"
                               aria-pressed={selection.taskId === row.id}
-                              onClick={() => select({ projectId: project.id, taskId: row.id })}
+                              onClick={() =>
+                                select({
+                                  spaceId: data.workspace.id,
+                                  projectId: project.id,
+                                  taskId: row.id,
+                                })
+                              }
                               className={
                                 group === "attention"
                                   ? "grid w-full gap-1 px-3 py-2 text-start hover:bg-accent/50 aria-pressed:bg-accent border-s-2 border-s-transparent aria-pressed:border-s-primary"
@@ -433,7 +492,9 @@ export default function RakazoHome({ origin }: { origin: string }) {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => select({ projectId: project.id })}
+                        onClick={() =>
+                          select({ spaceId: data.workspace.id, projectId: project.id })
+                        }
                       >
                         <T>Overview</T>
                       </Button>

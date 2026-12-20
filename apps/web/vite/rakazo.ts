@@ -5,11 +5,11 @@ import type { Plugin } from "vite-plus";
 const paths = new Set([
   "/api/auth/sign-in/email",
   "/api/auth/sign-out",
-  "/rpc/bots/list",
   "/rpc/devWorkspace/projects/list",
   "/rpc/devWorkspace/tasks/list",
   "/rpc/devWorkspace/tasks/get",
   "/rpc/notifications/subscribe",
+  "/rpc/spaces/list",
 ]);
 
 // The desktop renderer has its own origin and no Rakazo browser cookies.
@@ -35,7 +35,10 @@ export function rakazoDesktopPlugin(api: string): Plugin {
         res.setHeader("Cache-Control", "no-store, no-transform");
         res.setHeader("Access-Control-Allow-Origin", "t3code://app");
         res.setHeader("Access-Control-Allow-Methods", "POST");
-        res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Last-Event-ID");
+        res.setHeader(
+          "Access-Control-Allow-Headers",
+          "Authorization, Content-Type, Last-Event-ID, X-Rakazo-Space-Id",
+        );
         if (req.method === "OPTIONS") {
           res.writeHead(204).end();
           return;
@@ -44,6 +47,7 @@ export function rakazoDesktopPlugin(api: string): Plugin {
           res.writeHead(400).end();
           return;
         }
+        const workspaceId = req.headers["x-rakazo-space-id"];
         const upstream = NodeHttp.request(
           target,
           {
@@ -52,6 +56,7 @@ export function rakazoDesktopPlugin(api: string): Plugin {
             headers: {
               "content-type": "application/json",
               ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}),
+              ...(typeof workspaceId === "string" ? { "x-rakazo-space-id": workspaceId } : {}),
             },
           },
           (reply) => {
