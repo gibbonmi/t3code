@@ -23166,5 +23166,16 @@
   "cf725cd13ea3d8fb": "No patch yet",
   "e5641be847382f0f": "Revision",
   "69febed171c016a1": "No checks yet",
-  "5506405ae00cbae4": "Only whitespace was checked."
+  "5506405ae00cbae4": "Only whitespace was checked.",
+  "ebf5870c309a261e": ["Rakazo denied access to ", ["repository"]],
+  "6b0c0736b08ad075": ["Restored ", ["project"]],
+  "6ce3ded0b01964ac": ["Imported ", ["project"]],
+  "41f1bd2938b8e6d1": "Rakazo didn't answer. A retry won't add a second project.",
+  "56f4f924244d623a": "No task starts.",
+  "2fafcb0f60e12c13": "Restoring…",
+  "ae941769cc6d8b56": "Restore project",
+  "9c745ae944bdb641": "Import project",
+  "4e15e440ba9dc3f5": "Repositories",
+  "1f239fecd60de520": "Restore…",
+  "9c0f379c2345a2b0": "Import…"
 }

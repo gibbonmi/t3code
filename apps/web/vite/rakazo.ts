@@ -5,7 +5,9 @@ import type { Plugin } from "vite-plus";
 const paths = new Set([
   "/api/auth/sign-in/email",
   "/api/auth/sign-out",
+  "/rpc/devWorkspace/capabilities",
   "/rpc/devWorkspace/projects/list",
+  "/rpc/devWorkspace/projects/create",
   "/rpc/devWorkspace/tasks/list",
   "/rpc/devWorkspace/tasks/get",
   "/rpc/notifications/subscribe",
@@ -14,6 +16,7 @@ const paths = new Set([
 
 // The desktop renderer has its own origin and no Rakazo browser cookies.
 // Relay only explicit native requests. Neither direction forwards cookies.
+// The one write, creating a project, must name its workspace instead of the session's default.
 export function rakazoDesktopPlugin(api: string): Plugin {
   const target = new URL(api);
   if (target.origin !== api || target.protocol !== "http:" || target.hostname !== "127.0.0.1") {
@@ -48,6 +51,13 @@ export function rakazoDesktopPlugin(api: string): Plugin {
           return;
         }
         const workspaceId = req.headers["x-rakazo-space-id"];
+        if (
+          req.url === "/rpc/devWorkspace/projects/create" &&
+          (typeof workspaceId !== "string" || !workspaceId.trim())
+        ) {
+          res.writeHead(403).end();
+          return;
+        }
         const upstream = NodeHttp.request(
           target,
           {

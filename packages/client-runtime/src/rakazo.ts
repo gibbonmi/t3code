@@ -37,8 +37,12 @@ export function workspaceBots(raw: unknown) {
 
 const Project = Schema.Struct({
   id: Schema.String,
+  spaceId: Schema.String,
   name: Schema.String,
+  repositoryKey: Schema.String,
   defaultBaseRef: Schema.String,
+  defaultBaseCommit: Schema.String,
+  archivedAt: Schema.NullOr(Schema.String),
 });
 const Task = Schema.Struct({
   id: Schema.String,
@@ -93,7 +97,19 @@ const Detail = Schema.Struct({
   ),
 });
 const decodeDetail = Schema.decodeUnknownSync(Detail);
+const decodeProject = Schema.decodeUnknownSync(Project);
 const decodeProjects = Schema.decodeUnknownSync(Schema.Array(Project));
+const decodeCapabilities = Schema.decodeUnknownSync(
+  Schema.Struct({
+    authorizedRepositories: Schema.Array(
+      Schema.Struct({
+        repositoryKey: Schema.String,
+        displayName: Schema.String,
+        defaultBaseRef: Schema.String,
+      }),
+    ),
+  }),
+);
 const decodeTasks = Schema.decodeUnknownSync(Schema.Array(Task));
 const Workspace = Schema.Struct({ id: Schema.String, name: Schema.String });
 // Rakazo calls a workspace a Space. `current` is the one the request acted in, with its roster.
@@ -116,16 +132,28 @@ export function desktopSession(reply: unknown) {
 }
 
 export type RakazoTask = typeof Task.Type;
+export type RakazoProject = typeof Project.Type;
+/** An authorized repository with no open project in the workspace. An archived one keeps its saved name and pinned base. */
+export type AvailableRepository = {
+  repositoryKey: string;
+  name: string;
+  defaultBaseRef: string;
+  archived: { defaultBaseCommit: string } | null;
+};
 /** null only asks which workspace the session opens. */
 type WorkspaceContext = { spaceId: string | null };
-type Read<Input, Output = unknown> = Client<WorkspaceContext, Input, Output, unknown>;
+type Call<Input, Output = unknown> = Client<WorkspaceContext, Input, Output, unknown>;
 type Router = {
-  spaces: { list: Read<undefined> };
+  spaces: { list: Call<undefined> };
   devWorkspace: {
-    projects: { list: Read<Record<never, never>> };
-    tasks: { list: Read<{ projectId: string }>; get: Read<{ taskId: string }> };
+    capabilities: Call<undefined>;
+    projects: {
+      list: Call<{ includeArchived: true }>;
+      create: Call<{ repositoryKey: string; name: string; defaultBaseRef: string }>;
+    };
+    tasks: { list: Call<{ projectId: string }>; get: Call<{ taskId: string }> };
   };
-  notifications: { subscribe: Read<undefined, AsyncIterable<{ type: string }>> };
+  notifications: { subscribe: Call<undefined, AsyncIterable<{ type: string }>> };
 };
 
 function checkedOrigin(origin: string) {
@@ -239,25 +267,60 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
 
 export type RakazoSelection = { spaceId?: string; projectId?: string; taskId?: string };
 
+// Projects is an optional lab. A viewer can still have access to the bot roster.
+function projectsRefused(error: unknown): null {
+  if (error instanceof ORPCError && error.status === 403) return null;
+  throw error;
+}
+
+function readAuthorizedRepositories(client: Router, spaceId: string, signal: AbortSignal) {
+  return client.devWorkspace
+    .capabilities(undefined, { signal, context: { spaceId } })
+    .then((raw) => decodeCapabilities(raw).authorizedRepositories, projectsRefused);
+}
+
 export async function readProject(
   client: Router,
   selection: RakazoSelection & { spaceId: string },
   signal: AbortSignal,
+  authorized = readAuthorizedRepositories(client, selection.spaceId, signal),
 ) {
   const options = { signal, context: { spaceId: selection.spaceId } };
   const api = client.devWorkspace;
-  const [navigation, accessibleProjects] = await Promise.all([
+  const [navigation, savedProjects, authorizedRepositories] = await Promise.all([
     client.spaces.list(undefined, options).then(decodeNavigation),
     api.projects
-      .list({}, options)
+      .list({ includeArchived: true }, options)
       .then(decodeProjects)
-      .catch((error: unknown) => {
-        // Projects is an optional lab. A viewer can still have access to the bot roster.
-        if (error instanceof ORPCError && error.status === 403) return null;
-        throw error;
-      }),
+      .catch(projectsRefused),
+    authorized,
   ]);
-  const projects = accessibleProjects ?? [];
+  if (navigation.current.id !== selection.spaceId)
+    throw new Error("Rakazo answered for another workspace");
+  const projects = savedProjects?.filter((p) => p.archivedAt === null) ?? [];
+  const availableRepositories = savedProjects
+    ? (authorizedRepositories ?? []).flatMap((repository): AvailableRepository[] => {
+        const saved = savedProjects.find((p) => p.repositoryKey === repository.repositoryKey);
+        if (!saved)
+          return [
+            {
+              repositoryKey: repository.repositoryKey,
+              name: repository.displayName,
+              defaultBaseRef: repository.defaultBaseRef,
+              archived: null,
+            },
+          ];
+        if (saved.archivedAt === null) return [];
+        return [
+          {
+            repositoryKey: saved.repositoryKey,
+            name: saved.name,
+            defaultBaseRef: saved.defaultBaseRef,
+            archived: { defaultBaseCommit: saved.defaultBaseCommit },
+          },
+        ];
+      })
+    : [];
   const project =
     selection.projectId === undefined
       ? projects[0]
@@ -276,13 +339,50 @@ export async function readProject(
     workspaces: navigation.spaces,
     bots: workspaceBots(navigation.current.bots),
     projects,
-    projectAccessDenied: accessibleProjects === null,
+    projectAccessDenied: savedProjects === null,
+    availableRepositories,
     project,
     tasks,
     task,
     evidence,
     requestedId: selection.taskId,
   };
+}
+
+/**
+ * Saves one authorized repository as a project of this workspace and starts nothing.
+ * Rakazo keeps one project per repository, so a retry returns the project an unanswered
+ * request saved, and an archived project comes back at its original pinned base.
+ */
+export async function importRepository(
+  client: Router,
+  spaceId: string,
+  repository: AvailableRepository,
+  signal: AbortSignal,
+) {
+  let reply: unknown;
+  try {
+    reply = await client.devWorkspace.projects.create(
+      {
+        repositoryKey: repository.repositoryKey,
+        name: repository.name,
+        defaultBaseRef: repository.defaultBaseRef,
+      },
+      { signal, context: { spaceId } },
+    );
+  } catch (error) {
+    if (error instanceof ORPCError && (error.status === 401 || error.status === 403))
+      return { kind: "refused" } as const;
+    throw error;
+  }
+  const project = decodeProject(reply);
+  if (
+    project.spaceId !== spaceId ||
+    project.repositoryKey !== repository.repositoryKey ||
+    project.archivedAt !== null
+  )
+    throw new Error("Rakazo saved a different project");
+  return { kind: "saved", project } as const;
 }
 
 export type RakazoState =
@@ -310,6 +410,8 @@ export function watchProject(
       decodeNavigation(await client.spaces.list(undefined, { signal, context: { spaceId: null } }))
         .current.id;
     let selection = { ...chosen, spaceId };
+    // Listing repositories inspects each checkout, so only a projects signal asks again.
+    let authorized: ReturnType<typeof readAuthorizedRepositories> | undefined;
     let reading = false;
     let dirty = false;
     async function refresh() {
@@ -319,7 +421,8 @@ export function watchProject(
       try {
         while (dirty && !signal.aborted) {
           dirty = false;
-          const data = await readProject(client, selection, signal);
+          authorized ??= readAuthorizedRepositories(client, spaceId, signal);
+          const data = await readProject(client, selection, signal, authorized);
           if (signal.aborted) return;
           if (selection.projectId === undefined && data.project)
             selection = { spaceId, projectId: data.project.id };
@@ -341,6 +444,7 @@ export function watchProject(
       void refresh();
       for await (const frame of stream) {
         if (signal.aborted) return;
+        if (frame.type === "projects") authorized = undefined;
         if (frame.type === "projects" || frame.type === "runs" || frame.type === "roster")
           void refresh();
       }

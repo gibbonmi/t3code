@@ -23536,5 +23536,16 @@
   "cf725cd13ea3d8fb": "Noch kein Patch",
   "e5641be847382f0f": "Revision",
   "69febed171c016a1": "Noch keine Prüfungen",
-  "5506405ae00cbae4": "Nur Leerraum wurde geprüft."
+  "5506405ae00cbae4": "Nur Leerraum wurde geprüft.",
+  "ebf5870c309a261e": ["Rakazo hat den Zugriff auf ", ["repository"], " verweigert"],
+  "6b0c0736b08ad075": [["project"], " wiederhergestellt"],
+  "6ce3ded0b01964ac": [["project"], " importiert"],
+  "41f1bd2938b8e6d1": "Rakazo hat nicht geantwortet. Ein erneuter Versuch legt kein zweites Projekt an.",
+  "56f4f924244d623a": "Es wird keine Aufgabe gestartet.",
+  "2fafcb0f60e12c13": "Wird wiederhergestellt…",
+  "ae941769cc6d8b56": "Projekt wiederherstellen",
+  "9c745ae944bdb641": "Projekt importieren",
+  "4e15e440ba9dc3f5": "Repositorys",
+  "1f239fecd60de520": "Wiederherstellen…",
+  "9c0f379c2345a2b0": "Importieren…"
 }

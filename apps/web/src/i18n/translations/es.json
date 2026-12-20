@@ -23466,5 +23466,16 @@
   "cf725cd13ea3d8fb": "Aún no hay parche",
   "e5641be847382f0f": "Revisión",
   "69febed171c016a1": "Aún no hay comprobaciones",
-  "5506405ae00cbae4": "Solo se comprobaron los espacios en blanco."
+  "5506405ae00cbae4": "Solo se comprobaron los espacios en blanco.",
+  "ebf5870c309a261e": ["Rakazo denegó el acceso a ", ["repository"]],
+  "6b0c0736b08ad075": ["Se restauró ", ["project"]],
+  "6ce3ded0b01964ac": ["Se importó ", ["project"]],
+  "41f1bd2938b8e6d1": "Rakazo no respondió. Reintentar no añadirá un segundo proyecto.",
+  "56f4f924244d623a": "No se inicia ninguna tarea.",
+  "2fafcb0f60e12c13": "Restaurando…",
+  "ae941769cc6d8b56": "Restaurar proyecto",
+  "9c745ae944bdb641": "Importar proyecto",
+  "4e15e440ba9dc3f5": "Repositorios",
+  "1f239fecd60de520": "Restaurar…",
+  "9c0f379c2345a2b0": "Importar…"
 }

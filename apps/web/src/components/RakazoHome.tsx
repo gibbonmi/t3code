@@ -1,15 +1,26 @@
 import {
   desktopSession,
+  importRepository,
   rakazoClient,
   taskGroup,
   watchProject,
+  type AvailableRepository,
   type RakazoSelection,
   type RakazoState,
 } from "@t3tools/client-runtime/rakazo";
 import { T, useGT } from "gt-react";
-import { ArrowUpRightIcon, ChevronsUpDownIcon, GitBranchIcon, LayersIcon } from "lucide-react";
-import { useEffect, useState } from "react";
-import { rakazoDesktopUrl } from "../env";
+import {
+  ArchiveRestoreIcon,
+  ArrowUpRightIcon,
+  ChevronsUpDownIcon,
+  CircleAlertIcon,
+  GitBranchIcon,
+  GitCommitHorizontalIcon,
+  LayersIcon,
+  PlusIcon,
+} from "lucide-react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { isElectron, rakazoDesktopUrl } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
@@ -26,6 +37,7 @@ import {
 } from "./ui/menu";
 import { SidebarInset } from "./ui/sidebar";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+import { Spinner } from "./ui/spinner";
 
 function useLabels(): Record<string, string> {
   const gt = useGT();
@@ -57,6 +69,121 @@ function useLabels(): Record<string, string> {
 }
 
 type DesktopSession = NonNullable<ReturnType<typeof desktopSession>>;
+
+function focusOnMount(element: HTMLElement | null) {
+  element?.focus();
+}
+
+function BaseRef({ branch, commit }: { branch: string; commit?: string | undefined }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 font-mono text-muted-foreground text-xs">
+      <span className="flex min-w-0 items-center gap-1 wrap-anywhere">
+        <GitBranchIcon className="size-3 shrink-0" />
+        {branch}
+      </span>
+      {commit && (
+        <span className="flex items-center gap-1">
+          <GitCommitHorizontalIcon className="size-3 shrink-0" />
+          {commit.slice(0, 7)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The row turns into the one change an import makes: a project in this workspace. */
+function ImportReview({
+  labelId,
+  workspace,
+  account,
+  repository,
+  status,
+  onCancel,
+  onConfirm,
+}: {
+  labelId: string;
+  workspace: string;
+  account: string | undefined;
+  repository: AvailableRepository;
+  status: "open" | "sending" | "failed";
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const sending = status === "sending";
+  const restore = repository.archived !== null;
+  return (
+    <div
+      role="group"
+      tabIndex={-1}
+      ref={focusOnMount}
+      aria-labelledby={`${labelId}-project ${labelId}-workspace`}
+      aria-busy={sending}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || sending) return;
+        event.stopPropagation();
+        onCancel();
+      }}
+      className="grid gap-2 bg-accent/40 px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <p id={`${labelId}-workspace`} className="wrap-anywhere text-muted-foreground text-xs">
+        <span className="font-medium text-foreground">{workspace}</span>
+        {account && ` · ${account}`}
+      </p>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-diff-addition px-2 py-1.5 text-sm">
+        {restore ? (
+          <ArchiveRestoreIcon className="size-3.5 shrink-0 text-success-foreground" />
+        ) : (
+          <PlusIcon className="size-3.5 shrink-0 text-success-foreground" />
+        )}
+        <span className="text-muted-foreground">
+          <T>Project</T>
+        </span>
+        <span id={`${labelId}-project`} className="wrap-anywhere font-medium">
+          {repository.name}
+        </span>
+        <BaseRef
+          branch={repository.defaultBaseRef}
+          commit={repository.archived?.defaultBaseCommit}
+        />
+      </p>
+      {status === "failed" && (
+        <p role="alert" className="flex items-start gap-1.5 text-destructive-foreground text-sm">
+          <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+          <T>Rakazo didn't answer. A retry won't add a second project.</T>
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <span className="me-auto text-muted-foreground text-xs">
+          <T>No task starts.</T>
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-disabled={sending || undefined}
+          onClick={() => {
+            if (!sending) onCancel();
+          }}
+        >
+          <T>Cancel</T>
+        </Button>
+        <Button size="sm" aria-disabled={sending || undefined} onClick={onConfirm}>
+          {sending ? (
+            <>
+              <Spinner />
+              {restore ? <T>Restoring…</T> : <T>Importing…</T>}
+            </>
+          ) : status === "failed" ? (
+            <T>Try again</T>
+          ) : restore ? (
+            <T>Restore project</T>
+          ) : (
+            <T>Import project</T>
+          )}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 // Retain the native session across route changes, never across renderer reloads.
 let signedInSession: DesktopSession | undefined;
@@ -150,8 +277,27 @@ export default function RakazoHome({ origin }: { origin: string }) {
   const [query, setQuery] = useState("");
   const [session, setSession] = useState(signedInSession);
   const [client, setClient] = useState(() => makeClient(origin, signedInSession?.token));
+  // One import at a time, bound to the workspace it was reviewed in.
+  const [review, setReview] = useState<{
+    spaceId: string;
+    repositoryKey: string;
+    status: "open" | "sending" | "failed";
+  } | null>(null);
+  const pendingImport = useRef<AbortController | null>(null);
+  const [focusAfter, setFocusAfter] = useState<
+    { repositoryKey: string } | { projectId: string } | null
+  >(null);
+  const reviewLabelId = useId();
   const signedIn = Boolean(rakazoDesktopUrl && client);
+  function dropImport() {
+    pendingImport.current?.abort();
+    pendingImport.current = null;
+    setReview(null);
+    setFocusAfter(null);
+  }
+  const dropStaleImport = useEffectEvent(dropImport);
   function connect(next?: DesktopSession) {
+    dropImport();
     signedInSession = next;
     setSession(next);
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
@@ -161,6 +307,7 @@ export default function RakazoHome({ origin }: { origin: string }) {
     select({});
   }
   function openWorkspace(spaceId: string) {
+    dropImport();
     setState({ kind: "loading" });
     setQuery("");
     select({ spaceId });
@@ -187,11 +334,52 @@ export default function RakazoHome({ origin }: { origin: string }) {
     }, failed);
   }
   const retry = () => select((previous) => ({ ...previous }));
+  function confirmImport(spaceId: string, repository: AvailableRepository) {
+    if (!client || pendingImport.current) return;
+    const run = new AbortController();
+    pendingImport.current = run;
+    const { repositoryKey } = repository;
+    setReview({ spaceId, repositoryKey, status: "sending" });
+    void importRepository(client, spaceId, repository, run.signal).then(
+      (outcome) => {
+        if (pendingImport.current !== run) return;
+        pendingImport.current = null;
+        setReview(null);
+        if (outcome.kind === "refused") {
+          toastManager.add({
+            type: "warning",
+            title: gt`Rakazo denied access to ${{ repository: repository.name }}`,
+          });
+          setFocusAfter({ repositoryKey });
+          retry();
+          return;
+        }
+        const { project } = outcome;
+        toastManager.add({
+          type: "success",
+          title: repository.archived
+            ? gt`Restored ${{ project: project.name }}`
+            : gt`Imported ${{ project: project.name }}`,
+        });
+        setFocusAfter({ projectId: project.id });
+        setQuery("");
+        setState({ kind: "loading" });
+        select({ spaceId, projectId: project.id });
+      },
+      () => {
+        if (pendingImport.current !== run) return;
+        pendingImport.current = null;
+        setReview({ spaceId, repositoryKey, status: "failed" });
+      },
+    );
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
   useEffect(() => {
     if (!client) return;
     const stop = watchProject(client, selection, (next) => {
+      // A late import reply belongs to access that has just ended.
+      if (next.kind === "denied") dropStaleImport();
       if (next.kind === "denied" && selection.spaceId !== undefined) {
         // Membership of a chosen workspace can end while the session lives on.
         setState({ kind: "loading" });
@@ -234,13 +422,17 @@ export default function RakazoHome({ origin }: { origin: string }) {
   const hidden = tasks.filter(
     (row) => taskGroup(row) === "attention" && !matches.includes(row),
   ).length;
+  const activeReview = review && review.spaceId === data?.workspace.id ? review : null;
+  const focusProjectId = focusAfter && "projectId" in focusAfter ? focusAfter.projectId : null;
+  const focusRepositoryKey =
+    focusAfter && "repositoryKey" in focusAfter ? focusAfter.repositoryKey : null;
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, gt`Rakazo projects`)}
       role="main"
       className="h-dvh min-h-0 overflow-hidden"
     >
-      <WorkspacePageHeader>
+      <WorkspacePageHeader electron={isElectron}>
         <LayersIcon className="size-4 text-primary" />
         <h1 className="font-medium text-sm">
           <T>Rakazo projects</T>
@@ -321,7 +513,10 @@ export default function RakazoHome({ origin }: { origin: string }) {
                       }
                     }}
                   >
-                    <SelectTrigger aria-label={gt`Project`}>
+                    <SelectTrigger
+                      aria-label={gt`Project`}
+                      autoFocus={project !== undefined && project.id === focusProjectId}
+                    >
                       <SelectValue placeholder={gt`Project`} />
                     </SelectTrigger>
                     <SelectPopup>
@@ -336,10 +531,7 @@ export default function RakazoHome({ origin }: { origin: string }) {
               )}
               {project && (
                 <>
-                  <span className="flex items-center gap-1 font-mono text-muted-foreground text-xs">
-                    <GitBranchIcon className="size-3" />
-                    {project.defaultBaseRef}
-                  </span>
+                  <BaseRef branch={project.defaultBaseRef} commit={project.defaultBaseCommit} />
                   <span className="text-muted-foreground text-sm">
                     <T>Tasks</T> {tasks.length}
                   </span>
@@ -406,18 +598,77 @@ export default function RakazoHome({ origin }: { origin: string }) {
                 </div>
               </section>
             )}
+            {data.availableRepositories.length > 0 && (
+              <section className="my-5 space-y-2">
+                <h2 className="flex items-center gap-2 font-medium text-sm">
+                  <T>Repositories</T>
+                  <span className="text-muted-foreground">{data.availableRepositories.length}</span>
+                </h2>
+                <ul className="divide-y overflow-hidden rounded-xl border">
+                  {data.availableRepositories.map((repository) => (
+                    <li key={repository.repositoryKey}>
+                      {activeReview?.repositoryKey === repository.repositoryKey ? (
+                        <ImportReview
+                          labelId={reviewLabelId}
+                          workspace={data.workspace.name}
+                          account={session?.email}
+                          repository={repository}
+                          status={activeReview.status}
+                          onCancel={() => {
+                            setReview(null);
+                            setFocusAfter({ repositoryKey: repository.repositoryKey });
+                          }}
+                          onConfirm={() => confirmImport(data.workspace.id, repository)}
+                        />
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                          <span className="wrap-anywhere font-medium text-sm">
+                            {repository.name}
+                          </span>
+                          <BaseRef branch={repository.defaultBaseRef} />
+                          <span className="ms-auto flex items-center gap-3 text-muted-foreground text-xs">
+                            {repository.archived && labels.archived}
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              autoFocus={repository.repositoryKey === focusRepositoryKey}
+                              disabled={activeReview?.status === "sending"}
+                              onClick={() => {
+                                setFocusAfter(null);
+                                setReview({
+                                  spaceId: data.workspace.id,
+                                  repositoryKey: repository.repositoryKey,
+                                  status: "open",
+                                });
+                              }}
+                            >
+                              {repository.archived ? <T>Restore…</T> : <T>Import…</T>}
+                              <span className="sr-only"> {repository.name}</span>
+                            </Button>
+                          </span>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {term && !roster.length && !tasks.length ? (
               <p className="py-6 text-muted-foreground text-sm">
                 <T>No matching bots</T>
               </p>
             ) : !project ? (
-              <p className="border-t py-4 text-muted-foreground text-sm">
-                {data.projectAccessDenied ? (
+              data.projectAccessDenied ? (
+                <p className="border-t py-4 text-muted-foreground text-sm">
                   <T>This account has no project access in this workspace.</T>
-                ) : (
-                  <T>No project available</T>
-                )}
-              </p>
+                </p>
+              ) : (
+                !data.availableRepositories.length && (
+                  <p className="border-t py-4 text-muted-foreground text-sm">
+                    <T>No project available</T>
+                  </p>
+                )
+              )
             ) : !tasks.length ? (
               <div className="mt-4 rounded-xl border border-dashed p-6 text-center text-muted-foreground text-sm">
                 <T>No project tasks yet</T>

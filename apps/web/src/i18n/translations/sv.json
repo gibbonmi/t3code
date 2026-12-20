@@ -23307,5 +23307,16 @@
   "cf725cd13ea3d8fb": "Ingen patch än",
   "e5641be847382f0f": "Version",
   "69febed171c016a1": "Inga kontroller än",
-  "5506405ae00cbae4": "Endast blanktecken kontrollerades."
+  "5506405ae00cbae4": "Endast blanktecken kontrollerades.",
+  "ebf5870c309a261e": ["Rakazo nekade åtkomst till ", ["repository"]],
+  "6b0c0736b08ad075": [["project"], " återställt"],
+  "6ce3ded0b01964ac": [["project"], " importerat"],
+  "41f1bd2938b8e6d1": "Rakazo svarade inte. Ett nytt försök lägger inte till ett andra projekt.",
+  "56f4f924244d623a": "Ingen uppgift startas.",
+  "2fafcb0f60e12c13": "Återställer…",
+  "ae941769cc6d8b56": "Återställ projekt",
+  "9c745ae944bdb641": "Importera projekt",
+  "4e15e440ba9dc3f5": "Repon",
+  "1f239fecd60de520": "Återställ…",
+  "9c0f379c2345a2b0": "Importera…"
 }
