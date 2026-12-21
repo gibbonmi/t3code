@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePrimarySettings } from "../hooks/useSettings";
 import { randomUUID } from "../lib/utils";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
-import { liveT3Models, type T3Catalog } from "./RakazoAsk.logic";
+import { liveT3Models, modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { offeredModel, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
@@ -68,6 +68,7 @@ export function RakazoAsk({
   t3Models,
   onCreated,
   onDenied,
+  onUnavailable,
 }: {
   client: NonNullable<ReturnType<typeof rakazoClient>>;
   origin: string;
@@ -78,6 +79,8 @@ export function RakazoAsk({
   t3Models: T3Catalog;
   onCreated: (taskId: string) => void;
   onDenied: () => void;
+  /** Rakazo dropped the picked model since this page read its connection. */
+  onUnavailable: () => void;
 }) {
   const gt = useGT();
   const draftKey = workspace.id + "\n" + project.id;
@@ -123,6 +126,7 @@ export function RakazoAsk({
         provider: choice.provider,
         modelId: choice.modelId,
         thinkingLevel: choice.thinkingLevel,
+        followBot: choice.followBot,
       },
     };
     const previous = unanswered.get(draftKey);
@@ -134,13 +138,22 @@ export function RakazoAsk({
     const run = new AbortController();
     sending.current = run;
     setStatus({ kind: "sending" });
-    const outcome = await askBot(client, request, clientNonce, run.signal).catch(
+    const outcome = await askBot(client, request, clientNonce, t3Models, run.signal).catch(
       () => ({ kind: "failed" }) as const,
     );
     if (run.signal.aborted) return;
     sending.current = null;
     if (outcome.kind === "failed") {
       setStatus({ kind: "failed" });
+      return;
+    }
+    if (outcome.kind === "unavailable") {
+      // Nothing was sent. The new read names the model as unavailable until another is picked.
+      setStatus({
+        kind: "rejected",
+        message: gt`Rakazo no longer offers ${{ model: modelName(t3Models, choice) }}.`,
+      });
+      onUnavailable();
       return;
     }
     unanswered.delete(draftKey);
@@ -292,6 +305,7 @@ export function RakazoAsk({
             const next = { ...picked, [bot.id]: pick };
             pickedModels.set(draftKey, next);
             setPicked(next);
+            if (status.kind === "rejected") setStatus({ kind: "idle" });
           }}
         />
         <Button type="submit" size="sm" className="ms-auto" aria-disabled={!ready || undefined}>

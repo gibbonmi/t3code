@@ -580,6 +580,8 @@ it("keeps the task's real model on screen when a switch fails or Rakazo dropped 
     .toHaveTextContent("Rakazo no longer offers GPT-5.5 · Codex · Medium.");
   await expect.element(nextModel).toHaveAccessibleName(onOpus);
   await expect.element(screen.getByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  // The retry button left with its offer, so focus is on the picker it retried.
+  await expect.element(nextModel).toHaveFocus();
   expect(rakazo.writes.map(({ path }) => path)).toEqual([
     "/rpc/devWorkspace/tasks/create",
     "/rpc/devWorkspace/tasks/update",
@@ -623,10 +625,11 @@ it("offers a bot's own model from another provider, and lets a task go back to f
   });
 });
 
-it("names a bot's model T3 can't run now and asks nothing until another is picked", async () => {
+it("names a model T3 or Rakazo can't run now and asks nothing until another is picked", async () => {
+  const connections = [{ ...t3CodeConnection }];
   const rakazo = serveRakazo({
     projectIn: ["home"],
-    connections: [t3CodeConnection],
+    connections,
     botModel: { provider: "openai-compatible", modelId: "claudeAgent/retired" },
   });
   await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
@@ -636,11 +639,28 @@ it("names a bot's model T3 can't run now and asks nothing until another is picke
     .toHaveAccessibleName("Model for Chief: retired · Claude (Unavailable)");
   await screen.getByRole("textbox", { name: "Ask Chief" }).fill("Fix the clock");
   await screen.getByRole("button", { name: "Ask Chief" }).click({ force: true });
-  await askModel.click();
-  await page.getByPlaceholder("Search models...").fill("opus");
-  await userEvent.keyboard("{Enter}");
-  await userEvent.keyboard("{Escape}");
+  const pick = async (model: string) => {
+    await askModel.click();
+    await page.getByPlaceholder("Search models...").fill(model);
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Escape}");
+  };
+  await pick("gpt");
   expect(rakazo.writes).toEqual([]);
+
+  // Rakazo turned the model off since this page read the connection, so asking creates nothing.
+  connections[0] = { ...t3CodeConnection, enabledModelIds: [opus] };
+  await screen.getByRole("button", { name: "Ask Chief" }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Rakazo no longer offers GPT-5.5 · Codex · Medium.");
+  await expect
+    .element(askModel)
+    .toHaveAccessibleName("Model for Chief: GPT-5.5 · Codex · Medium (Unavailable)");
+  expect(rakazo.writes).toEqual([]);
+
+  await pick("opus");
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Ask Chief" }).click();
   await expect.poll(() => rakazo.writes.length).toBe(1);
   expect(rakazo.writes[0]?.input).toMatchObject({ modelId: opus, thinkingLevel: "xhigh" });

@@ -1002,6 +1002,7 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     loseNextReply: false,
     runs: null as { provider: string; modelId: string } | null,
     refuse: null as { status: number; code: string; message: string } | null,
+    connections: [] as unknown[],
   };
   const detailOf = (id: string, input: Record<string, unknown>) => ({
     ...planRow,
@@ -1018,13 +1019,16 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
     const body = (await request.json()) as { json: Record<string, unknown> };
-    sent.push({ path, spaceId: request.headers.get("x-rakazo-space-id"), input: body.json });
+    if (path !== "/rpc/models/credentials")
+      sent.push({ path, spaceId: request.headers.get("x-rakazo-space-id"), input: body.json });
     if (server.refuse)
       return Response.json(
         { json: { defined: false, ...server.refuse } },
         { status: server.refuse.status },
       );
     switch (path) {
+      case "/rpc/models/credentials":
+        return Response.json({ json: server.connections });
       case "/rpc/devWorkspace/tasks/create": {
         const nonce = String(body.json.clientNonce);
         const id = server.tasks.get(nonce) ?? `task-${server.tasks.size + 1}`;
@@ -1067,12 +1071,21 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     projectId: "project",
     botId: "chief",
     prompt: "Fix the clock\n\nIt drifts by a minute.",
-    model: { provider: "openai-compatible", modelId: "claude-opus-4-5", thinkingLevel: "high" },
+    model: {
+      provider: "openai-compatible",
+      modelId: "claude-opus-4-5",
+      thinkingLevel: "high",
+      followBot: true,
+    },
+  };
+  const live = {
+    models: [{ modelId: "claudeAgent/opus", label: "Opus", levels: ["high", "xhigh"] as const }],
+    instanceIds: ["claudeAgent"],
   };
 
   server.loseNextReply = true;
-  await expect(askBot(client, ask, "t3:first", signal)).rejects.toThrow();
-  await expect(askBot(client, ask, "t3:first", signal)).resolves.toEqual({
+  await expect(askBot(client, ask, "t3:first", live, signal)).rejects.toThrow();
+  await expect(askBot(client, ask, "t3:first", live, signal)).resolves.toEqual({
     kind: "created",
     taskId: "task-1",
     substitute: null,
@@ -1093,8 +1106,30 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     },
   });
   server.runs = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
-  await expect(askBot(client, ask, "t3:second", signal)).resolves.toMatchObject({
+  await expect(askBot(client, ask, "t3:second", live, signal)).resolves.toMatchObject({
     substitute: server.runs,
+  });
+
+  // Rakazo turned a T3 model off since the page read its connection, so nothing is created.
+  const onT3 = {
+    ...ask,
+    model: { ...ask.model, modelId: "claudeAgent/opus", thinkingLevel: "xhigh", followBot: false },
+  };
+  const created = sent.length;
+  await expect(askBot(client, onT3, "t3:stale", live, signal)).resolves.toEqual({
+    kind: "unavailable",
+  });
+  expect(sent).toHaveLength(created);
+  server.connections = [
+    {
+      provider: "openai-compatible",
+      label: "T3 Code",
+      enabledModelIds: ["claudeAgent/opus"],
+      modelSettings: { "claudeAgent/opus": { reasoning: true, thinkingLevel: "xhigh" } },
+    },
+  ];
+  await expect(askBot(client, onT3, "t3:stale", live, signal)).resolves.toMatchObject({
+    kind: "created",
   });
 
   const approval: PlanApproval = {
@@ -1168,7 +1203,7 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     message: "Approval targets plan v3, but current plan is v4.",
   });
   server.refuse = { status: 403, code: "FORBIDDEN", message: "Not authorized" };
-  await expect(askBot(client, ask, "t3:third", signal)).resolves.toEqual({ kind: "refused" });
+  await expect(askBot(client, ask, "t3:third", live, signal)).resolves.toEqual({ kind: "refused" });
   await expect(acceptChange(client, "work", target, "accept:2", signal)).resolves.toEqual({
     kind: "refused",
   });

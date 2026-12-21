@@ -387,6 +387,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   } | null>(null);
   // The last pick made while another is being saved. It is sent once that one is answered.
   const queuedPick = useRef<TaskModelPick | null>(null);
+  const nextTurnControl = useRef<HTMLSpanElement>(null);
   const warnOfSubstitute = useSubstituteWarning(t3Models);
   const pendingWrite = useRef<AbortController | null>(null);
   const [focusAfter, setFocusAfter] = useState<
@@ -831,6 +832,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                   select({ spaceId: data.workspace.id, projectId: project.id, taskId });
                 }}
                 onDenied={retry}
+                onUnavailable={retry}
               />
             )}
             {roster.length > 0 && (
@@ -1103,7 +1105,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                           </span>
                           <span className="wrap-anywhere">{task.bot.name}</span>
                           {nextModel && task.phase !== "archived" && (
-                            <span className="ms-auto flex min-w-0 items-center gap-1.5 text-xs">
+                            <span
+                              ref={nextTurnControl}
+                              className="ms-auto flex min-w-0 items-center gap-1.5 text-xs"
+                            >
                               <T>Next turn</T>
                               {taskOffer.models.length > 0 ||
                               (taskOffer.botDefault &&
@@ -1145,9 +1150,16 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             writing={writing}
                             idle={null}
                             busy={null}
-                            onPress={() =>
-                              switchModel(data.workspace.id, task.id, switchFailure.pick, taskOffer)
-                            }
+                            onPress={() => {
+                              // This button leaves with its alert, so focus goes to the picker it retried.
+                              nextTurnControl.current?.querySelector("button")?.focus();
+                              void switchModel(
+                                data.workspace.id,
+                                task.id,
+                                switchFailure.pick,
+                                taskOffer,
+                              );
+                            }}
                           />
                         )}
                         {evidence &&

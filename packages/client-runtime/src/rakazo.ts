@@ -792,7 +792,7 @@ export function t3CodeModels<BotModel extends ModelRef>(
 const TITLE_LENGTH = 80;
 
 /** Rakazo's own title rule: the prompt's first line, cut at a word near 80 characters. */
-export function taskTitle(prompt: string) {
+function taskTitle(prompt: string) {
   const [line = ""] = prompt.trim().split("\n");
   const characters = Array.from(line.trim());
   if (characters.length <= TITLE_LENGTH) return characters.join("");
@@ -812,12 +812,32 @@ function refusal(error: unknown) {
   throw error;
 }
 
+/** `followBot` picks the bot's own model: cleared on a task, and named outright on a new one. */
+export type TaskModelPick = TaskModel & { followBot: boolean };
+
+/**
+ * Whether Rakazo still offers a T3 model at this effort. Rakazo saves any id it is given, so each
+ * write reads the connection again first and never sends a model or effort it dropped.
+ */
+async function stillOffered(
+  client: Router,
+  spaceId: string,
+  model: TaskModelPick,
+  live: LiveT3,
+  signal: AbortSignal,
+) {
+  if (model.followBot) return true;
+  const connections = await readModelConnections(client, spaceId, signal);
+  const choice = t3CodeModels(connections, live, model).botChoice;
+  return choice !== null && effortFor(choice, model.thinkingLevel) === model.thinkingLevel;
+}
+
 export type AskRequest = {
   spaceId: string;
   projectId: string;
   botId: string;
   prompt: string;
-  model: TaskModel;
+  model: TaskModelPick;
 };
 
 /**
@@ -828,11 +848,14 @@ export async function askBot(
   client: Router,
   request: AskRequest,
   clientNonce: string,
+  live: LiveT3,
   signal: AbortSignal,
 ) {
   const { spaceId, projectId, botId, prompt, model } = request;
   let reply: unknown;
   try {
+    if (!(await stillOffered(client, spaceId, model, live, signal)))
+      return { kind: "unavailable" } as const;
     reply = await client.devWorkspace.tasks.create(
       {
         projectId,
@@ -860,19 +883,13 @@ function substituteFor(model: ModelRef, { effectiveModel: runs }: Detail) {
   return runs.provider === model.provider && runs.modelId === model.modelId ? null : runs;
 }
 
-/** `followBot` clears the task's own model and effort, so it runs on its bot's again. */
-export type TaskModelPick = TaskModel & { followBot: boolean };
-
 /** Whether a task whose own choice is `own` already runs this pick, so sending it changes nothing. */
 export function savesPick(own: TaskModel | null, pick: TaskModelPick) {
   if (pick.followBot) return own === null;
   return sameModel(own, pick) && own?.thinkingLevel === pick.thinkingLevel;
 }
 
-/**
- * Saves the model and effort of a task's next turn and starts nothing. Rakazo saves any id it is
- * given, so the connection is read again first and a model or effort it dropped is never sent.
- */
+/** Saves the model and effort of a task's next turn and starts nothing. */
 export async function setTaskModel(
   client: Router,
   { spaceId, taskId }: { spaceId: string; taskId: string },
@@ -890,12 +907,8 @@ export async function setTaskModel(
       };
   let reply: unknown;
   try {
-    if (!model.followBot) {
-      const connections = await readModelConnections(client, spaceId, signal);
-      const choice = t3CodeModels(connections, live, model).botChoice;
-      if (!choice || effortFor(choice, model.thinkingLevel) !== model.thinkingLevel)
-        return { kind: "unavailable" } as const;
-    }
+    if (!(await stillOffered(client, spaceId, model, live, signal)))
+      return { kind: "unavailable" } as const;
     reply = await client.devWorkspace.tasks.update({ taskId, ...saved }, options);
   } catch (error) {
     return refusal(error);

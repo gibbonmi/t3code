@@ -185,9 +185,12 @@ export function RakazoModelPicker({
         ? botDefault
         : (offer.models.find((item) => item.modelId === picked?.modelId) ?? null);
     if (!next || sameModel(next, current)) return;
-    // An effort left at its model's default is not a wish, so the next model uses its own.
+    // An effort left at its model's default is not a wish, and one on a model no longer offered
+    // can't be told from a default, so the next model uses its own.
     const wished =
-      choice && current?.thinkingLevel === choice.defaultLevel ? null : value?.thinkingLevel;
+      !current || (choice && current.thinkingLevel === choice.defaultLevel)
+        ? null
+        : value?.thinkingLevel;
     const pick = offeredModel(offer, { ...next, thinkingLevel: wished ?? null });
     if (pick) onPick(pick);
   }
