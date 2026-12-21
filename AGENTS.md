@@ -113,6 +113,19 @@ Most code changes do not need an internal documentation change. Agents can read 
 - Do not commit implementation plans, research notes, or agent scratch files (keep temporary material outside the worktree).
 - Track active maintainer work in its GitHub issue or project item; external proposals belong in Ideas discussions. A merged PR is the implementation record.
 
+## Rakazo integration roadmap
+
+Before planning or implementing changes related to Rakazo,
+persistent teammates, task orchestration, attention management,
+or cross-project workflows, read [the roadmap](docs/rakazo-roadmap.md).
+
+Check the current decision and relevant milestone against the
+actual implementation before proposing changes.
+
+Prefer existing upstream capabilities. Preserve native T3 behavior.
+Update the roadmap when evidence changes a product or architectural
+decision. Keep routine implementation progress in its originating task.
+
 ## Where code lives
 
 - `apps/server` - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing. Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md`.
