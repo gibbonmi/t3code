@@ -27,6 +27,54 @@ VITE_RAKAZO_ORIGIN=http://127.0.0.1:5173 VITE_RAKAZO_API_ORIGIN=http://127.0.0.1
 
 5. Open the local web URL the T3 development runner prints, pair with that T3 instance, and choose **Rakazo projects**. Check that the actual browser origin matches the one authorized in step 2. The runner may choose another port. Serving a built app requires setting the same variable at build time.
 
+## Let Rakazo bots run T3's Claude models
+
+T3 can serve its Claude models to a local Rakazo at `http://127.0.0.1:11439/v1`. No other process is needed. The gateway is off until the environment sets `RAKAZO_MODEL_GATEWAY=1`. It needs Linux, macOS or WSL.
+
+1. Create the gateway key once. Skip this step if the file exists.
+
+```sh
+(umask 077; set -C; mkdir -p ~/.local/state/rakazo && openssl rand -hex 32 > ~/.local/state/rakazo/t3-model-key)
+```
+
+2. Stop any other process that holds port 11439, such as the earlier model companion.
+3. Start one host with `RAKAZO_MODEL_GATEWAY=1`:
+   - With the installed desktop app and a custom frontend, add the variable to the `dev:web` command above. That host also needs `RAKAZO_DESKTOP=1`.
+   - With a T3 server built from this fork, set the variable for the server or for the desktop app that starts it.
+4. Look for `Rakazo model gateway: ready at http://127.0.0.1:11439/v1` in the log. If the gateway cannot start, the log says why and T3 keeps running without it.
+5. In Rakazo, open **Settings → Models** and add an **OpenAI-compatible** connection named **T3 Code**. Use that address, the **Chat Completions** protocol and the contents of the key file. The Rakazo API and worker also need a `RAKAZO_MODEL_ENDPOINT_GRANTS` entry for the account, the Space and the address.
+
+The gateway starts and stops with its host. A Vite restart cancels the turns in progress. The gateway reads the key when it starts, so restart the host after you replace the key.
+
+### Which models it serves
+
+The gateway reads T3's own provider list and settings for every request. A change in T3 applies to the next request. There is no separate list to maintain.
+
+- It serves only Claude, because Claude Code can run with no tools. Codex and Antigravity always give the model tools of their own, which Rakazo cannot see or approve. No other provider has been checked.
+- It serves an instance that T3 shows as enabled, installed, signed in and ready. It leaves out the models hidden in T3.
+- It refuses an instance that sets environment variables or launch arguments, or that uses a Claude home other than the one T3 signed in from.
+- `GET /v1/models` logs the models it serves and the reason for each instance it skips. A request for a model it does not serve gets the reason in the 404 response.
+
+The `dev:web` host reads the files that the installed T3 server saves under `~/.t3`. It sees a provider's state as T3 last saved it.
+
+### Which effort a turn uses
+
+A request can name `reasoning_effort` as `low`, `medium`, `high`, `xhigh` or `max`. The gateway passes that level to Claude Code. It answers 400 with the accepted levels when the model does not offer the requested one. It never substitutes another level.
+
+A request without a level uses the first of these that applies:
+
+1. `xhigh` on an Opus model that offers it.
+2. The level saved with T3's default model, when the request names that instance and model.
+3. The model's default level in T3.
+
+Rakazo sends its own thinking level once the connection has reasoning on. A bot without a chosen level then sends `medium`, on Opus too.
+
+### Limits
+
+- Each request is one new Claude Code process with no tools, settings, hooks, MCP servers or saved session. Rakazo runs every tool and asks for every approval.
+- The gateway accepts text and tool calls, up to 8 MiB for each request, with four turns at once and ten minutes for each turn. It refuses images.
+- It listens on IPv4 loopback, needs the key on every request and refuses browser requests. Anyone who has the key can use your Claude quota.
+
 ## Import a repository
 
 **Repositories** lists each repository the Rakazo server authorizes for the workspace that has no open project there, with its branch. **Import…** opens the change in place: the workspace, the desktop account and the project with its branch. **Cancel** or Escape changes nothing. **Import project** saves it and opens it. Rakazo pins the branch head at that moment, and the project shows that commit next to its branch. Importing starts no task and assigns no bot.
