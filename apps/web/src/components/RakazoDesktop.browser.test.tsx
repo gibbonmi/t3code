@@ -12,9 +12,17 @@ it("restores the desktop session offline, forgets it on sign-out and saves a new
     relayUrl: "http://127.0.0.1:5174/__rakazo",
   };
   const otherConnections = { ...EMPTY_CONNECTION_CATALOG_DOCUMENT, pinnedEnvironmentIds: ["work"] };
+  const resumeKey = "t3code:rakazo:resume";
+  localStorage.setItem(resumeKey, JSON.stringify("first-login"));
+  let writable = true;
   let catalog = JSON.stringify({
     ...otherConnections,
-    rakazoSession: { ...scope, token: "saved-session", email: "person@example.com" },
+    rakazoSession: {
+      ...scope,
+      resumeId: "first-login",
+      token: "saved-session",
+      email: "person@example.com",
+    },
   });
   using _bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "linux",
@@ -25,6 +33,7 @@ it("restores the desktop session offline, forgets it on sign-out and saves a new
     getLocalEnvironmentBootstraps: () => [],
     getConnectionCatalog: async () => catalog,
     setConnectionCatalog: async (value: string) => {
+      if (!writable) return false;
       catalog = value;
       return true;
     },
@@ -61,8 +70,18 @@ it("restores the desktop session offline, forgets it on sign-out and saves a new
   await screen.getByRole("button", { name: "Sign in to Rakazo" }).click();
   await expect.element(offline).toBeVisible();
   expect(authorizations.at(-1)).toBe("Bearer new-session");
+  const resumeId = JSON.parse(localStorage.getItem(resumeKey) ?? "null");
+  expect(resumeId).toBeTypeOf("string");
+  expect(resumeId).not.toBe("first-login");
   expect(JSON.parse(catalog)).toEqual({
     ...otherConnections,
-    rakazoSession: { ...scope, token: "new-session", email: "other@example.com" },
+    rakazoSession: { ...scope, resumeId, token: "new-session", email: "other@example.com" },
   });
+  writable = false;
+  await sessionButton.click();
+  await expect.element(screen.getByLabelText("Email")).toBeVisible();
+  expect(localStorage.getItem(resumeKey)).toBeNull();
+  await screen.unmount();
+  await using reopened = await render(<RakazoHome origin={origin} t3Models={models} />);
+  await expect.element(reopened.getByLabelText("Email")).toBeVisible();
 });
