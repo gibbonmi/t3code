@@ -1,14 +1,30 @@
 import { expect, it } from "vite-plus/test";
 import {
+  acceptChange,
+  approvePlan,
+  askBot,
   currentEvidence,
   importRepository,
   rakazoClient,
   readProject as readRakazoProject,
+  t3CodeModels,
   taskGroup,
   watchProject,
   workspaceBots,
+  type PlanApproval,
   type RakazoState,
 } from "./rakazo.ts";
+
+/** What a task detail carries besides the row, for a task nothing is blocking. */
+const detailFields = {
+  spaceId: "home",
+  threadId: "thread",
+  interruptionReason: null,
+  effectiveModel: { provider: null, modelId: null },
+  reconciliation: { driftDetected: false, interrupted: false },
+  grants: [],
+};
+const unaccepted = { changedFiles: [], acceptedRef: null, acceptedCommit: null, acceptedAt: null };
 
 it("keeps a previous pass off a repair and refuses a detail that raced the list", () => {
   const row = {
@@ -33,6 +49,7 @@ it("keeps a previous pass off a repair and refuses a detail that raced the list"
   };
   const detail = {
     ...row,
+    ...detailFields,
     plans: [],
     activeCandidate: {
       id: "repair",
@@ -40,6 +57,7 @@ it("keeps a previous pass off a repair and refuses a detail that raced the list"
       workspaceGeneration: 2,
       sequence: 2,
       patchText: "patch",
+      ...unaccepted,
     },
     checks: [
       { ...receipt, candidateId: "old" },
@@ -92,9 +110,9 @@ it("only shows the current plan on the same task and worktree before a patch exi
     { ...plan, workspaceGeneration: 1 },
     { ...plan, status: "invalidated" },
   ];
-  const detail = { ...row, activeCandidate: null, checks: [], plans: stale };
-  expect(currentEvidence(row, detail)).toEqual({ kind: "empty" });
-  expect(currentEvidence(row, { ...detail, plans: [...stale, plan] })).toEqual({
+  const detail = { ...row, ...detailFields, activeCandidate: null, checks: [], plans: stale };
+  expect(currentEvidence(row, detail)).toEqual({ kind: "empty", interruptionReason: null });
+  expect(currentEvidence(row, { ...detail, plans: [...stale, plan] })).toMatchObject({
     kind: "plan",
     plan,
   });
@@ -116,7 +134,7 @@ it("keeps unassigned bots visible and separates current work from old errors", (
     { ...idle, id: "4", status: "leased", runErrorId: "previous" },
     { ...idle, id: "5", status: "new-state" },
   ]);
-  expect(bots[0]).toEqual({ id: "1", name: "Atlas", state: "idle" });
+  expect(bots[0]).toEqual({ id: "1", name: "Atlas", state: "idle", archived: false, model: null });
   expect(bots.map((bot) => bot.state)).toEqual(["idle", "asking", "failed", "working", "unknown"]);
 });
 
@@ -136,7 +154,11 @@ it("keeps the roster when Projects is disabled but never treats a lost session a
           },
         });
       }
-      if (path === "/rpc/devWorkspace/projects/list" || path === "/rpc/devWorkspace/capabilities") {
+      if (
+        path === "/rpc/devWorkspace/projects/list" ||
+        path === "/rpc/devWorkspace/capabilities" ||
+        path === "/rpc/models/credentials"
+      ) {
         return Response.json(
           {
             json: {
@@ -229,6 +251,7 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
           ],
         });
       case "/rpc/devWorkspace/tasks/list":
+      case "/rpc/models/credentials":
         return Response.json({ json: [] });
       case "/rpc/notifications/subscribe":
         return new Promise((_, reject) => {
@@ -375,6 +398,7 @@ function fakeRakazo({ honorsWorkspace = true } = {}) {
         return Response.json({ json: project });
       }
       case "/rpc/devWorkspace/tasks/list":
+      case "/rpc/models/credentials":
         return Response.json({ json: [] });
       default:
         throw new Error("Unexpected request " + path);
@@ -461,4 +485,318 @@ it("refuses a revoked repository and anything Rakazo answers for another workspa
   await expect(ignoresWorkspace.read("work")).rejects.toThrow();
   const [other] = (await ignoresWorkspace.read("home")).availableRepositories;
   await expect(importRepository(ignoresWorkspace.client, "work", other!, signal)).rejects.toThrow();
+});
+
+const planRow = {
+  id: "task",
+  projectId: "project",
+  title: "Fix the clock",
+  phase: "plan_ready",
+  bot: { id: "chief", name: "Chief" },
+  workspaceGeneration: 2,
+  activePlanVersion: 3,
+  activeCandidateId: null,
+};
+const draftPlan = {
+  taskId: "task",
+  version: 3,
+  workspaceGeneration: 2,
+  status: "draft",
+  summary: "Round to minutes",
+  planSteps: [{ id: "1", title: "Edit" }],
+  writeScope: ["src/time.mjs"],
+  namedChecks: ["unit"],
+};
+
+it("approves exactly the reviewed plan under Rakazo's keys and offers nothing once it moves on", () => {
+  const detail = {
+    ...planRow,
+    ...detailFields,
+    activeCandidate: null,
+    checks: [],
+    plans: [draftPlan],
+  };
+  const approvalOf = (changes: object, phase = planRow.phase) => {
+    const evidence = currentEvidence({ ...planRow, phase }, { ...detail, phase, ...changes });
+    return evidence.kind === "plan" ? evidence.approval : "no plan";
+  };
+  const grant = (operation: string, status: string) => ({
+    planVersion: 3,
+    workspaceGeneration: 2,
+    operation,
+    status,
+  });
+  expect(approvalOf({})).toEqual({
+    taskId: "task",
+    threadId: "thread",
+    planVersion: 3,
+    workspaceGeneration: 2,
+    grants: [
+      { operation: "workspace.write", operationKey: "approve:v3:g2:write" },
+      { operation: "workspace.check", operationKey: "approve:v3:g2:check" },
+    ],
+    continueNonce: "continue:approve:v3:g2:write",
+  });
+  // A grant made elsewhere is not made again; an invalidated one is made under a new key.
+  const grants = [grant("workspace.write", "granted"), grant("workspace.check", "invalidated")];
+  expect(approvalOf({ grants })).toMatchObject({
+    grants: [{ operation: "workspace.check", operationKey: "approve:v3:g2:check:1" }],
+  });
+  expect(approvalOf({ plans: [{ ...draftPlan, status: "approved" }] })).toBeNull();
+  expect(approvalOf({ reconciliation: { driftDetected: true, interrupted: false } })).toBeNull();
+  expect(approvalOf({}, "working")).toBeNull();
+});
+
+it("offers to accept only a finished change with files, and names the branch once accepted", () => {
+  const row = { ...planRow, phase: "verified", activeCandidateId: "change" };
+  const candidate = {
+    id: "change",
+    taskId: "task",
+    workspaceGeneration: 2,
+    sequence: 1,
+    patchText: "+ fix",
+    ...unaccepted,
+    changedFiles: [{ path: "src/time.mjs" }],
+  };
+  const evidenceOf = (phase: string, changes: object = {}, candidateChanges: object = {}) =>
+    currentEvidence(
+      { ...row, phase },
+      {
+        ...row,
+        ...detailFields,
+        phase,
+        plans: [],
+        checks: [],
+        activeCandidate: { ...candidate, ...candidateChanges },
+        ...changes,
+      },
+    );
+  expect(evidenceOf("verified")).toMatchObject({
+    accept: { taskId: "task", candidateId: "change" },
+    accepted: null,
+  });
+  expect(evidenceOf("check_failed")).toMatchObject({ accept: { candidateId: "change" } });
+  expect(evidenceOf("checking")).toMatchObject({ accept: null });
+  expect(evidenceOf("verified", {}, { changedFiles: [] })).toMatchObject({ accept: null });
+  expect(
+    evidenceOf("verified", { reconciliation: { driftDetected: false, interrupted: true } }),
+  ).toMatchObject({ accept: null });
+  expect(
+    evidenceOf(
+      "accepted",
+      {},
+      { acceptedRef: "rakazo/fix-clock", acceptedCommit: "abc1234", acceptedAt: "2026-12-20" },
+    ),
+  ).toMatchObject({ accept: null, accepted: { branch: "rakazo/fix-clock", commit: "abc1234" } });
+});
+
+it("offers a T3 model only while T3 runs it and only the T3 Code connection serves its exact id", () => {
+  const live = [
+    { modelId: "claude-opus-4-5", label: "Claude Opus 4.5 · Claude" },
+    { modelId: "gpt-5.2", label: "GPT-5.2 · Codex" },
+    { modelId: "qwen3", label: "Qwen3 · OpenCode" },
+  ];
+  const connections = [
+    {
+      provider: "openai-compatible",
+      label: "T3 Code",
+      modelId: "claude-opus-4-5",
+      enabledModelIds: ["claude-opus-4-5", "gpt-5.2", "qwen3", "retired"],
+    },
+    // Rakazo picks the connection for a model id, so one served twice could run elsewhere.
+    { provider: "openai-compatible", label: "Ollama", modelId: "qwen3" },
+    { provider: "anthropic", label: "T3 Code", modelId: "claude-opus-4-5" },
+  ];
+  expect(t3CodeModels(connections, live)).toEqual({
+    connected: true,
+    models: [
+      {
+        provider: "openai-compatible",
+        modelId: "claude-opus-4-5",
+        label: "Claude Opus 4.5 · Claude",
+      },
+      { provider: "openai-compatible", modelId: "gpt-5.2", label: "GPT-5.2 · Codex" },
+    ],
+  });
+  const caseChanged = [{ provider: "openai-compatible", label: "T3 Code", modelId: "GPT-5.2" }];
+  expect(t3CodeModels(caseChanged, live)).toEqual({ connected: true, models: [] });
+  expect(t3CodeModels(null, live)).toEqual({ connected: false, models: [] });
+});
+
+it("creates one task per request, approves and accepts in its workspace, and reports what Rakazo refused", async () => {
+  const sent: Array<{ path: string; spaceId: string | null; input: Record<string, unknown> }> = [];
+  const server = {
+    tasks: new Map<string, string>(),
+    loseNextReply: false,
+    runs: null as { provider: string; modelId: string } | null,
+    refuse: null as { status: number; code: string; message: string } | null,
+  };
+  const detailOf = (id: string, input: Record<string, unknown>) => ({
+    ...planRow,
+    ...detailFields,
+    id,
+    projectId: input.projectId,
+    bot: { id: input.botId, name: "Chief" },
+    effectiveModel: server.runs ?? { provider: input.modelProvider, modelId: input.modelId },
+    activeCandidate: null,
+    checks: [],
+    plans: [],
+  });
+  const client = rakazoClient("http://127.0.0.1:5173", async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    const body = (await request.json()) as { json: Record<string, unknown> };
+    sent.push({ path, spaceId: request.headers.get("x-rakazo-space-id"), input: body.json });
+    if (server.refuse)
+      return Response.json(
+        { json: { defined: false, ...server.refuse } },
+        { status: server.refuse.status },
+      );
+    switch (path) {
+      case "/rpc/devWorkspace/tasks/create": {
+        const nonce = String(body.json.clientNonce);
+        const id = server.tasks.get(nonce) ?? `task-${server.tasks.size + 1}`;
+        server.tasks.set(nonce, id);
+        if (server.loseNextReply) {
+          server.loseNextReply = false;
+          throw new TypeError("Failed to fetch");
+        }
+        return Response.json({ json: detailOf(id, body.json) });
+      }
+      case "/rpc/devWorkspace/plans/approve":
+      case "/rpc/threads/send":
+        return Response.json({ json: {} });
+      case "/rpc/devWorkspace/candidates/accept":
+        return Response.json({
+          json: {
+            ...detailOf("task", { projectId: "project", botId: "chief" }),
+            phase: "accepted",
+            activeCandidateId: body.json.candidateId,
+            activeCandidate: {
+              id: body.json.candidateId,
+              taskId: "task",
+              workspaceGeneration: 2,
+              sequence: 1,
+              patchText: "",
+              ...unaccepted,
+              acceptedRef: "rakazo/fix-clock",
+              acceptedCommit: "abc1234",
+              acceptedAt: "2026-12-20T00:00:00Z",
+            },
+          },
+        });
+      default:
+        throw new Error("Unexpected request " + path);
+    }
+  });
+  const signal = new AbortController().signal;
+  const ask = {
+    spaceId: "home",
+    projectId: "project",
+    botId: "chief",
+    prompt: "Fix the clock\n\nIt drifts by a minute.",
+    model: { provider: "openai-compatible", modelId: "claude-opus-4-5" },
+  };
+
+  server.loseNextReply = true;
+  await expect(askBot(client, ask, "t3:first", signal)).rejects.toThrow();
+  await expect(askBot(client, ask, "t3:first", signal)).resolves.toEqual({
+    kind: "created",
+    taskId: "task-1",
+    substitute: null,
+  });
+  expect(server.tasks.size).toBe(1);
+  expect(sent.at(-1)).toEqual({
+    path: "/rpc/devWorkspace/tasks/create",
+    spaceId: "home",
+    input: {
+      projectId: "project",
+      botId: "chief",
+      title: "Fix the clock",
+      initialPrompt: "Fix the clock\n\nIt drifts by a minute.",
+      modelProvider: "openai-compatible",
+      modelId: "claude-opus-4-5",
+      clientNonce: "t3:first",
+    },
+  });
+  server.runs = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
+  await expect(askBot(client, ask, "t3:second", signal)).resolves.toMatchObject({
+    substitute: server.runs,
+  });
+
+  const approval: PlanApproval = {
+    taskId: "task",
+    threadId: "thread",
+    planVersion: 3,
+    workspaceGeneration: 2,
+    grants: [
+      { operation: "workspace.write", operationKey: "approve:v3:g2:write" },
+      { operation: "workspace.check", operationKey: "approve:v3:g2:check" },
+    ],
+    continueNonce: "continue:approve:v3:g2:write",
+  };
+  const approvedFrom = sent.length;
+  await expect(approvePlan(client, "work", approval, signal)).resolves.toEqual({
+    kind: "approved",
+  });
+  expect(sent.slice(approvedFrom)).toEqual([
+    {
+      path: "/rpc/devWorkspace/plans/approve",
+      spaceId: "work",
+      input: {
+        taskId: "task",
+        planVersion: 3,
+        workspaceGeneration: 2,
+        operation: "workspace.write",
+        operationKey: "approve:v3:g2:write",
+      },
+    },
+    {
+      path: "/rpc/devWorkspace/plans/approve",
+      spaceId: "work",
+      input: {
+        taskId: "task",
+        planVersion: 3,
+        workspaceGeneration: 2,
+        operation: "workspace.check",
+        operationKey: "approve:v3:g2:check",
+      },
+    },
+    {
+      path: "/rpc/threads/send",
+      spaceId: "work",
+      input: {
+        devTaskId: "task",
+        expectedThreadId: "thread",
+        text: "Plan v3 is approved. Continue implementing the approved plan.",
+        clientNonce: "continue:approve:v3:g2:write",
+      },
+    },
+  ]);
+
+  const target = { taskId: "task", candidateId: "change" };
+  await expect(acceptChange(client, "work", target, "accept:1", signal)).resolves.toEqual({
+    kind: "accepted",
+    branch: "rakazo/fix-clock",
+    commit: "abc1234",
+  });
+  expect(sent.at(-1)).toMatchObject({
+    spaceId: "work",
+    input: { taskId: "task", candidateId: "change", operationKey: "accept:1" },
+  });
+
+  server.refuse = {
+    status: 409,
+    code: "CONFLICT",
+    message: "Approval targets plan v3, but current plan is v4.",
+  };
+  await expect(approvePlan(client, "work", approval, signal)).resolves.toEqual({
+    kind: "rejected",
+    message: "Approval targets plan v3, but current plan is v4.",
+  });
+  server.refuse = { status: 403, code: "FORBIDDEN", message: "Not authorized" };
+  await expect(askBot(client, ask, "t3:third", signal)).resolves.toEqual({ kind: "refused" });
+  await expect(acceptChange(client, "work", target, "accept:2", signal)).resolves.toEqual({
+    kind: "refused",
+  });
 });

@@ -9,12 +9,15 @@ const decodeRoster = Schema.decodeUnknownSync(
       name: Schema.String,
       status: Schema.String,
       runErrorId: Schema.NullOr(Schema.String),
+      modelProvider: Schema.optional(Schema.NullOr(Schema.String)),
+      modelId: Schema.optional(Schema.NullOr(Schema.String)),
+      archivedAt: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
 );
 
 export function workspaceBots(raw: unknown) {
-  return decodeRoster(raw).map(({ id, name, status, runErrorId }) => {
+  return decodeRoster(raw).map(({ id, name, status, runErrorId, ...bot }) => {
     function state() {
       switch (status) {
         case "waiting_input":
@@ -31,7 +34,16 @@ export function workspaceBots(raw: unknown) {
           return "unknown";
       }
     }
-    return { id, name, state: state() };
+    return {
+      id,
+      name,
+      state: state(),
+      archived: Boolean(bot.archivedAt),
+      model:
+        bot.modelProvider && bot.modelId
+          ? { provider: bot.modelProvider, modelId: bot.modelId }
+          : null,
+    };
   });
 }
 
@@ -56,6 +68,22 @@ const Task = Schema.Struct({
 });
 const Detail = Schema.Struct({
   ...Task.fields,
+  spaceId: Schema.String,
+  threadId: Schema.String,
+  interruptionReason: Schema.NullOr(Schema.String),
+  effectiveModel: Schema.Struct({
+    provider: Schema.NullOr(Schema.String),
+    modelId: Schema.NullOr(Schema.String),
+  }),
+  reconciliation: Schema.Struct({ driftDetected: Schema.Boolean, interrupted: Schema.Boolean }),
+  grants: Schema.Array(
+    Schema.Struct({
+      planVersion: Schema.Number,
+      workspaceGeneration: Schema.Number,
+      operation: Schema.String,
+      status: Schema.String,
+    }),
+  ),
   plans: Schema.Array(
     Schema.Struct({
       taskId: Schema.String,
@@ -81,6 +109,10 @@ const Detail = Schema.Struct({
       sequence: Schema.Number,
       workspaceGeneration: Schema.Number,
       patchText: Schema.String,
+      changedFiles: Schema.Array(Schema.Struct({ path: Schema.String })),
+      acceptedRef: Schema.NullOr(Schema.String),
+      acceptedCommit: Schema.NullOr(Schema.String),
+      acceptedAt: Schema.NullOr(Schema.String),
     }),
   ),
   checks: Schema.Array(
@@ -111,6 +143,17 @@ const decodeCapabilities = Schema.decodeUnknownSync(
   }),
 );
 const decodeTasks = Schema.decodeUnknownSync(Schema.Array(Task));
+// Only what names a connection's models. Addresses and key state stay in Rakazo.
+const decodeConnections = Schema.decodeUnknownSync(
+  Schema.Array(
+    Schema.Struct({
+      provider: Schema.String,
+      label: Schema.String,
+      modelId: Schema.optional(Schema.String),
+      enabledModelIds: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+);
 const Workspace = Schema.Struct({ id: Schema.String, name: Schema.String });
 // Rakazo calls a workspace a Space. `current` is the one the request acted in, with its roster.
 const decodeNavigation = Schema.decodeUnknownSync(
@@ -151,10 +194,39 @@ type Router = {
       list: Call<{ includeArchived: true }>;
       create: Call<{ repositoryKey: string; name: string; defaultBaseRef: string }>;
     };
-    tasks: { list: Call<{ projectId: string }>; get: Call<{ taskId: string }> };
+    tasks: {
+      list: Call<{ projectId: string }>;
+      get: Call<{ taskId: string }>;
+      create: Call<{
+        projectId: string;
+        botId: string;
+        title: string;
+        initialPrompt: string;
+        modelProvider: string;
+        modelId: string;
+        clientNonce: string;
+      }>;
+    };
+    plans: {
+      approve: Call<{
+        taskId: string;
+        planVersion: number;
+        workspaceGeneration: number;
+        operation: PlanOperation;
+        operationKey: string;
+      }>;
+    };
+    candidates: {
+      accept: Call<{ taskId: string; candidateId: string; operationKey: string }>;
+    };
   };
+  threads: {
+    send: Call<{ devTaskId: string; expectedThreadId: string; text: string; clientNonce: string }>;
+  };
+  models: { credentials: Call<undefined> };
   notifications: { subscribe: Call<undefined, AsyncIterable<{ type: string }>> };
 };
+type PlanOperation = "workspace.write" | "workspace.check";
 
 function checkedOrigin(origin: string) {
   const url = new URL(origin);
@@ -218,6 +290,57 @@ export function taskGroup(task: RakazoTask) {
   }
 }
 
+type Detail = typeof Detail.Type;
+type Plan = Detail["plans"][number];
+
+const ACCEPTABLE_PHASES = new Set([
+  "stopped",
+  "changed",
+  "check_failed",
+  "check_interrupted",
+  "verified",
+  "failed",
+]);
+
+function recovering(detail: Detail) {
+  return detail.reconciliation.driftDetected || detail.reconciliation.interrupted;
+}
+
+/**
+ * The grants a draft plan still needs and the one message that resumes the bot, keyed as Rakazo's
+ * own client keys them, so approving here or in Rakazo replays rather than grants twice.
+ */
+function planApproval(detail: Detail, plan: Plan) {
+  if (detail.phase !== "plan_ready" || plan.status !== "draft" || recovering(detail)) return null;
+  const grantsOf = (operation: PlanOperation, status: string) =>
+    detail.grants.filter(
+      (grant) =>
+        grant.planVersion === plan.version &&
+        grant.workspaceGeneration === plan.workspaceGeneration &&
+        grant.operation === operation &&
+        grant.status === status,
+    ).length;
+  const keyOf = (operation: PlanOperation) => {
+    const key = `approve:v${plan.version}:g${plan.workspaceGeneration}:${operation === "workspace.check" ? "check" : "write"}`;
+    const invalidated = grantsOf(operation, "invalidated");
+    return invalidated ? `${key}:${invalidated}` : key;
+  };
+  const operations: PlanOperation[] = plan.namedChecks.length
+    ? ["workspace.write", "workspace.check"]
+    : ["workspace.write"];
+  return {
+    taskId: detail.id,
+    threadId: detail.threadId,
+    planVersion: plan.version,
+    workspaceGeneration: plan.workspaceGeneration,
+    grants: operations
+      .filter((operation) => !grantsOf(operation, "granted") && !grantsOf(operation, "consumed"))
+      .map((operation) => ({ operation, operationKey: keyOf(operation) })),
+    continueNonce: `continue:${keyOf("workspace.write")}`,
+  };
+}
+export type PlanApproval = NonNullable<ReturnType<typeof planApproval>>;
+
 export function currentEvidence(row: RakazoTask, raw: unknown) {
   const detail = decodeDetail(raw);
   const candidate = detail.activeCandidate;
@@ -234,6 +357,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
   ) {
     return { kind: "changed" } as const;
   }
+  const { interruptionReason } = detail;
   if (!candidate) {
     const plan = detail.plans.find(
       (plan) =>
@@ -242,8 +366,14 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         plan.version === row.activePlanVersion &&
         (plan.status === "draft" || plan.status === "approved"),
     );
-    if (plan) return { kind: "plan", plan } as const;
-    return { kind: "empty" } as const;
+    if (plan)
+      return {
+        kind: "plan",
+        plan,
+        approval: planApproval(detail, plan),
+        interruptionReason,
+      } as const;
+    return { kind: "empty", interruptionReason } as const;
   }
   const checks = new Map<string, (typeof detail.checks)[number]>();
   for (const check of detail.checks) {
@@ -257,11 +387,24 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
     if (!previous || Date.parse(check.createdAt) > Date.parse(previous.createdAt))
       checks.set(check.checkName, check);
   }
+  const { acceptedRef, acceptedCommit, acceptedAt } = candidate;
   return {
     kind: "current",
     sequence: candidate.sequence,
     patch: candidate.patchText,
     checks: [...checks.values()],
+    interruptionReason,
+    accept:
+      acceptedAt === null &&
+      candidate.changedFiles.length > 0 &&
+      ACCEPTABLE_PHASES.has(detail.phase) &&
+      !recovering(detail)
+        ? { taskId: detail.id, candidateId: candidate.id }
+        : null,
+    accepted:
+      acceptedAt !== null && acceptedRef !== null
+        ? { branch: acceptedRef, commit: acceptedCommit }
+        : null,
   } as const;
 }
 
@@ -279,21 +422,29 @@ function readAuthorizedRepositories(client: Router, spaceId: string, signal: Abo
     .then((raw) => decodeCapabilities(raw).authorizedRepositories, projectsRefused);
 }
 
+function readModelConnections(client: Router, spaceId: string, signal: AbortSignal) {
+  return client.models
+    .credentials(undefined, { signal, context: { spaceId } })
+    .then(decodeConnections, projectsRefused);
+}
+
 export async function readProject(
   client: Router,
   selection: RakazoSelection & { spaceId: string },
   signal: AbortSignal,
   authorized = readAuthorizedRepositories(client, selection.spaceId, signal),
+  connections = readModelConnections(client, selection.spaceId, signal),
 ) {
   const options = { signal, context: { spaceId: selection.spaceId } };
   const api = client.devWorkspace;
-  const [navigation, savedProjects, authorizedRepositories] = await Promise.all([
+  const [navigation, savedProjects, authorizedRepositories, modelConnections] = await Promise.all([
     client.spaces.list(undefined, options).then(decodeNavigation),
     api.projects
       .list({ includeArchived: true }, options)
       .then(decodeProjects)
       .catch(projectsRefused),
     authorized,
+    connections,
   ]);
   if (navigation.current.id !== selection.spaceId)
     throw new Error("Rakazo answered for another workspace");
@@ -341,6 +492,7 @@ export async function readProject(
     projects,
     projectAccessDenied: savedProjects === null,
     availableRepositories,
+    modelConnections,
     project,
     tasks,
     task,
@@ -385,6 +537,178 @@ export async function importRepository(
   return { kind: "saved", project } as const;
 }
 
+export const T3_CODE_CONNECTION = "T3 Code";
+const COMPATIBLE_PROVIDER = "openai-compatible";
+export type ModelConnections = NonNullable<Awaited<ReturnType<typeof readModelConnections>>>;
+export type ModelChoice = { provider: string; modelId: string; label: string };
+
+/**
+ * The models T3 runs now that Rakazo reaches through the account's T3 Code connection, matched by
+ * exact id. An id another compatible connection also serves is left out: a task names a model,
+ * not a connection, so Rakazo could run it elsewhere.
+ */
+export function t3CodeModels(
+  connections: ModelConnections | null,
+  live: ReadonlyArray<{ modelId: string; label: string }>,
+) {
+  const compatible = (connections ?? []).filter(
+    (connection) => connection.provider === COMPATIBLE_PROVIDER,
+  );
+  const served = (connection: (typeof compatible)[number]) =>
+    connection.enabledModelIds?.length
+      ? connection.enabledModelIds
+      : connection.modelId
+        ? [connection.modelId]
+        : [];
+  const bridge = compatible.filter((connection) => connection.label === T3_CODE_CONNECTION);
+  const exposed = new Set(bridge.flatMap(served));
+  const elsewhere = new Set(
+    compatible.filter((connection) => connection.label !== T3_CODE_CONNECTION).flatMap(served),
+  );
+  return {
+    connected: bridge.length > 0,
+    models: live.flatMap((model): ModelChoice[] =>
+      exposed.has(model.modelId) && !elsewhere.has(model.modelId)
+        ? [{ provider: COMPATIBLE_PROVIDER, modelId: model.modelId, label: model.label }]
+        : [],
+    ),
+  };
+}
+
+const TITLE_LENGTH = 80;
+
+/** Rakazo's own title rule: the prompt's first line, cut at a word near 80 characters. */
+export function taskTitle(prompt: string) {
+  const [line = ""] = prompt.trim().split("\n");
+  const characters = Array.from(line.trim());
+  if (characters.length <= TITLE_LENGTH) return characters.join("");
+  const cut = characters.slice(0, TITLE_LENGTH + 1).join("");
+  const lastSpace = cut.lastIndexOf(" ");
+  return lastSpace > 0
+    ? cut.slice(0, lastSpace).trimEnd()
+    : characters.slice(0, TITLE_LENGTH).join("");
+}
+
+/** A refusal the person can read, apart from a failure a retry with the same key may fix. */
+function refusal(error: unknown) {
+  if (error instanceof ORPCError && (error.status === 401 || error.status === 403))
+    return { kind: "refused" } as const;
+  if (error instanceof ORPCError && error.status >= 400 && error.status < 500)
+    return { kind: "rejected", message: error.message } as const;
+  throw error;
+}
+
+export type AskRequest = {
+  spaceId: string;
+  projectId: string;
+  botId: string;
+  prompt: string;
+  model: { provider: string; modelId: string };
+};
+
+/**
+ * Creates one task with the model named outright. The same clientNonce returns the task an
+ * unanswered request created. A reply that runs another model says which instead of hiding it.
+ */
+export async function askBot(
+  client: Router,
+  request: AskRequest,
+  clientNonce: string,
+  signal: AbortSignal,
+) {
+  const { spaceId, projectId, botId, prompt, model } = request;
+  let reply: unknown;
+  try {
+    reply = await client.devWorkspace.tasks.create(
+      {
+        projectId,
+        botId,
+        title: taskTitle(prompt),
+        initialPrompt: prompt.trim(),
+        modelProvider: model.provider,
+        modelId: model.modelId,
+        clientNonce,
+      },
+      { signal, context: { spaceId } },
+    );
+  } catch (error) {
+    return refusal(error);
+  }
+  const task = decodeDetail(reply);
+  if (task.spaceId !== spaceId || task.projectId !== projectId || task.bot.id !== botId)
+    throw new Error("Rakazo created a different task");
+  const runs = task.effectiveModel;
+  return {
+    kind: "created",
+    taskId: task.id,
+    substitute: runs.provider === model.provider && runs.modelId === model.modelId ? null : runs,
+  } as const;
+}
+
+/** Grants the plan exactly as reviewed, then resumes the bot once. A retry replays both keys. */
+export async function approvePlan(
+  client: Router,
+  spaceId: string,
+  approval: PlanApproval,
+  signal: AbortSignal,
+) {
+  const { taskId, planVersion, workspaceGeneration } = approval;
+  const options = { signal, context: { spaceId } };
+  try {
+    for (const grant of approval.grants)
+      await client.devWorkspace.plans.approve(
+        { taskId, planVersion, workspaceGeneration, ...grant },
+        options,
+      );
+    await client.threads.send(
+      {
+        devTaskId: taskId,
+        expectedThreadId: approval.threadId,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- the bot reads it; Rakazo's own client sends the same words
+        text: `Plan v${planVersion} is approved. Continue implementing the approved plan.`,
+        clientNonce: approval.continueNonce,
+      },
+      options,
+    );
+  } catch (error) {
+    return refusal(error);
+  }
+  return { kind: "approved" } as const;
+}
+
+/** Accepts the reviewed change on its own branch. A retry with the same key replays. */
+export async function acceptChange(
+  client: Router,
+  spaceId: string,
+  target: { taskId: string; candidateId: string },
+  operationKey: string,
+  signal: AbortSignal,
+) {
+  let reply: unknown;
+  try {
+    reply = await client.devWorkspace.candidates.accept(
+      { ...target, operationKey },
+      { signal, context: { spaceId } },
+    );
+  } catch (error) {
+    return refusal(error);
+  }
+  const detail = decodeDetail(reply);
+  const candidate = detail.activeCandidate;
+  if (
+    detail.id !== target.taskId ||
+    candidate?.id !== target.candidateId ||
+    candidate.acceptedRef === null ||
+    candidate.acceptedAt === null
+  )
+    throw new Error("Rakazo accepted a different change");
+  return {
+    kind: "accepted",
+    branch: candidate.acceptedRef,
+    commit: candidate.acceptedCommit,
+  } as const;
+}
+
 export type RakazoState =
   | { kind: "loading" | "offline" | "denied" }
   | { kind: "ready"; data: Awaited<ReturnType<typeof readProject>> };
@@ -412,6 +736,8 @@ export function watchProject(
     let selection = { ...chosen, spaceId };
     // Listing repositories inspects each checkout, so only a projects signal asks again.
     let authorized: ReturnType<typeof readAuthorizedRepositories> | undefined;
+    // Model connections change in Rakazo's settings; focus and reconnect read them again.
+    const connections = readModelConnections(client, spaceId, signal);
     let reading = false;
     let dirty = false;
     async function refresh() {
@@ -422,7 +748,7 @@ export function watchProject(
         while (dirty && !signal.aborted) {
           dirty = false;
           authorized ??= readAuthorizedRepositories(client, spaceId, signal);
-          const data = await readProject(client, selection, signal, authorized);
+          const data = await readProject(client, selection, signal, authorized, connections);
           if (signal.aborted) return;
           if (selection.projectId === undefined && data.project)
             selection = { spaceId, projectId: data.project.id };

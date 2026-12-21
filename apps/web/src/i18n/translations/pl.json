@@ -25123,5 +25123,36 @@
   "9c745ae944bdb641": "Importuj projekt",
   "4e15e440ba9dc3f5": "Repozytoria",
   "1f239fecd60de520": "Przywróć…",
-  "9c0f379c2345a2b0": "Importuj…"
+  "9c0f379c2345a2b0": "Importuj…",
+  "980038ebe41189f1": ["Domyślny dla ", ["bot"], " · ", ["model"]],
+  "37e0277d835b3ebf": ["Rakazo używa ", ["model"], ", nie ", ["chosen"]],
+  "2cf97df03d3ad400": ["Rakazo nie zachowało ", ["chosen"], " dla tego zadania"],
+  "423bb4b2ab5ce085": ["Zapytaj ", ["bot"]],
+  "602e328339cd9567": ["Co ", ["bot"], " ma zmienić w ", ["project"], "?"],
+  "fdb07d6509f37d90": "Bot",
+  "a75c027ecb8db186": "W tym obszarze roboczym nie ma bota, którego można zapytać.",
+  "c67d822456bf0ade": "Rakazo nie odpowiedziało. Ponowna próba nie utworzy drugiego zadania.",
+  "bf53b01d07eaf127": [
+    "Żaden model połączenia ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " nie jest teraz gotowy w T3."
+  ],
+  "1e54a9addaa6c82d": [
+    "Dodaj w Rakazo połączenie modeli o nazwie ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", aby",
+    " ",
+    { "i": 3, "v": "v" },
+    " korzystał z modeli T3."
+  ],
+  "400aaaf85b8201e2": "Otwórz Rakazo",
+  "301c361b5a75fbb9": "Wysyłanie pytania…",
+  "d807e2b1f5980cf0": ["Zaakceptowano na ", ["branch"]],
+  "28bbfdc488dba5a8": ["Zatwierdź plan v", ["version"]],
+  "eafd43ccc01b3a32": "Rakazo nie odpowiedziało. Ponowna próba powtórzy to samo żądanie.",
+  "30ff41e82482fa32": "Zatwierdzanie…",
+  "3e2e8cd2c3060d01": "Kontrole lokalne",
+  "c1fa59116f36c02c": "Zdalne CI niedostępne",
+  "e878c2815c0c1d96": "Zaakceptuj na nowej gałęzi",
+  "f80698c1ae356b76": "Akceptowanie…"
 }

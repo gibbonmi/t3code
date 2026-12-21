@@ -1,10 +1,13 @@
 import {
+  acceptChange,
+  approvePlan,
   desktopSession,
   importRepository,
   rakazoClient,
   taskGroup,
   watchProject,
   type AvailableRepository,
+  type PlanApproval,
   type RakazoSelection,
   type RakazoState,
 } from "@t3tools/client-runtime/rakazo";
@@ -12,16 +15,20 @@ import { T, useGT } from "gt-react";
 import {
   ArchiveRestoreIcon,
   ArrowUpRightIcon,
+  CheckIcon,
   ChevronsUpDownIcon,
   CircleAlertIcon,
+  CircleDotIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
   LayersIcon,
   PlusIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { randomUUID } from "../lib/utils";
+import { forgetAsks, RakazoAsk, useLiveT3Models, type LiveModel } from "./RakazoAsk";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -69,6 +76,63 @@ function useLabels(): Record<string, string> {
 }
 
 type DesktopSession = NonNullable<ReturnType<typeof desktopSession>>;
+type WriteStatus = { kind: "sending" | "failed" } | { kind: "rejected"; message: string };
+
+const AGENT_PHASES = new Set(["planning", "working", "checking"]);
+
+/** A write the person asked for, its failure in place, and a retry that replays its keys. */
+function WriteAction({
+  status,
+  offered,
+  writing,
+  idle,
+  busy,
+  onPress,
+}: {
+  status: WriteStatus | undefined;
+  offered: boolean;
+  writing: boolean;
+  idle: ReactNode;
+  busy: ReactNode;
+  onPress: () => void;
+}) {
+  return (
+    <>
+      {status && status.kind !== "sending" && (
+        <p role="alert" className="flex items-start gap-1.5 text-destructive-foreground text-sm">
+          <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+          {status.kind === "rejected" ? (
+            status.message
+          ) : (
+            <T>Rakazo didn't answer. A retry repeats the same request.</T>
+          )}
+        </p>
+      )}
+      {offered && (
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            aria-disabled={writing || undefined}
+            onClick={() => {
+              if (!writing) onPress();
+            }}
+          >
+            {status?.kind === "sending" ? (
+              <>
+                <Spinner />
+                {busy}
+              </>
+            ) : status?.kind === "failed" ? (
+              <T>Try again</T>
+            ) : (
+              idle
+            )}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
 
 function focusOnMount(element: HTMLElement | null) {
   element?.focus();
@@ -269,7 +333,17 @@ function makeClient(origin: string, token?: string) {
   }
 }
 
-export default function RakazoHome({ origin }: { origin: string }) {
+export default function RakazoHomeRoute({ origin }: { origin: string }) {
+  return <RakazoHome origin={origin} t3Models={useLiveT3Models()} />;
+}
+
+export function RakazoHome({
+  origin,
+  t3Models,
+}: {
+  origin: string;
+  t3Models: ReadonlyArray<LiveModel>;
+}) {
   const gt = useGT();
   const labels = useLabels();
   const [state, setState] = useState<RakazoState>({ kind: "loading" });
@@ -284,20 +358,37 @@ export default function RakazoHome({ origin }: { origin: string }) {
     status: "open" | "sending" | "failed";
   } | null>(null);
   const pendingImport = useRef<AbortController | null>(null);
+  // One approval or acceptance at a time, kept with its keys so a retry replays it.
+  const [approving, setApproving] = useState<{
+    approval: PlanApproval;
+    status: WriteStatus;
+  } | null>(null);
+  const [accepting, setAccepting] = useState<{
+    taskId: string;
+    candidateId: string;
+    operationKey: string;
+    status: WriteStatus;
+  } | null>(null);
+  const pendingWrite = useRef<AbortController | null>(null);
   const [focusAfter, setFocusAfter] = useState<
     { repositoryKey: string } | { projectId: string } | null
   >(null);
   const reviewLabelId = useId();
   const signedIn = Boolean(rakazoDesktopUrl && client);
-  function dropImport() {
+  function dropPending() {
     pendingImport.current?.abort();
     pendingImport.current = null;
+    pendingWrite.current?.abort();
+    pendingWrite.current = null;
     setReview(null);
     setFocusAfter(null);
+    setApproving(null);
+    setAccepting(null);
   }
-  const dropStaleImport = useEffectEvent(dropImport);
+  const dropStalePending = useEffectEvent(dropPending);
   function connect(next?: DesktopSession) {
-    dropImport();
+    dropPending();
+    forgetAsks();
     signedInSession = next;
     setSession(next);
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
@@ -307,7 +398,7 @@ export default function RakazoHome({ origin }: { origin: string }) {
     select({});
   }
   function openWorkspace(spaceId: string) {
-    dropImport();
+    dropPending();
     setState({ kind: "loading" });
     setQuery("");
     select({ spaceId });
@@ -374,12 +465,68 @@ export default function RakazoHome({ origin }: { origin: string }) {
     );
   }
 
+  function approve(spaceId: string, approval: PlanApproval) {
+    if (!client || pendingWrite.current) return;
+    const run = new AbortController();
+    pendingWrite.current = run;
+    setApproving({ approval, status: { kind: "sending" } });
+    void approvePlan(client, spaceId, approval, run.signal).then(
+      (outcome) => {
+        if (pendingWrite.current !== run) return;
+        pendingWrite.current = null;
+        setApproving(
+          outcome.kind === "rejected"
+            ? { approval, status: { kind: "rejected", message: outcome.message } }
+            : null,
+        );
+        retry();
+      },
+      () => {
+        if (pendingWrite.current !== run) return;
+        pendingWrite.current = null;
+        setApproving({ approval, status: { kind: "failed" } });
+      },
+    );
+  }
+  function accept(spaceId: string, target: { taskId: string; candidateId: string }) {
+    if (!client || pendingWrite.current) return;
+    const operationKey =
+      accepting?.candidateId === target.candidateId && accepting.status.kind === "failed"
+        ? accepting.operationKey
+        : `accept:${randomUUID()}`;
+    const run = new AbortController();
+    pendingWrite.current = run;
+    setAccepting({ ...target, operationKey, status: { kind: "sending" } });
+    void acceptChange(client, spaceId, target, operationKey, run.signal).then(
+      (outcome) => {
+        if (pendingWrite.current !== run) return;
+        pendingWrite.current = null;
+        setAccepting(
+          outcome.kind === "rejected"
+            ? { ...target, operationKey, status: { kind: "rejected", message: outcome.message } }
+            : null,
+        );
+        if (outcome.kind === "accepted")
+          toastManager.add({
+            type: "success",
+            title: gt`Accepted on ${{ branch: outcome.branch }}`,
+          });
+        retry();
+      },
+      () => {
+        if (pendingWrite.current !== run) return;
+        pendingWrite.current = null;
+        setAccepting({ ...target, operationKey, status: { kind: "failed" } });
+      },
+    );
+  }
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
   useEffect(() => {
     if (!client) return;
     const stop = watchProject(client, selection, (next) => {
-      // A late import reply belongs to access that has just ended.
-      if (next.kind === "denied") dropStaleImport();
+      // A late reply belongs to access that has just ended.
+      if (next.kind === "denied") dropStalePending();
       if (next.kind === "denied" && selection.spaceId !== undefined) {
         // Membership of a chosen workspace can end while the session lives on.
         setState({ kind: "loading" });
@@ -423,6 +570,21 @@ export default function RakazoHome({ origin }: { origin: string }) {
     (row) => taskGroup(row) === "attention" && !matches.includes(row),
   ).length;
   const activeReview = review && review.spaceId === data?.workspace.id ? review : null;
+  const writing = approving?.status.kind === "sending" || accepting?.status.kind === "sending";
+  const heldApproval = task && approving?.approval.taskId === task.id ? approving : null;
+  const approval =
+    heldApproval && heldApproval.status.kind !== "rejected"
+      ? heldApproval.approval
+      : evidence?.kind === "plan"
+        ? evidence.approval
+        : null;
+  const heldAccept = task && accepting?.taskId === task.id ? accepting : null;
+  const acceptTarget =
+    heldAccept && heldAccept.status.kind !== "rejected"
+      ? heldAccept
+      : evidence?.kind === "current"
+        ? evidence.accept
+        : null;
   const focusProjectId = focusAfter && "projectId" in focusAfter ? focusAfter.projectId : null;
   const focusRepositoryKey =
     focusAfter && "repositoryKey" in focusAfter ? focusAfter.repositoryKey : null;
@@ -556,6 +718,23 @@ export default function RakazoHome({ origin }: { origin: string }) {
                 />
               </div>
             </div>
+            {project && client && (
+              <RakazoAsk
+                key={data.workspace.id + "\n" + project.id}
+                client={client}
+                origin={origin}
+                workspace={data.workspace}
+                project={project}
+                bots={data.bots.filter((bot) => !bot.archived)}
+                connections={data.modelConnections}
+                t3Models={t3Models}
+                onCreated={(taskId) => {
+                  setQuery("");
+                  select({ spaceId: data.workspace.id, projectId: project.id, taskId });
+                }}
+                onDenied={retry}
+              />
+            )}
             {roster.length > 0 && (
               <section className="my-5 space-y-2">
                 <h2 className="flex items-center gap-2 font-medium text-sm">
@@ -811,6 +990,32 @@ export default function RakazoHome({ origin }: { origin: string }) {
                     task && (
                       <>
                         <h2 className="wrap-anywhere font-medium text-lg">{task.title}</h2>
+                        <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-sm">
+                          {AGENT_PHASES.has(task.phase) && (
+                            <CircleDotIcon className="size-3.5 text-primary" />
+                          )}
+                          <span
+                            className={
+                              task.phase === "check_failed" || task.phase === "failed"
+                                ? "text-destructive-foreground"
+                                : "text-foreground"
+                            }
+                          >
+                            {labels[task.phase] ?? gt`Unknown`}
+                          </span>
+                          <span className="wrap-anywhere">{task.bot.name}</span>
+                        </p>
+                        {evidence &&
+                          "interruptionReason" in evidence &&
+                          evidence.interruptionReason && (
+                            <p
+                              role="alert"
+                              className="flex items-start gap-1.5 wrap-anywhere text-destructive-foreground text-sm"
+                            >
+                              <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+                              {evidence.interruptionReason}
+                            </p>
+                          )}
                         {evidence?.kind === "changed" ? (
                           <T>Task changed. Refresh to review.</T>
                         ) : evidence?.kind === "plan" ? (
@@ -856,6 +1061,19 @@ export default function RakazoHome({ origin }: { origin: string }) {
                                 </>
                               )}
                             </dl>
+                            <WriteAction
+                              status={heldApproval?.status}
+                              offered={approval !== null}
+                              writing={writing}
+                              idle={
+                                <>
+                                  <CheckIcon />
+                                  {gt`Approve plan v${{ version: approval?.planVersion ?? 0 }}`}
+                                </>
+                              }
+                              busy={<T>Approving…</T>}
+                              onPress={() => approval && approve(data.workspace.id, approval)}
+                            />
                           </div>
                         ) : evidence?.kind === "empty" ? (
                           <T>No patch yet</T>
@@ -864,6 +1082,14 @@ export default function RakazoHome({ origin }: { origin: string }) {
                             <>
                               <div className="flex items-center gap-2 font-medium text-sm">
                                 <T>Revision</T> {evidence.sequence}
+                              </div>
+                              <div className="flex flex-wrap items-baseline justify-between gap-2 border-t pt-3">
+                                <h3 className="font-medium text-sm">
+                                  <T>Local checks</T>
+                                </h3>
+                                <span className="text-muted-foreground text-xs">
+                                  <T>Remote CI unavailable</T>
+                                </span>
                               </div>
                               {!evidence.checks.length && (
                                 <p className="text-muted-foreground text-sm">
@@ -921,6 +1147,35 @@ export default function RakazoHome({ origin }: { origin: string }) {
                                   ),
                                 )}
                               </pre>
+                              {evidence.accepted ? (
+                                <p className="flex flex-wrap items-center gap-2 text-sm">
+                                  <span className="text-success-foreground">{labels.accepted}</span>
+                                  <BaseRef
+                                    branch={evidence.accepted.branch}
+                                    commit={evidence.accepted.commit ?? undefined}
+                                  />
+                                </p>
+                              ) : (
+                                <WriteAction
+                                  status={heldAccept?.status}
+                                  offered={acceptTarget !== null}
+                                  writing={writing}
+                                  idle={
+                                    <>
+                                      <GitBranchIcon />
+                                      <T>Accept on new branch</T>
+                                    </>
+                                  }
+                                  busy={<T>Accepting…</T>}
+                                  onPress={() =>
+                                    acceptTarget &&
+                                    accept(data.workspace.id, {
+                                      taskId: acceptTarget.taskId,
+                                      candidateId: acceptTarget.candidateId,
+                                    })
+                                  }
+                                />
+                              )}
                             </>
                           )
                         )}

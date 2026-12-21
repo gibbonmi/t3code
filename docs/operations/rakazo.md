@@ -12,7 +12,7 @@ RAKAZO_DESKTOP=1 VITE_RAKAZO_ORIGIN=http://127.0.0.1:5173 VITE_RAKAZO_API_ORIGIN
 
 Leave the T3 HTTP and WebSocket overrides unset. Save drafts before switching. Paste the printed Local URL into **View → Use Custom Frontend…** in T3. Choose **Trust and Use** only for a checkout you trust, including future edits. Keep Vite running. **View → Restore Bundled Frontend** switches back.
 
-Select **Rakazo projects** and sign in with a local Rakazo email and password. This development-only relay requires IPv4 loopback for both Vite and the API. It streams a fixed set of reads, relays project creation only when the request names its workspace, and handles native sign-in and sign-out without forwarding cookies. The renderer holds the session in memory while you navigate. A reload requires a new sign-in. Links to the Rakazo web app use the browser's separate login. If Projects is restricted, the authorized bot roster remains available.
+Select **Rakazo projects** and sign in with a local Rakazo email and password. This development-only relay requires IPv4 loopback for both Vite and the API. It streams a fixed set of reads, relays the panel's writes (import, ask, plan approval, acceptance) only when the request names its workspace, and handles native sign-in and sign-out without forwarding cookies. The renderer holds the session in memory while you navigate. A reload requires a new sign-in. Links to the Rakazo web app use the browser's separate login. If Projects is restricted, the authorized bot roster remains available.
 
 ## Use a standalone browser
 
@@ -35,12 +35,20 @@ An archived project appears as **Restore…** with its saved name, branch and pi
 
 Rakazo keeps one project per repository in a workspace, so **Try again** after an unanswered request opens the project the first request saved. Switching workspace, signing out or losing access drops an unfinished import, and a later reply is ignored. A refused import re-reads the list.
 
+## Ask Chief
+
+The open project shows a prompt for the workspace's bot (Chief unless another is picked) and a **Model** picker. The picker lists each model that a ready T3 provider offers and that the account's OpenAI-compatible model connection named **T3 Code** enables in Rakazo, matched on the exact model id. An id that another OpenAI-compatible connection also enables is left out, because a task names a model and not a connection. A bot with its own model adds it as its default. With no match the panel says which part is missing and links to Rakazo.
+
+**Ask** creates one task in that project with the picked provider and model id, then opens it. Nothing else starts. **Try again** after an unanswered request returns the task the first request created. Each project keeps its own draft until sign-out. If Rakazo runs a different model than the one picked, a warning names it.
+
+A draft plan shows its steps, files and named checks. **Approve plan** grants exactly that version and worktree, with the same keys Rakazo's own client uses, then sends the bot the same message to continue. A change with files and no running agent offers **Accept on new branch**. Check results are the local checks Rakazo ran. The panel says that remote CI is unavailable instead of treating it as passed. Recovery, redo, comments and undo stay in Rakazo.
+
 ## Verify the connection
 
 Choose a task, open it in Rakazo, and run a check there. The T3 pane should update on the project signal. When a patch is replaced, its old results stay off the replacement. Refresh reconnects the stream after an interruption. A failed read clears the old task content. If sign-in fails, verify Projects access and the selected browser profile.
 
 The workspace roster includes visible bots even when the selected project has no tasks. Select a bot to open its chat in Rakazo, or use **Open project** to start work there. The bot status covers the workspace. Task counts apply only to the selected project. Every read and the notification stream name the chosen workspace with `x-rakazo-space-id`. If its membership ends, the panel returns to the session's own workspace. Links open the Rakazo web app in the browser's own workspace selection, which T3 does not set.
 
-The panel reads the workspace list with its bot roster, the authorized repositories, project lists, task lists, the selected task and the notification stream. It re-reads the authorized repositories only on a projects signal or a reconnect, because listing them inspects each checkout. Its only write is a confirmed import or restore. It never copies a browser credential to the T3 server, sends a patch into a model prompt or modifies project work. The notification endpoint is shared across the space. The connector discards unrelated frames. Keep approval, recovery and branch creation in Rakazo.
+The panel reads the workspace list with its bot roster, the authorized repositories, project lists, task lists, the selected task and the notification stream. It re-reads the authorized repositories only on a projects signal or a reconnect, because listing them inspects each checkout. It also reads the account's model connections once per watch, keeping only each connection's provider, name and model ids. Its writes are a confirmed import or restore, an ask, a plan approval with its continue message, and an acceptance. It never copies a browser credential to the T3 server or sends a patch into a model prompt. The notification endpoint is shared across the space. The connector discards unrelated frames.
 
 Unset `VITE_RAKAZO_ORIGIN` and restart or rebuild to restore the standard home screen. This leaves all tasks and threads in place.

@@ -23547,5 +23547,36 @@
   "9c745ae944bdb641": "Projekt importieren",
   "4e15e440ba9dc3f5": "Repositorys",
   "1f239fecd60de520": "Wiederherstellen…",
-  "9c0f379c2345a2b0": "Importieren…"
+  "9c0f379c2345a2b0": "Importieren…",
+  "980038ebe41189f1": ["Standard von ", ["bot"], " · ", ["model"]],
+  "37e0277d835b3ebf": ["Rakazo nutzt ", ["model"], " statt ", ["chosen"]],
+  "2cf97df03d3ad400": ["Rakazo hat ", ["chosen"], " für diese Aufgabe nicht übernommen"],
+  "423bb4b2ab5ce085": [["bot"], " fragen"],
+  "602e328339cd9567": ["Was soll ", ["bot"], " in ", ["project"], " ändern?"],
+  "fdb07d6509f37d90": "Bot",
+  "a75c027ecb8db186": "In diesem Workspace gibt es keinen Bot, den du fragen kannst.",
+  "c67d822456bf0ade": "Rakazo hat nicht geantwortet. Ein erneuter Versuch legt keine zweite Aufgabe an.",
+  "bf53b01d07eaf127": [
+    "Keines der Modelle der Verbindung ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ist gerade in T3 bereit."
+  ],
+  "1e54a9addaa6c82d": [
+    "Lege in Rakazo eine Modellverbindung namens ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " an, damit",
+    " ",
+    { "i": 3, "v": "v" },
+    " mit den Modellen von T3 arbeitet."
+  ],
+  "400aaaf85b8201e2": "Rakazo öffnen",
+  "301c361b5a75fbb9": "Wird gefragt…",
+  "d807e2b1f5980cf0": ["Übernommen auf ", ["branch"]],
+  "28bbfdc488dba5a8": ["Plan v", ["version"], " freigeben"],
+  "eafd43ccc01b3a32": "Rakazo hat nicht geantwortet. Ein erneuter Versuch wiederholt dieselbe Anfrage.",
+  "30ff41e82482fa32": "Wird freigegeben…",
+  "3e2e8cd2c3060d01": "Lokale Prüfungen",
+  "c1fa59116f36c02c": "Remote-CI nicht verfügbar",
+  "e878c2815c0c1d96": "Auf neuem Branch übernehmen",
+  "f80698c1ae356b76": "Wird übernommen…"
 }

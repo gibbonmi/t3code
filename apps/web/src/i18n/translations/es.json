@@ -23477,5 +23477,36 @@
   "9c745ae944bdb641": "Importar proyecto",
   "4e15e440ba9dc3f5": "Repositorios",
   "1f239fecd60de520": "Restaurar…",
-  "9c0f379c2345a2b0": "Importar…"
+  "9c0f379c2345a2b0": "Importar…",
+  "980038ebe41189f1": ["Predeterminado de ", ["bot"], " · ", ["model"]],
+  "37e0277d835b3ebf": ["Rakazo usa ", ["model"], ", no ", ["chosen"]],
+  "2cf97df03d3ad400": ["Rakazo no mantuvo ", ["chosen"], " para esta tarea"],
+  "423bb4b2ab5ce085": ["Preguntar a ", ["bot"]],
+  "602e328339cd9567": ["¿Qué debería cambiar ", ["bot"], " en ", ["project"], "?"],
+  "fdb07d6509f37d90": "Bot",
+  "a75c027ecb8db186": "Este espacio de trabajo no tiene ningún bot al que preguntar.",
+  "c67d822456bf0ade": "Rakazo no respondió. Reintentar no creará una segunda tarea.",
+  "bf53b01d07eaf127": [
+    "Ninguno de los modelos de la conexión ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " está listo en T3 ahora."
+  ],
+  "1e54a9addaa6c82d": [
+    "Añade en Rakazo una conexión de modelos llamada ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " para que",
+    " ",
+    { "i": 3, "v": "v" },
+    " use los modelos de T3."
+  ],
+  "400aaaf85b8201e2": "Abrir Rakazo",
+  "301c361b5a75fbb9": "Preguntando…",
+  "d807e2b1f5980cf0": ["Aceptado en ", ["branch"]],
+  "28bbfdc488dba5a8": ["Aprobar plan v", ["version"]],
+  "eafd43ccc01b3a32": "Rakazo no respondió. Reintentar repite la misma solicitud.",
+  "30ff41e82482fa32": "Aprobando…",
+  "3e2e8cd2c3060d01": "Comprobaciones locales",
+  "c1fa59116f36c02c": "CI remota no disponible",
+  "e878c2815c0c1d96": "Aceptar en una rama nueva",
+  "f80698c1ae356b76": "Aceptando…"
 }

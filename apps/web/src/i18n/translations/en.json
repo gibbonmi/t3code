@@ -23177,5 +23177,36 @@
   "9c745ae944bdb641": "Import project",
   "4e15e440ba9dc3f5": "Repositories",
   "1f239fecd60de520": "Restore…",
-  "9c0f379c2345a2b0": "Import…"
+  "9c0f379c2345a2b0": "Import…",
+  "980038ebe41189f1": [["bot"], " default · ", ["model"]],
+  "37e0277d835b3ebf": ["Rakazo runs ", ["model"], ", not ", ["chosen"]],
+  "2cf97df03d3ad400": ["Rakazo didn't keep ", ["chosen"], " for this task"],
+  "423bb4b2ab5ce085": ["Ask ", ["bot"]],
+  "602e328339cd9567": ["What should ", ["bot"], " change in ", ["project"], "?"],
+  "fdb07d6509f37d90": "Bot",
+  "a75c027ecb8db186": "This workspace has no bot to ask.",
+  "c67d822456bf0ade": "Rakazo didn't answer. A retry won't add a second task.",
+  "bf53b01d07eaf127": [
+    "None of the ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " connection's models are ready in T3 now."
+  ],
+  "1e54a9addaa6c82d": [
+    "Add a model connection named ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " in Rakazo to run",
+    " ",
+    { "i": 3, "v": "v" },
+    " on T3's models."
+  ],
+  "400aaaf85b8201e2": "Open Rakazo",
+  "301c361b5a75fbb9": "Asking…",
+  "d807e2b1f5980cf0": ["Accepted on ", ["branch"]],
+  "28bbfdc488dba5a8": ["Approve plan v", ["version"]],
+  "eafd43ccc01b3a32": "Rakazo didn't answer. A retry repeats the same request.",
+  "30ff41e82482fa32": "Approving…",
+  "3e2e8cd2c3060d01": "Local checks",
+  "c1fa59116f36c02c": "Remote CI unavailable",
+  "e878c2815c0c1d96": "Accept on new branch",
+  "f80698c1ae356b76": "Accepting…"
 }
