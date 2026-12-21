@@ -294,7 +294,7 @@ function DesktopSignIn({
         setStatus("denied");
         return;
       }
-      if (form.isConnected) onSignedIn(session);
+      if (form.isConnected) onSignedIn({ ...session, resumeId: randomUUID() });
     } catch {
       setStatus("offline");
     }
@@ -429,7 +429,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
     setClient(() => makeClient(origin, next.token));
   }
-  function disconnectSession(token: string) {
+  function disconnectSession(resumeId: string) {
     forgetAsks();
     setSession(undefined);
     setClient(null);
@@ -437,7 +437,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setQuery("");
     select({});
     void rakazoSessions(origin)
-      .clear(token)
+      .clear(resumeId)
       .then(() => setSession(null));
   }
   const expireSession = useEffectEvent(disconnectSession);
@@ -451,7 +451,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     if (!rakazoDesktopUrl || !session) return;
     const { token } = session;
     dropPending();
-    disconnectSession(token);
+    disconnectSession(session.resumeId);
     const failed = () => {
       toastManager.add({
         type: "warning",
@@ -627,7 +627,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         return;
       }
       if (next.kind === "denied" && session) {
-        expireSession(session.token);
+        expireSession(session.resumeId);
         return;
       }
       setState(next);

@@ -5,13 +5,17 @@ import * as Schema from "effect/Schema";
 import { AtomRegistry } from "effect/reactivity";
 
 import { rakazoDesktopUrl } from "../env";
+import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { connectionAtomRuntime } from "./runtime";
 import { RakazoSessionStore } from "./storage";
 
-export type DesktopSession = NonNullable<ReturnType<typeof desktopSession>>;
+export type DesktopSession = NonNullable<ReturnType<typeof desktopSession>> & { resumeId: string };
+const resumeKey = "t3code:rakazo:resume";
+const ResumeId = Schema.NullOr(Schema.NonEmptyString);
 const isSavedSession = Schema.is(
   Schema.Struct({
+    resumeId: Schema.NonEmptyString,
     origin: Schema.String,
     apiOrigin: Schema.String,
     relayUrl: Schema.String,
@@ -53,12 +57,19 @@ export function rakazoSessions(origin: string) {
       return Effect.runPromise(
         store.pipe(
           Effect.flatMap((storage) => storage.read),
-          Effect.map(matches),
+          Effect.map((previous) => {
+            const saved = matches(previous);
+            return saved && saved.resumeId === readLocalStorageValue(resumeKey, null, ResumeId)
+              ? saved
+              : null;
+          }),
         ),
       ).catch(() => null);
     },
     save(session: DesktopSession) {
+      writeLocalStorageValue(resumeKey, session.resumeId, null, ResumeId);
       return update(session, () => ({
+        resumeId: session.resumeId,
         origin,
         apiOrigin,
         relayUrl,
@@ -66,9 +77,14 @@ export function rakazoSessions(origin: string) {
         email: session.email,
       }));
     },
-    async clear(token: string) {
-      if (memoryOnly?.origin === origin && memoryOnly.session?.token !== token) return;
-      await update(null, (previous) => (matches(previous)?.token === token ? undefined : previous));
+    async clear(resumeId: string) {
+      if (memoryOnly?.origin === origin && memoryOnly.session?.resumeId !== resumeId) return;
+      if (readLocalStorageValue(resumeKey, null, ResumeId) === resumeId) {
+        writeLocalStorageValue(resumeKey, null, null, ResumeId);
+      }
+      await update(null, (previous) =>
+        matches(previous)?.resumeId === resumeId ? undefined : previous,
+      );
     },
   };
 }
