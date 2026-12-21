@@ -23360,5 +23360,10 @@
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " är också aktiverade i en annan anslutning."
   ],
-  "8add4081e25298b3": "Besvarad"
+  "8add4081e25298b3": "Besvarad",
+  "487a742d61293764": ["Modell för ", ["bot"], ": ", ["model"]],
+  "92b096990468b9f1": ["Rakazo erbjuder inte längre ", ["model"], "."],
+  "b56a9f0d0b8ab63f": ["Modell för nästa omgång: ", ["model"]],
+  "a84ac765588d1857": ["Rakazo svarade inte. Nästa omgång kanske inte körs på ", ["model"], "."],
+  "d32eca3e5fe3048d": "Nästa omgång"
 }

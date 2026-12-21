@@ -3,14 +3,19 @@ import {
   approvePlan,
   desktopSession,
   importRepository,
+  nextTurnShown,
   rakazoClient,
+  sameModel,
+  savesPick,
+  setTaskModel,
+  t3CodeModels,
   taskGroup,
   watchProject,
   type AvailableRepository,
-  type LiveT3,
   type PlanApproval,
   type RakazoSelection,
   type RakazoState,
+  type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
 import { T, useGT } from "gt-react";
 import {
@@ -30,6 +35,8 @@ import { isElectron, rakazoDesktopUrl } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { randomUUID } from "../lib/utils";
 import { forgetAsks, RakazoAsk, useLiveT3Models } from "./RakazoAsk";
+import { modelName, type T3Catalog } from "./RakazoAsk.logic";
+import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -81,10 +88,18 @@ type DesktopSession = NonNullable<ReturnType<typeof desktopSession>>;
 type WriteStatus = { kind: "sending" | "failed" } | { kind: "rejected"; message: string };
 
 const AGENT_PHASES = new Set(["planning", "working", "checking"]);
+// A run is open and keeps its model, so the next turn's model waits until it ends.
+const RUN_PHASES = new Set(["planning", "working", "asking"]);
+
+/** What a task saves as its own once this pick is answered. */
+function ownAfter(pick: TaskModelPick) {
+  return pick.followBot ? null : pick;
+}
 
 /** A write the person asked for, its failure in place, and a retry that replays its keys. */
 function WriteAction({
   status,
+  failure,
   offered,
   writing,
   idle,
@@ -92,6 +107,7 @@ function WriteAction({
   onPress,
 }: {
   status: WriteStatus | undefined;
+  failure?: ReactNode;
   offered: boolean;
   writing: boolean;
   idle: ReactNode;
@@ -103,11 +119,9 @@ function WriteAction({
       {status && status.kind !== "sending" && (
         <p role="alert" className="flex items-start gap-1.5 text-destructive-foreground text-sm">
           <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-          {status.kind === "rejected" ? (
-            status.message
-          ) : (
-            <T>Rakazo didn't answer. A retry repeats the same request.</T>
-          )}
+          {status.kind === "rejected"
+            ? status.message
+            : (failure ?? <T>Rakazo didn't answer. A retry repeats the same request.</T>)}
         </p>
       )}
       {offered && (
@@ -339,7 +353,7 @@ export default function RakazoHomeRoute({ origin }: { origin: string }) {
   return <RakazoHome origin={origin} t3Models={useLiveT3Models()} />;
 }
 
-export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: LiveT3 }) {
+export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3Catalog }) {
   const gt = useGT();
   const labels = useLabels();
   const [state, setState] = useState<RakazoState>({ kind: "loading" });
@@ -365,6 +379,16 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
     operationKey: string;
     status: WriteStatus;
   } | null>(null);
+  // The last model picked for a task's next turn, shown until a read carries the saved version.
+  const [switching, setSwitching] = useState<{
+    taskId: string;
+    pick: TaskModelPick;
+    status: WriteStatus | { kind: "saved"; version: number };
+  } | null>(null);
+  // The last pick made while another is being saved. It is sent once that one is answered.
+  const queuedPick = useRef<TaskModelPick | null>(null);
+  const nextTurnControl = useRef<HTMLSpanElement>(null);
+  const warnOfSubstitute = useSubstituteWarning(t3Models);
   const pendingWrite = useRef<AbortController | null>(null);
   const [focusAfter, setFocusAfter] = useState<
     { repositoryKey: string } | { projectId: string } | null
@@ -380,6 +404,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
     setFocusAfter(null);
     setApproving(null);
     setAccepting(null);
+    queuedPick.current = null;
+    setSwitching(null);
   }
   const dropStalePending = useEffectEvent(dropPending);
   function connect(next?: DesktopSession) {
@@ -517,6 +543,54 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
     );
   }
 
+  async function switchModel(
+    spaceId: string,
+    taskId: string,
+    firstPick: TaskModelPick,
+    offer: BotOffer,
+  ) {
+    if (!client) return;
+    if (pendingWrite.current) {
+      if (switching?.taskId !== taskId || switching.status.kind !== "sending") return;
+      queuedPick.current = firstPick;
+      setSwitching({ taskId, pick: firstPick, status: { kind: "sending" } });
+      return;
+    }
+    const run = new AbortController();
+    pendingWrite.current = run;
+    setSwitching({ taskId, pick: firstPick, status: { kind: "sending" } });
+    let pick = firstPick;
+    let outcome;
+    for (;;) {
+      outcome = await setTaskModel(client, { spaceId, taskId }, pick, t3Models, run.signal).catch(
+        () => ({ kind: "failed" }) as const,
+      );
+      // The person left the workspace or signed out, so this reply belongs to nothing on screen.
+      if (pendingWrite.current !== run) return;
+      const next = queuedPick.current;
+      queuedPick.current = null;
+      if (!next || (outcome.kind === "saved" && savesPick(ownAfter(pick), next))) break;
+      pick = next;
+    }
+    pendingWrite.current = null;
+    if (outcome.kind === "failed") {
+      setSwitching({ taskId, pick, status: { kind: "failed" } });
+      return;
+    }
+    if (outcome.kind === "refused") setSwitching(null);
+    else if (outcome.kind === "saved") {
+      setSwitching({ taskId, pick, status: { kind: "saved", version: outcome.version } });
+      warnOfSubstitute(pick, outcome.substitute, offer);
+    } else {
+      const message =
+        outcome.kind === "rejected"
+          ? outcome.message
+          : gt`Rakazo no longer offers ${{ model: modelName(t3Models, pick) }}.`;
+      setSwitching({ taskId, pick, status: { kind: "rejected", message } });
+    }
+    retry();
+  }
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
   useEffect(() => {
     if (!client) return;
@@ -570,7 +644,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
     (row) => taskGroup(row, phaseOf(row)) === "attention" && !matches.includes(row),
   ).length;
   const activeReview = review && review.spaceId === data?.workspace.id ? review : null;
-  const writing = approving?.status.kind === "sending" || accepting?.status.kind === "sending";
+  const writing =
+    approving?.status.kind === "sending" ||
+    accepting?.status.kind === "sending" ||
+    switching?.status.kind === "sending";
   const heldApproval = task && approving?.approval.taskId === task.id ? approving : null;
   const approval =
     heldApproval && heldApproval.status.kind !== "rejected"
@@ -585,6 +662,28 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
       : evidence?.kind === "current"
         ? evidence.accept
         : null;
+  const nextTurn = evidence && "nextTurn" in evidence ? evidence.nextTurn : null;
+  const taskBot = data?.bots.find((bot) => bot.id === task?.bot.id);
+  const taskOffer = t3CodeModels(data?.modelConnections ?? null, t3Models, taskBot?.model ?? null);
+  const heldSwitch = task && switching?.taskId === task.id ? switching : null;
+  const switchSending = heldSwitch?.status.kind === "sending";
+  // A read that began before the save still carries the old model, so the saved pick stands.
+  const switchStands =
+    switchSending ||
+    (heldSwitch?.status.kind === "saved" &&
+      nextTurn !== null &&
+      nextTurn.version < heldSwitch.status.version);
+  const standingPick = heldSwitch && switchStands ? heldSwitch.pick : null;
+  const nextModel = standingPick ?? (nextTurn && nextTurnShown(nextTurn, taskBot?.model ?? null));
+  const ownModel = standingPick ? ownAfter(standingPick) : (nextTurn?.own ?? null);
+  // An unanswered switch that a later read shows was saved has nothing left to say.
+  const switchFailure =
+    heldSwitch &&
+    (heldSwitch.status.kind === "failed" || heldSwitch.status.kind === "rejected") &&
+    nextTurn &&
+    !savesPick(nextTurn.own, heldSwitch.pick)
+      ? { pick: heldSwitch.pick, status: heldSwitch.status }
+      : null;
   const focusProjectId = focusAfter && "projectId" in focusAfter ? focusAfter.projectId : null;
   const focusRepositoryKey =
     focusAfter && "repositoryKey" in focusAfter ? focusAfter.repositoryKey : null;
@@ -733,6 +832,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
                   select({ spaceId: data.workspace.id, projectId: project.id, taskId });
                 }}
                 onDenied={retry}
+                onUnavailable={retry}
               />
             )}
             {roster.length > 0 && (
@@ -990,7 +1090,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
                     task && (
                       <>
                         <h2 className="wrap-anywhere font-medium text-lg">{task.title}</h2>
-                        <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-sm">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-sm">
                           {AGENT_PHASES.has(phaseOf(task)) && (
                             <CircleDotIcon className="size-3.5 text-primary" />
                           )}
@@ -1004,7 +1104,64 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
                             {labels[phaseOf(task)] ?? gt`Unknown`}
                           </span>
                           <span className="wrap-anywhere">{task.bot.name}</span>
-                        </p>
+                          {nextModel && task.phase !== "archived" && (
+                            <span
+                              ref={nextTurnControl}
+                              className="ms-auto flex min-w-0 items-center gap-1.5 text-xs"
+                            >
+                              <T>Next turn</T>
+                              {taskOffer.models.length > 0 ||
+                              (taskOffer.botDefault &&
+                                !sameModel(taskOffer.botDefault, nextModel)) ? (
+                                <RakazoModelPicker
+                                  key={task.id}
+                                  t3Models={t3Models}
+                                  offer={taskOffer}
+                                  botName={task.bot.name}
+                                  value={nextModel}
+                                  disabled={
+                                    RUN_PHASES.has(phaseOf(task)) || (writing && !switchSending)
+                                  }
+                                  size="xs"
+                                  popupAlign="end"
+                                  popupSide="top"
+                                  labelFor={(model) => gt`Model for the next turn: ${{ model }}`}
+                                  onPick={(pick) => {
+                                    if (!savesPick(ownModel, pick))
+                                      void switchModel(data.workspace.id, task.id, pick, taskOffer);
+                                  }}
+                                />
+                              ) : (
+                                <span className="wrap-anywhere text-foreground">
+                                  {modelName(t3Models, nextModel)}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </div>
+                        {switchFailure && (
+                          <WriteAction
+                            status={switchFailure.status}
+                            failure={gt`Rakazo didn't answer. The next turn may not run on ${{ model: modelName(t3Models, switchFailure.pick) }}.`}
+                            offered={
+                              switchFailure.status.kind === "failed" &&
+                              !RUN_PHASES.has(phaseOf(task))
+                            }
+                            writing={writing}
+                            idle={null}
+                            busy={null}
+                            onPress={() => {
+                              // This button leaves with its alert, so focus goes to the picker it retried.
+                              nextTurnControl.current?.querySelector("button")?.focus();
+                              void switchModel(
+                                data.workspace.id,
+                                task.id,
+                                switchFailure.pick,
+                                taskOffer,
+                              );
+                            }}
+                          />
+                        )}
                         {evidence &&
                           "interruptionReason" in evidence &&
                           evidence.interruptionReason && (

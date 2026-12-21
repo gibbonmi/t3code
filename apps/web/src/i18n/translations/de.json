@@ -23589,5 +23589,14 @@
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " sind auch in einer anderen Verbindung aktiviert."
   ],
-  "8add4081e25298b3": "Beantwortet"
+  "8add4081e25298b3": "Beantwortet",
+  "487a742d61293764": ["Modell für ", ["bot"], ": ", ["model"]],
+  "92b096990468b9f1": ["Rakazo bietet ", ["model"], " nicht mehr an."],
+  "b56a9f0d0b8ab63f": ["Modell für die nächste Runde: ", ["model"]],
+  "a84ac765588d1857": [
+    "Rakazo hat nicht geantwortet. Die nächste Runde läuft möglicherweise nicht mit ",
+    ["model"],
+    "."
+  ],
+  "d32eca3e5fe3048d": "Nächste Runde"
 }

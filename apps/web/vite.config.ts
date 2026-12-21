@@ -19,6 +19,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { rakazoDesktopPlugin } from "./vite/rakazo";
+import { rakazoModelGatewayPlugin } from "./vite/rakazoModelGateway";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
@@ -417,6 +418,9 @@ export default defineConfig(({ command, mode }) => {
       devCompressionPlugin(),
       desktopFrontendPlugin(),
       desktopApi ? rakazoDesktopPlugin(desktopApi) : undefined,
+      desktopApi && process.env.RAKAZO_MODEL_GATEWAY === "1"
+        ? rakazoModelGatewayPlugin()
+        : undefined,
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),

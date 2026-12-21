@@ -12,7 +12,7 @@ RAKAZO_DESKTOP=1 VITE_RAKAZO_ORIGIN=http://127.0.0.1:5173 VITE_RAKAZO_API_ORIGIN
 
 Leave the T3 HTTP and WebSocket overrides unset. Save drafts before switching. Paste the printed Local URL into **View → Use Custom Frontend…** in T3. Choose **Trust and Use** only for a checkout you trust, including future edits. Keep Vite running. **View → Restore Bundled Frontend** switches back.
 
-Select **Rakazo projects** and sign in with a local Rakazo email and password. This development-only relay requires IPv4 loopback for both Vite and the API. It streams a fixed set of reads, relays the panel's writes (import, ask, plan approval, acceptance) only when the request names its workspace, relays a chat read only for a single task in a named workspace, and handles native sign-in and sign-out without forwarding cookies. The renderer holds the session in memory while you navigate. A reload requires a new sign-in. Links to the Rakazo web app use the browser's separate login. If Projects is restricted, the authorized bot roster remains available.
+Select **Rakazo projects** and sign in with a local Rakazo email and password. This development-only relay requires IPv4 loopback for both Vite and the API. It streams a fixed set of reads, relays the panel's writes (import, ask, plan approval, acceptance, a task's next model) only when the request names its workspace, relays a chat read only for a single task in a named workspace, and handles native sign-in and sign-out without forwarding cookies. The renderer holds the session in memory while you navigate. A reload requires a new sign-in. Links to the Rakazo web app use the browser's separate login. If Projects is restricted, the authorized bot roster remains available.
 
 ## Use a standalone browser
 
@@ -27,6 +27,54 @@ VITE_RAKAZO_ORIGIN=http://127.0.0.1:5173 VITE_RAKAZO_API_ORIGIN=http://127.0.0.1
 
 5. Open the local web URL the T3 development runner prints, pair with that T3 instance, and choose **Rakazo projects**. Check that the actual browser origin matches the one authorized in step 2. The runner may choose another port. Serving a built app requires setting the same variable at build time.
 
+## Let Rakazo bots run T3's Claude models
+
+T3 can serve its Claude models to a local Rakazo at `http://127.0.0.1:11439/v1`. No other process is needed. The gateway is off until the environment sets `RAKAZO_MODEL_GATEWAY=1`. It needs Linux, macOS or WSL.
+
+1. Create the gateway key once. Skip this step if the file exists.
+
+```sh
+(umask 077; set -C; mkdir -p ~/.local/state/rakazo && openssl rand -hex 32 > ~/.local/state/rakazo/t3-model-key)
+```
+
+2. Stop any other process that holds port 11439, such as the earlier model companion.
+3. Start one host with `RAKAZO_MODEL_GATEWAY=1`:
+   - With the installed desktop app and a custom frontend, add the variable to the `dev:web` command above. That host also needs `RAKAZO_DESKTOP=1`.
+   - With a T3 server built from this fork, set the variable for the server or for the desktop app that starts it.
+4. Look for `Rakazo model gateway: ready at http://127.0.0.1:11439/v1` in the log. If the gateway cannot start, the log says why and T3 keeps running without it.
+5. In Rakazo, open **Settings → Models** and add an **OpenAI-compatible** connection named **T3 Code**. Use that address, the **Chat Completions** protocol and the contents of the key file. The Rakazo API and worker also need a `RAKAZO_MODEL_ENDPOINT_GRANTS` entry for the account, the Space and the address.
+
+The gateway starts and stops with its host. A Vite restart cancels the turns in progress. The gateway reads the key when it starts, so restart the host after you replace the key.
+
+### Which models it serves
+
+The gateway reads T3's own provider list and settings for every request. A change in T3 applies to the next request. There is no separate list to maintain.
+
+- It serves only Claude, because Claude Code can run with no tools. Codex and Antigravity always give the model tools of their own, which Rakazo cannot see or approve. No other provider has been checked.
+- It serves an instance that T3 shows as enabled, installed, signed in and ready. It leaves out the models hidden in T3.
+- It refuses an instance that sets environment variables or launch arguments, or that uses a Claude home other than the one T3 signed in from.
+- `GET /v1/models` logs the models it serves and the reason for each instance it skips. A request for a model it does not serve gets the reason in the 404 response.
+
+The `dev:web` host reads the files that the installed T3 server saves under `~/.t3`. It sees a provider's state as T3 last saved it.
+
+### Which effort a turn uses
+
+A request can name `reasoning_effort` as `low`, `medium`, `high`, `xhigh` or `max`. The gateway passes that level to Claude Code. It answers 400 with the accepted levels when the model does not offer the requested one. It never substitutes another level.
+
+A request without a level uses the first of these that applies:
+
+1. `xhigh` on an Opus model that offers it.
+2. The level saved with T3's default model, when the request names that instance and model.
+3. The model's default level in T3.
+
+Rakazo sends its own thinking level once the connection has reasoning on. A bot without a chosen level then sends `medium`, on Opus too.
+
+### Limits
+
+- Each request is one new Claude Code process with no tools, settings, hooks, MCP servers or saved session. Rakazo runs every tool and asks for every approval.
+- The gateway accepts text and tool calls, up to 8 MiB for each request, with four turns at once and ten minutes for each turn. It refuses images.
+- It listens on IPv4 loopback, needs the key on every request and refuses browser requests. Anyone who has the key can use your Claude quota.
+
 ## Import a repository
 
 **Repositories** lists each repository the Rakazo server authorizes for the workspace that has no open project there, with its branch. **Import…** opens the change in place: the workspace, the desktop account and the project with its branch. **Cancel** or Escape changes nothing. **Import project** saves it and opens it. Rakazo pins the branch head at that moment, and the project shows that commit next to its branch. Importing starts no task and assigns no bot.
@@ -37,11 +85,21 @@ Rakazo keeps one project per repository in a workspace, so **Try again** after a
 
 ## Ask Chief
 
-The open project shows a prompt for the workspace's bot (Chief unless another is picked) and a **Model** picker. The picker lists each model that a ready, signed-in T3 provider runs and that the account's OpenAI-compatible model connection named **T3 Code** enables in Rakazo. Both sides name a model `instanceId/slug`, such as `claudeAgent/claude-opus-5-5`, so two instances that run the same model stay separate, and a bare slug matches nothing. Models hidden or turned off in T3 stay out. An id that another OpenAI-compatible connection also enables is left out, because a task names a model and not a connection. The panel says when the connection enables models it leaves out, or when the connection is missing, and links to Rakazo.
+The open project shows a prompt for the workspace's bot (Chief unless another is picked) and T3's own model picker. The picker lists each model that a ready, signed-in T3 provider runs and that the account's OpenAI-compatible model connection named **T3 Code** enables in Rakazo. Both sides name a model `instanceId/slug`, such as `claudeAgent/claude-opus-5-5`, so two instances that run the same model stay separate, and a bare slug matches nothing. Models hidden or turned off in T3 stay out. An id that another OpenAI-compatible connection also enables is left out, because a task names a model and not a connection. The panel says when the connection enables models it leaves out, or when the connection is missing, and links to Rakazo.
 
 The bot's own model is picked first when it is on the list. A bot default that T3 would run never appears any other way, so it cannot get around a hidden, turned-off, unready or shared model. A default from another provider is offered last.
 
-**Ask** creates one task in that project with the picked provider and model id, then opens it. Nothing else starts. **Try again** after an unanswered request returns the task the first request created. Each project keeps its own draft until sign-out. If Rakazo runs a different model than the one picked, a warning says so.
+The picker shows a model's effort levels only when the **T3 Code** connection has reasoning on for that model in Rakazo. It offers the levels that both T3's model and the connection support. A model left alone starts on the level saved for it on the connection, or **Medium** when none is saved. An effort you picked carries to the next model you pick if that model has it. Otherwise the next model starts on its own level.
+
+**Ask** creates one task in that project with the picked provider, model id and effort, then opens it. Nothing else starts. **Try again** after an unanswered request returns the task the first request created. Each project keeps its own draft, and its own model for each bot, until sign-out. If Rakazo runs a different model than the one picked, a warning says so.
+
+### Change the model of a task's next turn
+
+An open task shows **Next turn** with the same picker. A pick saves the model and effort on that task and starts nothing. The bot's next turn in that task uses it. Earlier turns keep the model they ran on, and the bot's own model and other tasks do not change. The picker is locked while the bot is planning, working or asking, because a run keeps the model it started on. When the bot's own model comes from another provider, the picker lists it as the bot's default, and picking it puts the task back on the bot's own model. When the workspace sets one model for everyone, the task still saves your pick and a warning names the model Rakazo runs.
+
+### When a model is unavailable
+
+A model that T3 or Rakazo no longer offers stays named and reads **(Unavailable)**. The panel never puts another model in its place. **Ask** stays off until you pick an offered model. Before it creates a task or saves a next turn, the panel reads the **T3 Code** connection again. If Rakazo dropped the model or the effort in the meantime, the panel sends nothing and says that Rakazo no longer offers it.
 
 A draft plan shows its steps, files and named checks. **Approve plan** grants exactly that version and worktree, with the same keys Rakazo's own client uses, then sends the bot the same message to continue. A change with files and no running agent offers **Accept on new branch**. A task the bot answered without a plan or patch shows the bot's latest reply as plain text and reads **Answered** once no run is open and nothing came after the reply. New and answered questions appear under **Tasks**. Only the selected task reads its conversation, so other questions can still show **New**. Check results are the local checks Rakazo ran. The panel says that remote CI is unavailable instead of treating it as passed. Recovery, redo, comments and undo stay in Rakazo.
 
@@ -51,6 +109,6 @@ Choose a task, open it in Rakazo, and run a check there. The T3 pane should upda
 
 The workspace roster includes visible bots even when the selected project has no tasks. Select a bot to open its chat in Rakazo, or use **Open project** to start work there. The bot status covers the workspace. Task counts apply only to the selected project. Every read and the notification stream name the chosen workspace with `x-rakazo-space-id`. If its membership ends, the panel returns to the session's own workspace. Links open the Rakazo web app in the browser's own workspace selection, which T3 does not set.
 
-The panel reads the workspace list with its bot roster, the authorized repositories, project lists, task lists, the selected task with the latest page of its own chat, and the notification stream. A failed or mismatched chat read hides only the reply. The desktop relay accepts chat reads for a single task and only sends the continuation for an approved plan to the expected task thread. It re-reads the authorized repositories only on a projects signal or a reconnect, because listing them inspects each checkout. It also reads the account's model connections once per watch, keeping only each connection's provider, name and model ids. Its writes are a confirmed import or restore, an ask, a plan approval with its continue message, and an acceptance. It never copies a browser credential to the T3 server or sends a patch into a model prompt. The notification endpoint is shared across the space. The connector discards unrelated frames.
+The panel reads the workspace list with its bot roster, the authorized repositories, project lists, task lists, the selected task with the latest page of its own chat, and the notification stream. A failed or mismatched chat read hides only the reply. The desktop relay accepts chat reads for a single task and only sends the continuation for an approved plan to the expected task thread. It re-reads the authorized repositories only on a projects signal or a reconnect, because listing them inspects each checkout. It also reads the account's model connections once per watch and again before an ask or a model change, keeping only each connection's provider, name, protocol, model ids and reasoning settings. Its writes are a confirmed import or restore, an ask, a plan approval with its continue message, an acceptance, and a task's next model. The desktop relay passes a model change only when it names one task and nothing but an `instanceId/slug` model id with one of the five effort levels, or clears all three. It never copies a browser credential to the T3 server or sends a patch into a model prompt. The notification endpoint is shared across the space. The connector discards unrelated frames.
 
 Unset `VITE_RAKAZO_ORIGIN` and restart or rebuild to restore the standard home screen. This leaves all tasks and threads in place.

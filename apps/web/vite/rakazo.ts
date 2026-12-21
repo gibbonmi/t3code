@@ -4,6 +4,7 @@ import type { Plugin } from "vite-plus";
 
 const taskChat = "/rpc/threads/get";
 const continueTask = "/rpc/threads/send";
+const switchModel = "/rpc/devWorkspace/tasks/update";
 // Each write must name its workspace instead of acting in the session's default.
 const writes = new Set([
   "/rpc/devWorkspace/projects/create",
@@ -11,7 +12,10 @@ const writes = new Set([
   "/rpc/devWorkspace/plans/approve",
   "/rpc/devWorkspace/candidates/accept",
   continueTask,
+  switchModel,
 ]);
+// These reach a whole chat or task, so the relay reads what they ask for first.
+const inspected = new Set([taskChat, continueTask, switchModel]);
 const paths = new Set([
   ...writes,
   taskChat,
@@ -26,12 +30,28 @@ const paths = new Set([
   "/rpc/spaces/list",
 ]);
 
-/** Only task reads and the continuation sent by Approve plan belong on these chat routes. */
+/** One T3 model (`instanceId/slug`) and effort, or all three cleared to follow the bot again. */
+function setsOnlyModel(input: Record<string, unknown>) {
+  const { taskId, modelProvider, modelId, thinkingLevel } = input;
+  if (Object.keys(input).length !== 4 || typeof taskId !== "string" || !taskId.trim()) return false;
+  if (modelProvider === null) return modelId === null && thinkingLevel === null;
+  return (
+    modelProvider === "openai-compatible" &&
+    typeof modelId === "string" &&
+    modelId.length <= 160 &&
+    /^[\w-]+\/\S+$/.test(modelId) &&
+    (thinkingLevel === null ||
+      (typeof thinkingLevel === "string" && /^(?:low|medium|high|xhigh|max)$/.test(thinkingLevel)))
+  );
+}
+
+/** Only a task's chat, Approve plan's continuation and a task's next model belong on these routes. */
 function namesOneTask(path: string, body: string) {
   try {
     const sent = JSON.parse(body) as { json?: Record<string, unknown> };
     const input = sent?.json;
     if (!input || Object.keys(sent).length !== 1) return false;
+    if (path === switchModel) return setsOnlyModel(input);
     const { devTaskId, expectedThreadId, clientNonce, text } = input;
     if (typeof devTaskId !== "string" || !devTaskId.trim()) return false;
     if (path === taskChat) return Object.keys(input).length === 1;
@@ -120,8 +140,8 @@ export function rakazoDesktopPlugin(api: string): Plugin {
           res.on("close", () => upstream.destroy());
           send(upstream);
         };
-        const path = req.url;
-        if (path !== taskChat && path !== continueTask) {
+        const path = req.url ?? "";
+        if (!inspected.has(path)) {
           forward((upstream) => req.pipe(upstream));
           return;
         }

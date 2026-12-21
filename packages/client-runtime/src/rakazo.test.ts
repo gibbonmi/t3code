@@ -4,9 +4,14 @@ import {
   approvePlan,
   askBot,
   currentEvidence,
+  effortFor,
+  EFFORTS,
   importRepository,
+  nextTurnShown,
   rakazoClient,
   readProject as readRakazoProject,
+  savesPick,
+  setTaskModel,
   t3CodeModels,
   taskGroup,
   taskReply,
@@ -21,6 +26,10 @@ const detailFields = {
   spaceId: "home",
   threadId: "thread",
   interruptionReason: null,
+  version: 1,
+  modelProvider: null,
+  modelId: null,
+  thinkingLevel: null,
   effectiveModel: { provider: null, modelId: null },
   reconciliation: { driftDetected: false, interrupted: false },
   grants: [],
@@ -116,6 +125,7 @@ it("only shows the current plan on the same task and worktree before a patch exi
     kind: "empty",
     interruptionReason: null,
     threadId: "thread",
+    nextTurn: { version: 1, runs: null, own: null },
   });
   expect(currentEvidence(row, { ...detail, plans: [...stale, plan] })).toMatchObject({
     kind: "plan",
@@ -601,10 +611,10 @@ it("offers a T3 model only while T3 runs it and only the T3 Code connection serv
   const workOpus = "claude_work/claude-opus-5-5";
   const live = {
     models: [
-      { modelId: opus, label: "Claude Opus 5.5 · Claude" },
-      { modelId: workOpus, label: "Claude Opus 5.5 · Claude Work" },
-      { modelId: "codex/gpt-5.2", label: "GPT-5.2 · Codex" },
-      { modelId: "opencode/qwen3", label: "Qwen3 · OpenCode" },
+      { modelId: opus, label: "Claude Opus 5.5 · Claude", levels: EFFORTS },
+      { modelId: workOpus, label: "Claude Opus 5.5 · Claude Work", levels: EFFORTS },
+      { modelId: "codex/gpt-5.2", label: "GPT-5.2 · Codex", levels: EFFORTS },
+      { modelId: "opencode/qwen3", label: "Qwen3 · OpenCode", levels: [] },
     ],
     instanceIds: ["claudeAgent", "claude_work", "codex", "opencode", "cursor"],
   };
@@ -622,13 +632,16 @@ it("offers a T3 model only while T3 runs it and only the T3 Code connection serv
     { provider: "anthropic", label: "T3 Code", modelId: "codex/gpt-5.2" },
   ];
   const chief = { provider: "openai-compatible", modelId: opus };
+  // Rakazo can't ask these for an effort until its connection says they reason.
+  const noEffort = { provider: "openai-compatible", levels: [], defaultLevel: null };
+  const opusChoice = { ...noEffort, modelId: opus, label: "Claude Opus 5.5 · Claude" };
   expect(t3CodeModels(connections, live, chief)).toEqual({
     connected: true,
     models: [
-      { provider: "openai-compatible", modelId: opus, label: "Claude Opus 5.5 · Claude" },
-      { provider: "openai-compatible", modelId: workOpus, label: "Claude Opus 5.5 · Claude Work" },
+      opusChoice,
+      { ...noEffort, modelId: workOpus, label: "Claude Opus 5.5 · Claude Work" },
     ],
-    botChoice: { provider: "openai-compatible", modelId: opus, label: "Claude Opus 5.5 · Claude" },
+    botChoice: opusChoice,
     botDefault: null,
     notRunning: 2,
     shared: 1,
@@ -666,6 +679,209 @@ it("offers a T3 model only while T3 runs it and only the T3 Code connection serv
     notRunning: 0,
     shared: 0,
   });
+});
+
+it("offers only the efforts T3's model and Rakazo's connection share, and carries one only where it exists", () => {
+  const live = {
+    models: [
+      { modelId: "claudeAgent/opus", label: "Opus", levels: EFFORTS },
+      { modelId: "codex/gpt", label: "GPT", levels: ["low", "medium", "high"] as const },
+      { modelId: "claudeAgent/haiku", label: "Haiku", levels: [] },
+      { modelId: "opencode/qwen", label: "Qwen", levels: ["low", "high"] as const },
+    ],
+    instanceIds: ["claudeAgent", "codex", "opencode"],
+  };
+  const connection = {
+    provider: "openai-compatible",
+    label: "T3 Code",
+    enabledModelIds: live.models.map((model) => model.modelId),
+    modelSettings: { "claudeAgent/opus": { reasoning: true, thinkingLevel: "xhigh" } },
+    modelDefaults: {
+      "claudeAgent/opus": { reasoning: false },
+      "codex/gpt": { reasoning: true },
+      "claudeAgent/haiku": { reasoning: true, thinkingLevel: "high" },
+      "opencode/qwen": { reasoning: false },
+    },
+  };
+  const efforts = (apiProtocol?: string) =>
+    t3CodeModels([{ ...connection, ...(apiProtocol ? { apiProtocol } : {}) }], live, null).models;
+  const [opus, gpt, haiku, qwen] = efforts();
+  // The connection's own setting wins over its catalog and sets the default.
+  expect(opus).toMatchObject({ levels: EFFORTS, defaultLevel: "xhigh" });
+  expect(gpt).toMatchObject({ levels: ["low", "medium", "high"], defaultLevel: "medium" });
+  expect(haiku).toMatchObject({ levels: [], defaultLevel: null });
+  expect(qwen).toMatchObject({ levels: [], defaultLevel: null });
+  // Anthropic Messages has no xhigh or max, so the saved xhigh is not promised there.
+  expect(efforts("anthropic-messages")[0]).toMatchObject({
+    levels: ["low", "medium", "high"],
+    defaultLevel: "medium",
+  });
+
+  if (!opus || !gpt || !haiku) throw new Error("Expected three models");
+  expect(effortFor(gpt, "high")).toBe("high");
+  expect(effortFor(gpt, "max")).toBe("medium");
+  expect(effortFor(opus, null)).toBe("xhigh");
+  expect(effortFor(haiku, "high")).toBe(null);
+});
+
+it("names what a task's next turn runs on, from its own choice, its bot or a workspace's fixed model", () => {
+  const row = { ...planRow, phase: "new" };
+  const nextTurn = (saved: Record<string, unknown>) => {
+    const evidence = currentEvidence(row, {
+      ...row,
+      ...detailFields,
+      activeCandidate: null,
+      checks: [],
+      plans: [],
+      ...saved,
+    });
+    if (evidence.kind !== "empty") throw new Error("Expected no plan");
+    return evidence.nextTurn;
+  };
+  const sonnet = { provider: "openai-compatible", modelId: "claudeAgent/sonnet" };
+  const bot = { ...sonnet, thinkingLevel: "low" };
+  const own = {
+    modelProvider: "openai-compatible",
+    modelId: "claudeAgent/opus",
+    thinkingLevel: "max",
+  };
+  const opus = { provider: "openai-compatible", modelId: "claudeAgent/opus" };
+
+  const follows = nextTurn({ effectiveModel: sonnet });
+  expect(nextTurnShown(follows, bot)).toEqual(bot);
+  expect(savesPick(follows.own, { ...bot, followBot: true })).toBe(true);
+  expect(savesPick(follows.own, { ...bot, followBot: false })).toBe(false);
+
+  const pinned = nextTurn({ ...own, effectiveModel: opus });
+  expect(nextTurnShown(pinned, bot)).toEqual({ ...opus, thinkingLevel: "max" });
+  expect(savesPick(pinned.own, { ...opus, thinkingLevel: "max", followBot: false })).toBe(true);
+  expect(savesPick(pinned.own, { ...opus, thinkingLevel: "high", followBot: false })).toBe(false);
+
+  // The workspace's model runs, so neither saved effort is claimed for it.
+  const fixed = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
+  expect(nextTurnShown(nextTurn({ ...own, effectiveModel: fixed }), bot)).toEqual({
+    ...fixed,
+    thinkingLevel: null,
+  });
+});
+
+it("switches a task's next model with one write, and never one Rakazo dropped or another task's reply", async () => {
+  const sent: Array<{ path: string; spaceId: string | null; input: unknown }> = [];
+  const served = {
+    enabledModelIds: ["claudeAgent/opus"],
+    reply: {} as Record<string, unknown>,
+    lose: false,
+    refuse: null as { status: number; code: string; message: string } | null,
+  };
+  const client = rakazoClient("http://127.0.0.1:5173", async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (path === "/rpc/models/credentials")
+      return Response.json({
+        json: [
+          {
+            provider: "openai-compatible",
+            label: "T3 Code",
+            enabledModelIds: served.enabledModelIds,
+            modelSettings: { "claudeAgent/opus": { reasoning: true, thinkingLevel: "xhigh" } },
+          },
+        ],
+      });
+    const body = (await request.json()) as { json: Record<string, unknown> };
+    sent.push({ path, spaceId: request.headers.get("x-rakazo-space-id"), input: body.json });
+    if (served.lose) throw new TypeError("Failed to fetch");
+    if (served.refuse)
+      return Response.json(
+        { json: { defined: false, ...served.refuse } },
+        { status: served.refuse.status },
+      );
+    return Response.json({
+      json: {
+        ...planRow,
+        ...detailFields,
+        ...body.json,
+        id: body.json.taskId,
+        version: 2,
+        effectiveModel: { provider: body.json.modelProvider, modelId: body.json.modelId },
+        activeCandidate: null,
+        checks: [],
+        plans: [],
+        ...served.reply,
+      },
+    });
+  });
+  const live = {
+    models: [
+      { modelId: "claudeAgent/opus", label: "Opus", levels: ["low", "high", "xhigh"] as const },
+    ],
+    instanceIds: ["claudeAgent"],
+  };
+  const opus = {
+    provider: "openai-compatible",
+    modelId: "claudeAgent/opus",
+    thinkingLevel: "xhigh",
+    followBot: false,
+  };
+  const task = { spaceId: "home", taskId: "task" };
+  const change = (pick: typeof opus) =>
+    setTaskModel(client, task, pick, live, new AbortController().signal);
+
+  await expect(change(opus)).resolves.toEqual({ kind: "saved", version: 2, substitute: null });
+  // The one write names the model. Nothing sends a message or creates or changes anything else.
+  expect(sent).toEqual([
+    {
+      path: "/rpc/devWorkspace/tasks/update",
+      spaceId: "home",
+      input: {
+        taskId: "task",
+        modelProvider: "openai-compatible",
+        modelId: "claudeAgent/opus",
+        thinkingLevel: "xhigh",
+      },
+    },
+  ]);
+
+  const fixed = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
+  served.reply = { effectiveModel: fixed };
+  await expect(change(opus)).resolves.toMatchObject({ kind: "saved", substitute: fixed });
+  for (const stale of [{ id: "other" }, { spaceId: "work" }, { modelId: "claudeAgent/haiku" }]) {
+    served.reply = stale;
+    await expect(change(opus)).rejects.toThrow("Rakazo saved a different model");
+  }
+  served.reply = { thinkingLevel: "low" };
+  await expect(change(opus)).rejects.toThrow("Rakazo saved a different model");
+
+  // Going back to the bot's own model clears all three.
+  const bot = { provider: "anthropic", modelId: "claude-opus-4-5", thinkingLevel: null };
+  served.reply = { effectiveModel: { provider: bot.provider, modelId: bot.modelId } };
+  await expect(
+    setTaskModel(client, task, { ...bot, followBot: true }, live, new AbortController().signal),
+  ).resolves.toEqual({ kind: "saved", version: 2, substitute: null });
+  expect(sent.at(-1)?.input).toEqual({
+    taskId: "task",
+    modelProvider: null,
+    modelId: null,
+    thinkingLevel: null,
+  });
+
+  served.reply = {};
+  const writes = sent.length;
+  // T3 has no max here, and then Rakazo turned the model off. Neither is worth a write.
+  await expect(change({ ...opus, thinkingLevel: "max" })).resolves.toEqual({ kind: "unavailable" });
+  served.enabledModelIds = ["claudeAgent/haiku"];
+  await expect(change(opus)).resolves.toEqual({ kind: "unavailable" });
+  expect(sent).toHaveLength(writes);
+
+  served.enabledModelIds = ["claudeAgent/opus"];
+  served.refuse = { status: 409, code: "CONFLICT", message: "The task is archived." };
+  await expect(change(opus)).resolves.toEqual({
+    kind: "rejected",
+    message: "The task is archived.",
+  });
+  served.refuse = { status: 403, code: "FORBIDDEN", message: "Not authorized" };
+  await expect(change(opus)).resolves.toEqual({ kind: "refused" });
+  served.lose = true;
+  await expect(change(opus)).rejects.toThrow();
 });
 
 it("shows a bot's reply on its own task only, and calls it an answer only while nothing came after", () => {
@@ -786,6 +1002,7 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     loseNextReply: false,
     runs: null as { provider: string; modelId: string } | null,
     refuse: null as { status: number; code: string; message: string } | null,
+    connections: [] as unknown[],
   };
   const detailOf = (id: string, input: Record<string, unknown>) => ({
     ...planRow,
@@ -802,13 +1019,16 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
     const body = (await request.json()) as { json: Record<string, unknown> };
-    sent.push({ path, spaceId: request.headers.get("x-rakazo-space-id"), input: body.json });
+    if (path !== "/rpc/models/credentials")
+      sent.push({ path, spaceId: request.headers.get("x-rakazo-space-id"), input: body.json });
     if (server.refuse)
       return Response.json(
         { json: { defined: false, ...server.refuse } },
         { status: server.refuse.status },
       );
     switch (path) {
+      case "/rpc/models/credentials":
+        return Response.json({ json: server.connections });
       case "/rpc/devWorkspace/tasks/create": {
         const nonce = String(body.json.clientNonce);
         const id = server.tasks.get(nonce) ?? `task-${server.tasks.size + 1}`;
@@ -851,12 +1071,21 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     projectId: "project",
     botId: "chief",
     prompt: "Fix the clock\n\nIt drifts by a minute.",
-    model: { provider: "openai-compatible", modelId: "claude-opus-4-5" },
+    model: {
+      provider: "openai-compatible",
+      modelId: "claude-opus-4-5",
+      thinkingLevel: "high",
+      followBot: true,
+    },
+  };
+  const live = {
+    models: [{ modelId: "claudeAgent/opus", label: "Opus", levels: ["high", "xhigh"] as const }],
+    instanceIds: ["claudeAgent"],
   };
 
   server.loseNextReply = true;
-  await expect(askBot(client, ask, "t3:first", signal)).rejects.toThrow();
-  await expect(askBot(client, ask, "t3:first", signal)).resolves.toEqual({
+  await expect(askBot(client, ask, "t3:first", live, signal)).rejects.toThrow();
+  await expect(askBot(client, ask, "t3:first", live, signal)).resolves.toEqual({
     kind: "created",
     taskId: "task-1",
     substitute: null,
@@ -872,12 +1101,35 @@ it("creates one task per request, approves and accepts in its workspace, and rep
       initialPrompt: "Fix the clock\n\nIt drifts by a minute.",
       modelProvider: "openai-compatible",
       modelId: "claude-opus-4-5",
+      thinkingLevel: "high",
       clientNonce: "t3:first",
     },
   });
   server.runs = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
-  await expect(askBot(client, ask, "t3:second", signal)).resolves.toMatchObject({
+  await expect(askBot(client, ask, "t3:second", live, signal)).resolves.toMatchObject({
     substitute: server.runs,
+  });
+
+  // Rakazo turned a T3 model off since the page read its connection, so nothing is created.
+  const onT3 = {
+    ...ask,
+    model: { ...ask.model, modelId: "claudeAgent/opus", thinkingLevel: "xhigh", followBot: false },
+  };
+  const created = sent.length;
+  await expect(askBot(client, onT3, "t3:stale", live, signal)).resolves.toEqual({
+    kind: "unavailable",
+  });
+  expect(sent).toHaveLength(created);
+  server.connections = [
+    {
+      provider: "openai-compatible",
+      label: "T3 Code",
+      enabledModelIds: ["claudeAgent/opus"],
+      modelSettings: { "claudeAgent/opus": { reasoning: true, thinkingLevel: "xhigh" } },
+    },
+  ];
+  await expect(askBot(client, onT3, "t3:stale", live, signal)).resolves.toMatchObject({
+    kind: "created",
   });
 
   const approval: PlanApproval = {
@@ -951,7 +1203,7 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     message: "Approval targets plan v3, but current plan is v4.",
   });
   server.refuse = { status: 403, code: "FORBIDDEN", message: "Not authorized" };
-  await expect(askBot(client, ask, "t3:third", signal)).resolves.toEqual({ kind: "refused" });
+  await expect(askBot(client, ask, "t3:third", live, signal)).resolves.toEqual({ kind: "refused" });
   await expect(acceptChange(client, "work", target, "accept:2", signal)).resolves.toEqual({
     kind: "refused",
   });
