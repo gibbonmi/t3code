@@ -23327,12 +23327,12 @@
   "fdb07d6509f37d90": "Bot",
   "a75c027ecb8db186": "Den här arbetsytan har ingen bot att fråga.",
   "c67d822456bf0ade": "Rakazo svarade inte. Ett nytt försök skapar ingen andra uppgift.",
-  "bf53b01d07eaf127": [
+  "b7639a01cde03dae": [
     "Inga modeller från anslutningen ",
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " är redo i T3 just nu."
   ],
-  "1e54a9addaa6c82d": [
+  "2585e1f09fbcd026": [
     "Lägg till en modellanslutning som heter ",
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " i Rakazo så att",
@@ -23349,5 +23349,16 @@
   "3e2e8cd2c3060d01": "Lokala kontroller",
   "c1fa59116f36c02c": "Fjärr-CI är inte tillgängligt",
   "e878c2815c0c1d96": "Acceptera på ny gren",
-  "f80698c1ae356b76": "Accepterar…"
+  "f80698c1ae356b76": "Accepterar…",
+  "c08af640063e6766": [
+    "Vissa modeller från anslutningen ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " är inte redo i T3 just nu."
+  ],
+  "c72be95bca977128": [
+    "Vissa modeller från anslutningen ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " är också aktiverade i en annan anslutning."
+  ],
+  "8add4081e25298b3": "Besvarad"
 }

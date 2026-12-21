@@ -3,17 +3,18 @@ import {
   t3CodeModels,
   T3_CODE_CONNECTION,
   type AskRequest,
+  type LiveT3,
   type ModelConnections,
   type rakazoClient,
   type workspaceBots,
 } from "@t3tools/client-runtime/rakazo";
-import type { ServerProvider } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { ArrowUpRightIcon, CircleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { usePrimarySettings } from "../hooks/useSettings";
 import { randomUUID } from "../lib/utils";
-import { deriveProviderInstanceEntries, isProviderInstancePickerReady } from "../providerInstances";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
+import { liveT3Models } from "./RakazoAsk.logic";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Spinner } from "./ui/spinner";
@@ -42,28 +43,12 @@ function sameRequest(left: AskRequest, right: AskRequest) {
   );
 }
 
-export type LiveModel = { modelId: string; label: string };
-
-/** Each model a ready T3 provider offers, once, by its exact id. */
-function liveT3Models(providers: ReadonlyArray<ServerProvider>) {
-  const models = new Map<string, { modelId: string; label: string }>();
-  for (const entry of deriveProviderInstanceEntries(providers)) {
-    if (!isProviderInstancePickerReady(entry)) continue;
-    for (const model of entry.models)
-      if (!models.has(model.slug))
-        models.set(model.slug, {
-          modelId: model.slug,
-          label: `${model.name} · ${entry.displayName}`,
-        });
-  }
-  return [...models.values()];
-}
-
 /** The models this T3's own providers can run now. */
 export function useLiveT3Models() {
   const environmentId = usePrimaryEnvironmentId();
   const providersByEnvironment = useEnvironmentProviders();
-  return liveT3Models((environmentId && providersByEnvironment.get(environmentId)) || []);
+  const settings = usePrimarySettings();
+  return liveT3Models((environmentId && providersByEnvironment.get(environmentId)) || [], settings);
 }
 
 export function RakazoAsk({
@@ -83,7 +68,7 @@ export function RakazoAsk({
   project: { id: string; name: string };
   bots: ReadonlyArray<Bot>;
   connections: ModelConnections | null;
-  t3Models: ReadonlyArray<LiveModel>;
+  t3Models: LiveT3;
   onCreated: (taskId: string) => void;
   onDenied: () => void;
 }) {
@@ -98,7 +83,6 @@ export function RakazoAsk({
   const sending = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a request for a project the person left must not land in the one they opened
   useEffect(() => () => sending.current?.abort(), []);
-  const { connected, models } = t3CodeModels(connections, t3Models);
 
   const bot =
     bots.find((item) => item.id === pickedBotId) ??
@@ -110,29 +94,31 @@ export function RakazoAsk({
         <T>This workspace has no bot to ask.</T>
       </p>
     );
-  const own = bot.model;
-  const choices = models.map((model) => ({
-    key: model.provider + "::" + model.modelId,
-    provider: model.provider,
-    modelId: model.modelId,
-    label: model.label,
-  }));
-  if (
-    own &&
-    !choices.some((choice) => choice.provider === own.provider && choice.modelId === own.modelId)
-  )
-    choices.push({
-      key: own.provider + "::" + own.modelId,
-      ...own,
-      label: gt`${{ bot: bot.name }} default · ${{ model: own.modelId }}`,
-    });
-  // T3's models come first, the bot's own one first among them; its other default comes last.
+  const { connected, models, botChoice, botDefault, notRunning, shared } = t3CodeModels(
+    connections,
+    t3Models,
+    bot.model,
+  );
+  const keyOf = (model: { provider: string; modelId: string }) =>
+    model.provider + "::" + model.modelId;
+  // T3's models come first; a bot default T3 has nothing to do with comes last.
+  const choices = [
+    ...models,
+    ...(botDefault
+      ? [
+          {
+            ...botDefault,
+            label: gt`${{ bot: bot.name }} default · ${{ model: botDefault.modelId }}`,
+          },
+        ]
+      : []),
+  ].map((model) => ({ ...model, key: keyOf(model) }));
   const choice =
     choices.find((item) => item.key === pickedModel) ??
-    choices
-      .slice(0, models.length)
-      .find((item) => own && item.provider === own.provider && item.modelId === own.modelId) ??
+    choices.find((item) => botChoice && item.key === keyOf(botChoice)) ??
     choices[0];
+  // Say when the connection enables models the picker leaves out, so a mismatch is never silent.
+  const notReadyNote = connected && (notRunning > 0 || (!models.length && !shared));
   const busy = status.kind === "sending";
   const ready = Boolean(choice && text.trim()) && !busy;
 
@@ -171,12 +157,17 @@ export function RakazoAsk({
       setText("");
       setStatus({ kind: "idle" });
       const runs = outcome.substitute;
+      // Only a model on the picker is named, so a raw T3 model id never reaches the screen.
+      const runsLabel =
+        runs &&
+        choices.find((item) => item.provider === runs.provider && item.modelId === runs.modelId)
+          ?.label;
       if (runs)
         toastManager.add({
           type: "warning",
-          title: runs.modelId
-            ? gt`Rakazo runs ${{ model: runs.modelId }}, not ${{ chosen: choice.modelId }}`
-            : gt`Rakazo didn't keep ${{ chosen: choice.modelId }} for this task`,
+          title: runsLabel
+            ? gt`Rakazo runs ${{ model: runsLabel }}, not ${{ chosen: choice.label }}`
+            : gt`Rakazo didn't keep ${{ chosen: choice.label }} for this task`,
         });
       onCreated(outcome.taskId);
     } catch {
@@ -226,16 +217,38 @@ export function RakazoAsk({
           {status.message}
         </p>
       )}
-      {!models.length && (
+      {(!connected || notReadyNote || shared > 0) && (
         <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
           {connected ? (
-            <T>
-              None of the{" "}
-              <code>
-                <Var>{T3_CODE_CONNECTION}</Var>
-              </code>{" "}
-              connection's models are ready in T3 now.
-            </T>
+            <>
+              {notReadyNote &&
+                (models.length || shared ? (
+                  <T>
+                    Some of the{" "}
+                    <code>
+                      <Var>{T3_CODE_CONNECTION}</Var>
+                    </code>{" "}
+                    connection's models aren't ready in T3 now.
+                  </T>
+                ) : (
+                  <T>
+                    None of the{" "}
+                    <code>
+                      <Var>{T3_CODE_CONNECTION}</Var>
+                    </code>{" "}
+                    connection's models are ready in T3 now.
+                  </T>
+                ))}
+              {shared > 0 && (
+                <T>
+                  Some of the{" "}
+                  <code>
+                    <Var>{T3_CODE_CONNECTION}</Var>
+                  </code>{" "}
+                  connection's models are also enabled on another connection.
+                </T>
+              )}
+            </>
           ) : (
             <T>
               Add a model connection named{" "}

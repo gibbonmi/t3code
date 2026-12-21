@@ -9,6 +9,7 @@ import {
   readProject as readRakazoProject,
   t3CodeModels,
   taskGroup,
+  taskReply,
   watchProject,
   workspaceBots,
   type PlanApproval,
@@ -111,7 +112,11 @@ it("only shows the current plan on the same task and worktree before a patch exi
     { ...plan, status: "invalidated" },
   ];
   const detail = { ...row, ...detailFields, activeCandidate: null, checks: [], plans: stale };
-  expect(currentEvidence(row, detail)).toEqual({ kind: "empty", interruptionReason: null });
+  expect(currentEvidence(row, detail)).toEqual({
+    kind: "empty",
+    interruptionReason: null,
+    threadId: "thread",
+  });
   expect(currentEvidence(row, { ...detail, plans: [...stale, plan] })).toMatchObject({
     kind: "plan",
     plan,
@@ -591,36 +596,187 @@ it("offers to accept only a finished change with files, and names the branch onc
 });
 
 it("offers a T3 model only while T3 runs it and only the T3 Code connection serves its exact id", () => {
-  const live = [
-    { modelId: "claude-opus-4-5", label: "Claude Opus 4.5 · Claude" },
-    { modelId: "gpt-5.2", label: "GPT-5.2 · Codex" },
-    { modelId: "qwen3", label: "Qwen3 · OpenCode" },
-  ];
+  const opus = "claudeAgent/claude-opus-5-5";
+  // A second Claude instance runs the same slug under its own instance id.
+  const workOpus = "claude_work/claude-opus-5-5";
+  const live = {
+    models: [
+      { modelId: opus, label: "Claude Opus 5.5 · Claude" },
+      { modelId: workOpus, label: "Claude Opus 5.5 · Claude Work" },
+      { modelId: "codex/gpt-5.2", label: "GPT-5.2 · Codex" },
+      { modelId: "opencode/qwen3", label: "Qwen3 · OpenCode" },
+    ],
+    instanceIds: ["claudeAgent", "claude_work", "codex", "opencode", "cursor"],
+  };
   const connections = [
     {
       provider: "openai-compatible",
       label: "T3 Code",
-      modelId: "claude-opus-4-5",
-      enabledModelIds: ["claude-opus-4-5", "gpt-5.2", "qwen3", "retired"],
+      modelId: opus,
+      // A bare slug and a model T3 no longer runs match nothing.
+      enabledModelIds: [opus, workOpus, "opencode/qwen3", "claude-opus-5-5", "cursor/auto"],
     },
     // Rakazo picks the connection for a model id, so one served twice could run elsewhere.
-    { provider: "openai-compatible", label: "Ollama", modelId: "qwen3" },
-    { provider: "anthropic", label: "T3 Code", modelId: "claude-opus-4-5" },
+    { provider: "openai-compatible", label: "Ollama", modelId: "opencode/qwen3" },
+    { provider: "openai-compatible", label: "OpenRouter", modelId: "anthropic/claude-opus" },
+    { provider: "anthropic", label: "T3 Code", modelId: "codex/gpt-5.2" },
   ];
-  expect(t3CodeModels(connections, live)).toEqual({
+  const chief = { provider: "openai-compatible", modelId: opus };
+  expect(t3CodeModels(connections, live, chief)).toEqual({
     connected: true,
     models: [
-      {
-        provider: "openai-compatible",
-        modelId: "claude-opus-4-5",
-        label: "Claude Opus 4.5 · Claude",
-      },
-      { provider: "openai-compatible", modelId: "gpt-5.2", label: "GPT-5.2 · Codex" },
+      { provider: "openai-compatible", modelId: opus, label: "Claude Opus 5.5 · Claude" },
+      { provider: "openai-compatible", modelId: workOpus, label: "Claude Opus 5.5 · Claude Work" },
     ],
+    botChoice: { provider: "openai-compatible", modelId: opus, label: "Claude Opus 5.5 · Claude" },
+    botDefault: null,
+    notRunning: 2,
+    shared: 1,
   });
-  const caseChanged = [{ provider: "openai-compatible", label: "T3 Code", modelId: "GPT-5.2" }];
-  expect(t3CodeModels(caseChanged, live)).toEqual({ connected: true, models: [] });
-  expect(t3CodeModels(null, live)).toEqual({ connected: false, models: [] });
+
+  const offered = (botModel: { provider: string; modelId: string }) => {
+    const { botChoice, botDefault } = t3CodeModels(connections, live, botModel);
+    return { botChoice: botChoice?.modelId ?? null, botDefault: botDefault?.modelId ?? null };
+  };
+  // A model T3 would run is offered only while it is ready and unambiguous.
+  for (const modelId of ["cursor/auto", "opencode/qwen3", "codex/gpt-5.2", "cursor/other"])
+    expect(offered({ provider: "openai-compatible", modelId })).toEqual({
+      botChoice: null,
+      botDefault: null,
+    });
+  // A default that has nothing to do with T3 stays the bot's own.
+  expect(offered({ provider: "openai-compatible", modelId: "anthropic/claude-opus" })).toEqual({
+    botChoice: null,
+    botDefault: "anthropic/claude-opus",
+  });
+  expect(offered({ provider: "anthropic", modelId: "claude-opus-4-5" })).toEqual({
+    botChoice: null,
+    botDefault: "claude-opus-4-5",
+  });
+
+  const caseChanged = [
+    { provider: "openai-compatible", label: "T3 Code", modelId: "CODEX/gpt-5.2" },
+  ];
+  expect(t3CodeModels(caseChanged, live, null)).toMatchObject({ models: [], notRunning: 1 });
+  expect(t3CodeModels(null, live, chief)).toEqual({
+    connected: false,
+    models: [],
+    botChoice: null,
+    botDefault: null,
+    notRunning: 0,
+    shared: 0,
+  });
+});
+
+it("shows a bot's reply on its own task only, and calls it an answer only while nothing came after", () => {
+  const expected = { spaceId: "home", threadId: "thread", botId: "chief" };
+  const steps = { kind: "steps", steps: [{ label: "Read skill", count: 1, outcomes: {} }] };
+  const answer = {
+    seq: 2,
+    role: "bot",
+    blocks: [steps, { kind: "text", text: "The clock drifts in <b>src/time.mjs</b>." }],
+  };
+  const thread = {
+    ...expected,
+    messages: [answer, { seq: 1, role: "user", blocks: [{ kind: "text", text: "Why?" }] }],
+    run: null,
+    activeRuns: [],
+  };
+  expect(taskReply(expected, thread)).toEqual({
+    text: "The clock drifts in <b>src/time.mjs</b>.",
+    state: "answered",
+  });
+  const later = { seq: 3, role: "user", blocks: [{ kind: "text", text: "And the fix?" }] };
+  expect(taskReply(expected, { ...thread, messages: [...thread.messages, later] })).toEqual({
+    text: "The clock drifts in <b>src/time.mjs</b>.",
+    state: null,
+  });
+  expect(taskReply(expected, { ...thread, activeRuns: [{ status: "running" }] })?.state).toBe(
+    "working",
+  );
+  expect(taskReply(expected, { ...thread, activeRuns: [{ status: "waiting_input" }] })?.state).toBe(
+    "asking",
+  );
+  expect(taskReply(expected, { ...thread, run: { status: "failed" } })?.state).toBeNull();
+  expect(taskReply(expected, { ...thread, messages: thread.messages.slice(1) })).toEqual({
+    text: null,
+    state: null,
+  });
+  for (const other of [{ spaceId: "work" }, { threadId: "other" }, { botId: "atlas" }])
+    expect(taskReply(expected, { ...thread, ...other })).toBeNull();
+  expect(taskReply(expected, { ...thread, messages: "not a chat" })).toBeNull();
+});
+
+it("reads a selected task's own chat in its workspace and keeps the task when that read fails", async () => {
+  const project = {
+    id: "project",
+    spaceId: "home",
+    name: "App",
+    repositoryKey: "app",
+    defaultBaseRef: "main",
+    defaultBaseCommit: "0123456789abcdef",
+    archivedAt: null,
+  };
+  const row = { ...planRow, id: "task", phase: "new", bot: { id: "chief", name: "Chief" } };
+  const chat = {
+    spaceId: "home",
+    threadId: "thread",
+    botId: "chief",
+    messages: [{ seq: 0, role: "bot", blocks: [{ kind: "text", text: "It drifts." }] }],
+    run: null,
+    activeRuns: [],
+  };
+  const read = (answerChat: () => Response) => {
+    const chatReads: Array<{ spaceId: string | null; input: unknown }> = [];
+    const client = rakazoClient("http://127.0.0.1:5173", async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      switch (path) {
+        case "/rpc/spaces/list":
+          return Response.json({
+            json: { current: { id: "home", name: "Home", bots: [] }, spaces: [] },
+          });
+        case "/rpc/devWorkspace/projects/list":
+          return Response.json({ json: [project] });
+        case "/rpc/devWorkspace/capabilities":
+          return Response.json({ json: { authorizedRepositories: [] } });
+        case "/rpc/models/credentials":
+          return Response.json({ json: [] });
+        case "/rpc/devWorkspace/tasks/list":
+          return Response.json({ json: [row] });
+        case "/rpc/devWorkspace/tasks/get":
+          return Response.json({
+            json: { ...row, ...detailFields, activeCandidate: null, checks: [], plans: [] },
+          });
+        case "/rpc/threads/get":
+          chatReads.push({
+            spaceId: request.headers.get("x-rakazo-space-id"),
+            input: ((await request.json()) as { json: unknown }).json,
+          });
+          return answerChat();
+        default:
+          throw new Error("Unexpected read " + path);
+      }
+    });
+    const selection = { spaceId: "home", projectId: "project", taskId: "task" };
+    return {
+      chatReads,
+      data: readRakazoProject(client, selection, new AbortController().signal),
+    };
+  };
+  const answered = read(() => Response.json({ json: chat }));
+  await expect(answered.data).resolves.toMatchObject({
+    task: { id: "task" },
+    evidence: { kind: "empty" },
+    reply: { text: "It drifts.", state: "answered" },
+  });
+  expect(answered.chatReads).toEqual([{ spaceId: "home", input: { devTaskId: "task" } }]);
+  const failed = read(() => new Response(null, { status: 500 }));
+  await expect(failed.data).resolves.toMatchObject({
+    task: { id: "task" },
+    evidence: { kind: "empty" },
+    reply: null,
+  });
 });
 
 it("creates one task per request, approves and accepts in its workspace, and reports what Rakazo refused", async () => {

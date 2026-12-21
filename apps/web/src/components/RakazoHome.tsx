@@ -7,6 +7,7 @@ import {
   taskGroup,
   watchProject,
   type AvailableRepository,
+  type LiveT3,
   type PlanApproval,
   type RakazoSelection,
   type RakazoState,
@@ -28,7 +29,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } fr
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { randomUUID } from "../lib/utils";
-import { forgetAsks, RakazoAsk, useLiveT3Models, type LiveModel } from "./RakazoAsk";
+import { forgetAsks, RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -58,6 +59,7 @@ function useLabels(): Record<string, string> {
     checking: gt`Checking`,
     plan_ready: gt`Plan ready`,
     new: gt`New`,
+    answered: gt`Answered`,
     asking: gt`Waiting for input`,
     stopped: gt`Stopped`,
     changed: gt`Changes ready`,
@@ -337,13 +339,7 @@ export default function RakazoHomeRoute({ origin }: { origin: string }) {
   return <RakazoHome origin={origin} t3Models={useLiveT3Models()} />;
 }
 
-export function RakazoHome({
-  origin,
-  t3Models,
-}: {
-  origin: string;
-  t3Models: ReadonlyArray<LiveModel>;
-}) {
+export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: LiveT3 }) {
   const gt = useGT();
   const labels = useLabels();
   const [state, setState] = useState<RakazoState>({ kind: "loading" });
@@ -560,6 +556,10 @@ export function RakazoHome({
   const project = data?.project;
   const task = data?.task;
   const evidence = data?.evidence;
+  const reply = data?.reply;
+  // Rakazo keeps a task it only answered "new". Its chat says whether the bot answered or works on.
+  const phaseOf = (row: { id: string; phase: string }) =>
+    row.id === task?.id && row.phase === "new" && reply?.state ? reply.state : row.phase;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();
   const roster = data?.bots.filter((bot) => bot.name.toLowerCase().includes(term)) ?? [];
@@ -902,7 +902,7 @@ export function RakazoHome({
                                       : undefined
                                   }
                                 >
-                                  {labels[row.phase] ?? gt`Unknown`}
+                                  {labels[phaseOf(row)] ?? gt`Unknown`}
                                 </span>
                                 <span className="wrap-anywhere text-end">{row.bot.name}</span>
                               </span>
@@ -991,7 +991,7 @@ export function RakazoHome({
                       <>
                         <h2 className="wrap-anywhere font-medium text-lg">{task.title}</h2>
                         <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-sm">
-                          {AGENT_PHASES.has(task.phase) && (
+                          {AGENT_PHASES.has(phaseOf(task)) && (
                             <CircleDotIcon className="size-3.5 text-primary" />
                           )}
                           <span
@@ -1001,7 +1001,7 @@ export function RakazoHome({
                                 : "text-foreground"
                             }
                           >
-                            {labels[task.phase] ?? gt`Unknown`}
+                            {labels[phaseOf(task)] ?? gt`Unknown`}
                           </span>
                           <span className="wrap-anywhere">{task.bot.name}</span>
                         </p>
@@ -1076,7 +1076,13 @@ export function RakazoHome({
                             />
                           </div>
                         ) : evidence?.kind === "empty" ? (
-                          <T>No patch yet</T>
+                          reply?.text ? (
+                            <p className="wrap-anywhere whitespace-pre-wrap text-sm">
+                              {reply.text}
+                            </p>
+                          ) : (
+                            <T>No patch yet</T>
+                          )
                         ) : (
                           evidence?.kind === "current" && (
                             <>

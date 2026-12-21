@@ -23486,12 +23486,12 @@
   "fdb07d6509f37d90": "Bot",
   "a75c027ecb8db186": "Este espacio de trabajo no tiene ningún bot al que preguntar.",
   "c67d822456bf0ade": "Rakazo no respondió. Reintentar no creará una segunda tarea.",
-  "bf53b01d07eaf127": [
+  "b7639a01cde03dae": [
     "Ninguno de los modelos de la conexión ",
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " está listo en T3 ahora."
   ],
-  "1e54a9addaa6c82d": [
+  "2585e1f09fbcd026": [
     "Añade en Rakazo una conexión de modelos llamada ",
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " para que",
@@ -23508,5 +23508,16 @@
   "3e2e8cd2c3060d01": "Comprobaciones locales",
   "c1fa59116f36c02c": "CI remota no disponible",
   "e878c2815c0c1d96": "Aceptar en una rama nueva",
-  "f80698c1ae356b76": "Aceptando…"
+  "f80698c1ae356b76": "Aceptando…",
+  "c08af640063e6766": [
+    "Algunos modelos de la conexión ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " no están listos en T3 ahora."
+  ],
+  "c72be95bca977128": [
+    "Algunos modelos de la conexión ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " también están habilitados en otra conexión."
+  ],
+  "8add4081e25298b3": "Respondida"
 }

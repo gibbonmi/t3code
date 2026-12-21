@@ -1,0 +1,114 @@
+import { t3CodeModels } from "@t3tools/client-runtime/rakazo";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderModel,
+} from "@t3tools/contracts";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
+import { expect, it } from "vite-plus/test";
+import { liveT3Models } from "./RakazoAsk.logic";
+
+function provider(
+  instanceId: string,
+  driver: string,
+  models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "name" | "subProvider">>,
+  state: Partial<Pick<ServerProvider, "status" | "auth" | "displayName" | "subProviders">> = {},
+): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-20T00:00:00.000Z",
+    models: models.map((model) => ({ ...model, isCustom: false, capabilities: {} })),
+    slashCommands: [],
+    skills: [],
+    ...state,
+  };
+}
+
+it("names each ready T3 model by its instance, the way Rakazo's T3 Code connection enables it", () => {
+  const opus = { slug: "claude-opus-5-5", name: "Claude Opus 5.5" };
+  const providers = [
+    provider("claudeAgent", "claudeAgent", [opus, { slug: "claude-haiku-5-5", name: "Haiku" }]),
+    provider("claude_work", "claudeAgent", [opus], { displayName: "Claude Work" }),
+    // This machine turned Codex off; the snapshot still says enabled.
+    provider("codex", "codex", [{ slug: "gpt-5.5", name: "GPT-5.5" }]),
+    provider("cursor", "cursor", [{ slug: "auto", name: "Auto" }], { status: "warning" }),
+    provider("opencode", "opencode", [{ slug: "qwen3", name: "Qwen3" }], {
+      auth: { status: "unauthenticated" },
+    }),
+    provider(
+      "fx",
+      "fx",
+      [
+        { slug: "local/llama", name: "Llama", subProvider: "local" },
+        { slug: "cloud/kimi", name: "Kimi", subProvider: "cloud" },
+      ],
+      { subProviders: [{ name: "local" }, { name: "cloud", unavailableReason: "Signed out" }] },
+    ),
+  ];
+  const instance = (driver: string, enabled: boolean) => ({
+    driver: ProviderDriverKind.make(driver),
+    enabled,
+  });
+  const settings: UnifiedSettings = {
+    ...DEFAULT_UNIFIED_SETTINGS,
+    providerInstances: {
+      [ProviderInstanceId.make("claudeAgent")]: instance("claudeAgent", true),
+      [ProviderInstanceId.make("claude_work")]: instance("claudeAgent", true),
+      [ProviderInstanceId.make("codex")]: instance("codex", false),
+      [ProviderInstanceId.make("cursor")]: instance("cursor", true),
+      [ProviderInstanceId.make("opencode")]: instance("opencode", true),
+      [ProviderInstanceId.make("fx")]: instance("fx", true),
+    },
+    providerModelPreferences: {
+      [ProviderInstanceId.make("claudeAgent")]: {
+        hiddenModels: ["claude-haiku-5-5"],
+        modelOrder: [],
+      },
+    },
+  };
+
+  const live = liveT3Models(providers, settings);
+  expect(live).toEqual({
+    instanceIds: ["claudeAgent", "claude_work", "codex", "cursor", "opencode", "fx"],
+    models: [
+      { modelId: "claudeAgent/claude-opus-5-5", label: "Claude Opus 5.5 · Claude" },
+      { modelId: "claude_work/claude-opus-5-5", label: "Claude Opus 5.5 · Claude Work" },
+      { modelId: "fx/local/llama", label: "Llama · fx" },
+    ],
+  });
+
+  const t3Code = {
+    provider: "openai-compatible",
+    label: "T3 Code",
+    modelId: "claudeAgent/claude-opus-5-5",
+    enabledModelIds: [
+      "claudeAgent/claude-opus-5-5",
+      "claude_work/claude-opus-5-5",
+      "claudeAgent/claude-haiku-5-5",
+      "codex/gpt-5.5",
+    ],
+  };
+  const chief = { provider: "openai-compatible", modelId: "claudeAgent/claude-opus-5-5" };
+  expect(t3CodeModels([t3Code], live, chief)).toMatchObject({
+    models: [
+      { modelId: "claudeAgent/claude-opus-5-5" },
+      { modelId: "claude_work/claude-opus-5-5" },
+    ],
+    botChoice: { modelId: "claudeAgent/claude-opus-5-5" },
+    botDefault: null,
+    notRunning: 2,
+  });
+  // A bot pinned to a hidden or turned-off model gets no way around it.
+  for (const modelId of ["claudeAgent/claude-haiku-5-5", "codex/gpt-5.5"])
+    expect(t3CodeModels([t3Code], live, { provider: "openai-compatible", modelId })).toMatchObject({
+      botChoice: null,
+      botDefault: null,
+    });
+});

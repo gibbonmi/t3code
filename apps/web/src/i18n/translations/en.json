@@ -23186,16 +23186,19 @@
   "fdb07d6509f37d90": "Bot",
   "a75c027ecb8db186": "This workspace has no bot to ask.",
   "c67d822456bf0ade": "Rakazo didn't answer. A retry won't add a second task.",
-  "bf53b01d07eaf127": [
-    "None of the ",
-    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
-    " connection's models are ready in T3 now."
-  ],
-  "1e54a9addaa6c82d": [
-    "Add a model connection named ",
-    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
-    " in Rakazo to run",
+  "b7639a01cde03dae": [
+    "None of the",
     " ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "connection's models are ready in T3 now."
+  ],
+  "2585e1f09fbcd026": [
+    "Add a model connection named",
+    " ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "in Rakazo to run ",
     { "i": 3, "v": "v" },
     " on T3's models."
   ],
@@ -23208,5 +23211,20 @@
   "3e2e8cd2c3060d01": "Local checks",
   "c1fa59116f36c02c": "Remote CI unavailable",
   "e878c2815c0c1d96": "Accept on new branch",
-  "f80698c1ae356b76": "Accepting…"
+  "f80698c1ae356b76": "Accepting…",
+  "c08af640063e6766": [
+    "Some of the",
+    " ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "connection's models aren't ready in T3 now."
+  ],
+  "c72be95bca977128": [
+    "Some of the",
+    " ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " ",
+    "connection's models are also enabled on another connection."
+  ],
+  "8add4081e25298b3": "Answered"
 }

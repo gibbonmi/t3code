@@ -5,7 +5,12 @@ import { render } from "../../test/render";
 import { RakazoHome } from "./RakazoHome";
 
 const origin = "http://127.0.0.1:5173";
-const t3Models = [{ modelId: "claude-opus-4-5", label: "Claude Opus 4.5 · Claude" }];
+const opus = "claudeAgent/claude-opus-5-5";
+const t3Models = {
+  models: [{ modelId: opus, label: "Claude Opus 5.5 · Claude" }],
+  instanceIds: ["claudeAgent"],
+};
+const noT3Models = { models: [], instanceIds: [] };
 const t3CodeConnection = {
   id: "connection",
   provider: "openai-compatible",
@@ -13,8 +18,8 @@ const t3CodeConnection = {
   hasKey: true,
   isDefault: false,
   baseUrl: "http://127.0.0.1:8787/v1",
-  modelId: "claude-opus-4-5",
-  enabledModelIds: ["claude-opus-4-5"],
+  modelId: opus,
+  enabledModelIds: [opus],
 };
 
 type Write = { path: string; spaceId: string | null; input: Record<string, unknown> };
@@ -30,7 +35,7 @@ type ServedTask = {
 function taskDetail(task: ServedTask) {
   const accepted = task.phase === "accepted";
   const candidate =
-    task.phase === "plan_ready"
+    task.phase === "plan_ready" || task.phase === "new"
       ? null
       : {
           id: "change",
@@ -58,18 +63,21 @@ function taskDetail(task: ServedTask) {
     effectiveModel: { provider: task.model.provider, modelId: task.model.modelId },
     reconciliation: { driftDetected: false, interrupted: false },
     grants: [],
-    plans: [
-      {
-        taskId: task.id,
-        version: 1,
-        workspaceGeneration: 1,
-        status: task.phase === "plan_ready" ? "draft" : "approved",
-        summary: "Round the clock to minutes",
-        planSteps: [{ id: "1", title: "Edit time.mjs" }],
-        writeScope: ["src/time.mjs"],
-        namedChecks: [],
-      },
-    ],
+    plans:
+      task.phase === "new"
+        ? []
+        : [
+            {
+              taskId: task.id,
+              version: 1,
+              workspaceGeneration: 1,
+              status: task.phase === "plan_ready" ? "draft" : "approved",
+              summary: "Round the clock to minutes",
+              planSteps: [{ id: "1", title: "Edit time.mjs" }],
+              writeScope: ["src/time.mjs"],
+              namedChecks: [],
+            },
+          ],
     activeCandidate: candidate,
     checks: candidate
       ? [
@@ -89,7 +97,11 @@ function taskDetail(task: ServedTask) {
 }
 
 /** Rakazo's API for two workspaces both named Personal, each with an idle Chief. */
-function serveRakazo({ projectIn = [] as string[], connections = [] as unknown[] } = {}) {
+function serveRakazo({
+  projectIn = [] as string[],
+  connections = [] as unknown[],
+  askedPhase = "plan_ready",
+} = {}) {
   const projects: Array<{ id: string; spaceId: string; repositoryKey: string }> = projectIn.map(
     (spaceId) => ({ id: spaceId + "-rakazo", spaceId, repositoryKey: "rakazo" }),
   );
@@ -97,6 +109,7 @@ function serveRakazo({ projectIn = [] as string[], connections = [] as unknown[]
   const createReply = Promise.withResolvers<void>();
   const taskReply = Promise.withResolvers<void>();
   const writes: Write[] = [];
+  const chatReads: Write[] = [];
   let task: ServedTask | null = null;
   const authorized = [
     {
@@ -121,7 +134,16 @@ function serveRakazo({ projectIn = [] as string[], connections = [] as unknown[]
             current: {
               id: spaceId,
               name: "Personal",
-              bots: [{ id: spaceId + "-chief", name: "Chief", status: "idle", runErrorId: null }],
+              bots: [
+                {
+                  id: spaceId + "-chief",
+                  name: "Chief",
+                  status: "idle",
+                  runErrorId: null,
+                  modelProvider: "openai-compatible",
+                  modelId: opus,
+                },
+              ],
             },
             spaces: [
               { id: "home", name: "Personal" },
@@ -186,12 +208,35 @@ function serveRakazo({ projectIn = [] as string[], connections = [] as unknown[]
           id: "task",
           projectId: sent.projectId ?? "",
           botId: sent.botId ?? "",
-          phase: "plan_ready",
+          phase: askedPhase,
           model: { provider: sent.modelProvider, modelId: sent.modelId },
         };
         return Response.json({ json: taskDetail(task) });
       case "/rpc/devWorkspace/plans/approve":
         return Response.json({ json: {} });
+      case "/rpc/threads/get":
+        chatReads.push({ path: "/rpc/threads/get", spaceId: requested, input: sent });
+        // Chief answers in the task's chat and leaves no plan or patch.
+        return Response.json({
+          json: task && {
+            spaceId,
+            threadId: "thread",
+            botId: task.botId,
+            messages: [
+              { seq: 1, role: "user", blocks: [{ kind: "text", text: "Why does it drift?" }] },
+              {
+                seq: 2,
+                role: "bot",
+                blocks: [
+                  { kind: "steps", steps: [{ label: "Read skill", count: 1, outcomes: {} }] },
+                  { kind: "text", text: "It rounds in <b>src/time.mjs</b>." },
+                ],
+              },
+            ],
+            run: null,
+            activeRuns: [],
+          },
+        });
       case "/rpc/threads/send":
         // Chief finishes the approved plan and its check passes.
         if (task) task.phase = "verified";
@@ -210,6 +255,7 @@ function serveRakazo({ projectIn = [] as string[], connections = [] as unknown[]
   return {
     creates,
     writes,
+    chatReads,
     releaseCreate: () => createReply.resolve(),
     releaseTask: () => taskReply.resolve(),
   };
@@ -217,7 +263,7 @@ function serveRakazo({ projectIn = [] as string[], connections = [] as unknown[]
 
 it("imports a repository only after one confirmation and keeps the other on offer", async () => {
   const rakazo = serveRakazo();
-  await using screen = await render(<RakazoHome origin={origin} t3Models={[]} />);
+  await using screen = await render(<RakazoHome origin={origin} t3Models={noT3Models} />);
   const importRakazo = screen.getByRole("button", { name: "Import… rakazo" });
   await expect.element(importRakazo).toBeVisible();
   await expect.element(screen.getByText("projects/overview-at-scale")).toBeVisible();
@@ -246,7 +292,7 @@ it("imports a repository only after one confirmation and keeps the other on offe
 
 it("drops a reply for a workspace the person has left, even one with the same name", async () => {
   const rakazo = serveRakazo();
-  await using screen = await render(<RakazoHome origin={origin} t3Models={[]} />);
+  await using screen = await render(<RakazoHome origin={origin} t3Models={noT3Models} />);
   await screen.getByRole("button", { name: "Import… t3code" }).click();
   await screen.getByRole("button", { name: "Import project" }).click();
 
@@ -269,7 +315,7 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   await expect.element(prompt).toBeVisible();
   await expect
     .element(screen.getByRole("combobox", { name: "Model" }))
-    .toHaveTextContent("Claude Opus 4.5 · Claude");
+    .toHaveTextContent("Claude Opus 5.5 · Claude");
   const ask = screen.getByRole("button", { name: "Ask Chief" });
   // An empty prompt sends nothing.
   await ask.click({ force: true });
@@ -302,7 +348,27 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
     botId: "home-chief",
     title: "Fix the clock",
     modelProvider: "openai-compatible",
-    modelId: "claude-opus-4-5",
+    modelId: opus,
+  });
+});
+
+it("shows Chief's answer to a question that needs no change, read from that task's own chat", async () => {
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    connections: [t3CodeConnection],
+    askedPhase: "new",
+  });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await screen.getByRole("textbox", { name: "Ask Chief" }).fill("Why does the clock drift?");
+  await screen.getByRole("button", { name: "Ask Chief" }).click();
+  rakazo.releaseTask();
+  await expect.element(screen.getByText("It rounds in <b>src/time.mjs</b>.")).toBeVisible();
+  await expect.element(screen.getByText("Answered").first()).toBeVisible();
+  await expect.element(screen.getByText("No patch yet")).not.toBeInTheDocument();
+  expect(rakazo.chatReads.at(-1)).toEqual({
+    path: "/rpc/threads/get",
+    spaceId: "home",
+    input: { devTaskId: "task" },
   });
 });
 

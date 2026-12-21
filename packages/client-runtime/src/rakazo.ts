@@ -154,6 +154,24 @@ const decodeConnections = Schema.decodeUnknownSync(
     }),
   ),
 );
+// Only what shows a bot's answer. Steps, tool calls and the rest of the chat stay in Rakazo.
+const isThread = Schema.is(
+  Schema.Struct({
+    spaceId: Schema.String,
+    threadId: Schema.String,
+    botId: Schema.String,
+    messages: Schema.Array(
+      Schema.Struct({
+        seq: Schema.Number,
+        role: Schema.String,
+        blocks: Schema.Array(Schema.Unknown),
+      }),
+    ),
+    run: Schema.NullOr(Schema.Unknown),
+    activeRuns: Schema.optional(Schema.Array(Schema.Struct({ status: Schema.String }))),
+  }),
+);
+const isTextBlock = Schema.is(Schema.Struct({ kind: Schema.Literal("text"), text: Schema.String }));
 const Workspace = Schema.Struct({ id: Schema.String, name: Schema.String });
 // Rakazo calls a workspace a Space. `current` is the one the request acted in, with its roster.
 const decodeNavigation = Schema.decodeUnknownSync(
@@ -221,6 +239,7 @@ type Router = {
     };
   };
   threads: {
+    get: Call<{ devTaskId: string }>;
     send: Call<{ devTaskId: string; expectedThreadId: string; text: string; clientNonce: string }>;
   };
   models: { credentials: Call<undefined> };
@@ -373,7 +392,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         approval: planApproval(detail, plan),
         interruptionReason,
       } as const;
-    return { kind: "empty", interruptionReason } as const;
+    return { kind: "empty", interruptionReason, threadId: detail.threadId } as const;
   }
   const checks = new Map<string, (typeof detail.checks)[number]>();
   for (const check of detail.checks) {
@@ -406,6 +425,42 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         ? { branch: acceptedRef, commit: acceptedCommit }
         : null,
   } as const;
+}
+
+/**
+ * The bot's latest words in a task's own chat. They answer the task only while no run is open or
+ * failed and nothing came after them. Null for a chat of another workspace, task or bot.
+ */
+export function taskReply(
+  expected: { spaceId: string; threadId: string; botId: string },
+  thread: unknown,
+) {
+  if (
+    !isThread(thread) ||
+    thread.spaceId !== expected.spaceId ||
+    thread.threadId !== expected.threadId ||
+    thread.botId !== expected.botId
+  )
+    return null;
+  const messages = [...thread.messages].sort((left, right) => left.seq - right.seq);
+  const textOf = (message: (typeof messages)[number]) =>
+    message.blocks
+      .filter(isTextBlock)
+      .map((block) => block.text)
+      .join("\n\n")
+      .trim();
+  const reply = messages.findLast((message) => message.role === "bot" && textOf(message));
+  const activeRuns = thread.activeRuns ?? [];
+  const state = activeRuns.some(
+    (run) => run.status === "waiting_input" || run.status === "waiting_takeover",
+  )
+    ? "asking"
+    : activeRuns.length
+      ? "working"
+      : thread.run === null && reply !== undefined && reply === messages.at(-1)
+        ? "answered"
+        : null;
+  return { text: reply ? textOf(reply) : null, state } as const;
 }
 
 export type RakazoSelection = { spaceId?: string; projectId?: string; taskId?: string };
@@ -482,9 +537,21 @@ export async function readProject(
       )
     : [];
   const task = tasks.find((t) => t.id === selection.taskId);
-  const evidence = task
-    ? currentEvidence(task, await api.tasks.get({ taskId: task.id }, options))
-    : null;
+  const [detail, thread] = task
+    ? await Promise.all([
+        api.tasks.get({ taskId: task.id }, options),
+        // The reply only adds to the task, so a failed read leaves the rest in place.
+        client.threads.get({ devTaskId: task.id }, options).catch(() => null),
+      ])
+    : [null, null];
+  const evidence = task ? currentEvidence(task, detail) : null;
+  const reply =
+    task && evidence?.kind === "empty"
+      ? taskReply(
+          { spaceId: selection.spaceId, threadId: evidence.threadId, botId: task.bot.id },
+          thread,
+        )
+      : null;
   return {
     workspace: { id: navigation.current.id, name: navigation.current.name },
     workspaces: navigation.spaces,
@@ -497,6 +564,7 @@ export async function readProject(
     tasks,
     task,
     evidence,
+    reply,
     requestedId: selection.taskId,
   };
 }
@@ -541,15 +609,28 @@ export const T3_CODE_CONNECTION = "T3 Code";
 const COMPATIBLE_PROVIDER = "openai-compatible";
 export type ModelConnections = NonNullable<Awaited<ReturnType<typeof readModelConnections>>>;
 export type ModelChoice = { provider: string; modelId: string; label: string };
+type ModelRef = { provider: string; modelId: string };
+
+/** The id T3's companion serves a model under, so two instances of one driver stay apart. */
+export function t3ModelId(instanceId: string, slug: string) {
+  return instanceId + "/" + slug;
+}
+
+/** What T3 runs now, by `t3ModelId`, and every provider instance it has in any state. */
+export type LiveT3 = {
+  models: ReadonlyArray<{ modelId: string; label: string }>;
+  instanceIds: ReadonlyArray<string>;
+};
 
 /**
- * The models T3 runs now that Rakazo reaches through the account's T3 Code connection, matched by
- * exact id. An id another compatible connection also serves is left out: a task names a model,
- * not a connection, so Rakazo could run it elsewhere.
+ * Models T3 runs that Rakazo reaches through the T3 Code connection, by exact id. An id another
+ * compatible connection serves is left out: a task names no connection, so it could run there.
+ * A bot's own model that T3 would run is offered only here, never as the bot's default.
  */
 export function t3CodeModels(
   connections: ModelConnections | null,
-  live: ReadonlyArray<{ modelId: string; label: string }>,
+  live: LiveT3,
+  botModel: ModelRef | null,
 ) {
   const compatible = (connections ?? []).filter(
     (connection) => connection.provider === COMPATIBLE_PROVIDER,
@@ -565,13 +646,29 @@ export function t3CodeModels(
   const elsewhere = new Set(
     compatible.filter((connection) => connection.label !== T3_CODE_CONNECTION).flatMap(served),
   );
+  const running = new Set(live.models.map((model) => model.modelId));
+  const models = live.models.flatMap((model): ModelChoice[] =>
+    exposed.has(model.modelId) && !elsewhere.has(model.modelId)
+      ? [{ provider: COMPATIBLE_PROVIDER, modelId: model.modelId, label: model.label }]
+      : [],
+  );
+  const botChoice = botModel
+    ? models.find(
+        (model) => model.provider === botModel.provider && model.modelId === botModel.modelId,
+      )
+    : undefined;
+  const instanceEnd = botModel?.modelId.indexOf("/") ?? -1;
+  const botRunsOnT3 =
+    botModel?.provider === COMPATIBLE_PROVIDER &&
+    (exposed.has(botModel.modelId) ||
+      (instanceEnd > 0 && live.instanceIds.includes(botModel.modelId.slice(0, instanceEnd))));
   return {
     connected: bridge.length > 0,
-    models: live.flatMap((model): ModelChoice[] =>
-      exposed.has(model.modelId) && !elsewhere.has(model.modelId)
-        ? [{ provider: COMPATIBLE_PROVIDER, modelId: model.modelId, label: model.label }]
-        : [],
-    ),
+    models,
+    botChoice: botChoice ?? null,
+    botDefault: botModel && !botChoice && !botRunsOnT3 ? botModel : null,
+    notRunning: [...exposed].filter((id) => !running.has(id)).length,
+    shared: [...exposed].filter((id) => running.has(id) && elsewhere.has(id)).length,
   };
 }
 

@@ -23556,12 +23556,12 @@
   "fdb07d6509f37d90": "Bot",
   "a75c027ecb8db186": "In diesem Workspace gibt es keinen Bot, den du fragen kannst.",
   "c67d822456bf0ade": "Rakazo hat nicht geantwortet. Ein erneuter Versuch legt keine zweite Aufgabe an.",
-  "bf53b01d07eaf127": [
+  "b7639a01cde03dae": [
     "Keines der Modelle der Verbindung ",
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " ist gerade in T3 bereit."
   ],
-  "1e54a9addaa6c82d": [
+  "2585e1f09fbcd026": [
     "Lege in Rakazo eine Modellverbindung namens ",
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " an, damit",
@@ -23578,5 +23578,16 @@
   "3e2e8cd2c3060d01": "Lokale Prüfungen",
   "c1fa59116f36c02c": "Remote-CI nicht verfügbar",
   "e878c2815c0c1d96": "Auf neuem Branch übernehmen",
-  "f80698c1ae356b76": "Wird übernommen…"
+  "f80698c1ae356b76": "Wird übernommen…",
+  "c08af640063e6766": [
+    "Einige Modelle der Verbindung ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " sind gerade nicht in T3 bereit."
+  ],
+  "c72be95bca977128": [
+    "Einige Modelle der Verbindung ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " sind auch in einer anderen Verbindung aktiviert."
+  ],
+  "8add4081e25298b3": "Beantwortet"
 }

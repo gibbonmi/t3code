@@ -25132,12 +25132,12 @@
   "fdb07d6509f37d90": "Bot",
   "a75c027ecb8db186": "W tym obszarze roboczym nie ma bota, którego można zapytać.",
   "c67d822456bf0ade": "Rakazo nie odpowiedziało. Ponowna próba nie utworzy drugiego zadania.",
-  "bf53b01d07eaf127": [
+  "b7639a01cde03dae": [
     "Żaden model połączenia ",
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " nie jest teraz gotowy w T3."
   ],
-  "1e54a9addaa6c82d": [
+  "2585e1f09fbcd026": [
     "Dodaj w Rakazo połączenie modeli o nazwie ",
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     ", aby",
@@ -25154,5 +25154,16 @@
   "3e2e8cd2c3060d01": "Kontrole lokalne",
   "c1fa59116f36c02c": "Zdalne CI niedostępne",
   "e878c2815c0c1d96": "Zaakceptuj na nowej gałęzi",
-  "f80698c1ae356b76": "Akceptowanie…"
+  "f80698c1ae356b76": "Akceptowanie…",
+  "c08af640063e6766": [
+    "Niektóre modele połączenia ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " nie są teraz gotowe w T3."
+  ],
+  "c72be95bca977128": [
+    "Niektóre modele połączenia ",
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    " są też włączone w innym połączeniu."
+  ],
+  "8add4081e25298b3": "Odpowiedziano"
 }
