@@ -295,8 +295,11 @@ export function rakazoClient(
   );
 }
 
-export function taskGroup(task: RakazoTask) {
-  switch (task.phase) {
+export function taskGroup(task: RakazoTask, phase = task.phase) {
+  switch (phase) {
+    case "new":
+    case "answered":
+      return "tasks";
     case "working":
     case "planning":
     case "checking":

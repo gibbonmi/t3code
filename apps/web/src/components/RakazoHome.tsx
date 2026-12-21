@@ -567,7 +567,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
     (row) => row.title.toLowerCase().includes(term) || row.bot.name.toLowerCase().includes(term),
   );
   const hidden = tasks.filter(
-    (row) => taskGroup(row) === "attention" && !matches.includes(row),
+    (row) => taskGroup(row, phaseOf(row)) === "attention" && !matches.includes(row),
   ).length;
   const activeReview = review && review.spaceId === data?.workspace.id ? review : null;
   const writing = approving?.status.kind === "sending" || accepting?.status.kind === "sending";
@@ -865,13 +865,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: Liv
                       <T>No matching tasks</T>
                     </p>
                   )}
-                  {(["attention", "active", "closed"] as const).map((group) => {
-                    const rows = matches.filter((row) => taskGroup(row) === group);
+                  {(["attention", "active", "tasks", "closed"] as const).map((group) => {
+                    const rows = matches.filter((row) => taskGroup(row, phaseOf(row)) === group);
                     if (!rows.length) return null;
                     return (
                       <section key={group}>
                         <h2 className="mb-2 flex gap-2 font-medium text-sm">
-                          {labels[group]}{" "}
+                          {group === "tasks" ? <T>Tasks</T> : labels[group]}{" "}
                           <span className="text-muted-foreground">{rows.length}</span>
                         </h2>
                         <div className="@container divide-y overflow-hidden rounded-xl border">

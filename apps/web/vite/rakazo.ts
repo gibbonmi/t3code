@@ -2,16 +2,16 @@
 import * as NodeHttp from "node:http";
 import type { Plugin } from "vite-plus";
 
+const taskChat = "/rpc/threads/get";
+const continueTask = "/rpc/threads/send";
 // Each write must name its workspace instead of acting in the session's default.
 const writes = new Set([
   "/rpc/devWorkspace/projects/create",
   "/rpc/devWorkspace/tasks/create",
   "/rpc/devWorkspace/plans/approve",
   "/rpc/devWorkspace/candidates/accept",
-  "/rpc/threads/send",
+  continueTask,
 ]);
-// A chat read must name one task, never a bot's or group's own chat.
-const taskChat = "/rpc/threads/get";
 const paths = new Set([
   ...writes,
   taskChat,
@@ -26,14 +26,23 @@ const paths = new Set([
   "/rpc/spaces/list",
 ]);
 
-/** Whether an oRPC request body is exactly `{ json: { devTaskId } }`. */
-function namesOneTask(body: string) {
+/** Only task reads and the continuation sent by Approve plan belong on these chat routes. */
+function namesOneTask(path: string, body: string) {
   try {
-    const sent = JSON.parse(body) as { json?: { devTaskId?: unknown } };
+    const sent = JSON.parse(body) as { json?: Record<string, unknown> };
+    const input = sent?.json;
+    if (!input || Object.keys(sent).length !== 1) return false;
+    const { devTaskId, expectedThreadId, clientNonce, text } = input;
+    if (typeof devTaskId !== "string" || !devTaskId.trim()) return false;
+    if (path === taskChat) return Object.keys(input).length === 1;
+    if (typeof clientNonce !== "string") return false;
+    const plan = /^continue:approve:v([1-9]\d*):g[1-9]\d*:write(?::[1-9]\d*)?$/.exec(clientNonce);
     return (
-      Object.keys(sent).join() === "json" &&
-      Object.keys(sent.json ?? {}).join() === "devTaskId" &&
-      typeof sent.json?.devTaskId === "string"
+      Object.keys(input).length === 4 &&
+      typeof expectedThreadId === "string" &&
+      expectedThreadId.trim().length > 0 &&
+      plan !== null &&
+      text === `Plan v${plan[1]} is approved. Continue implementing the approved plan.`
     );
   } catch {
     return false;
@@ -111,16 +120,26 @@ export function rakazoDesktopPlugin(api: string): Plugin {
           res.on("close", () => upstream.destroy());
           send(upstream);
         };
-        if (req.url !== taskChat) {
+        const path = req.url;
+        if (path !== taskChat && path !== continueTask) {
           forward((upstream) => req.pipe(upstream));
           return;
         }
         // Nothing reaches Rakazo until the whole input names one task.
         const chunks: Buffer[] = [];
-        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        let size = 0;
+        req.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > 8192) {
+            if (!res.writableEnded) res.writeHead(413).end();
+            return;
+          }
+          chunks.push(chunk);
+        });
         req.on("end", () => {
+          if (res.writableEnded) return;
           const body = Buffer.concat(chunks);
-          if (namesOneTask(body.toString("utf8"))) forward((upstream) => upstream.end(body));
+          if (namesOneTask(path, body.toString("utf8"))) forward((upstream) => upstream.end(body));
           else res.writeHead(403).end();
         });
       });

@@ -364,6 +364,7 @@ it("shows Chief's answer to a question that needs no change, read from that task
   rakazo.releaseTask();
   await expect.element(screen.getByText("It rounds in <b>src/time.mjs</b>.")).toBeVisible();
   await expect.element(screen.getByText("Answered").first()).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: /Needs you/ })).not.toBeInTheDocument();
   await expect.element(screen.getByText("No patch yet")).not.toBeInTheDocument();
   expect(rakazo.chatReads.at(-1)).toEqual({
     path: "/rpc/threads/get",
