@@ -25165,5 +25165,14 @@
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " są też włączone w innym połączeniu."
   ],
-  "8add4081e25298b3": "Odpowiedziano"
+  "8add4081e25298b3": "Odpowiedziano",
+  "487a742d61293764": ["Model dla ", ["bot"], ": ", ["model"]],
+  "92b096990468b9f1": ["Rakazo nie oferuje już modelu ", ["model"], "."],
+  "b56a9f0d0b8ab63f": ["Model na następną turę: ", ["model"]],
+  "a84ac765588d1857": [
+    "Rakazo nie odpowiedziało. Następna tura może nie użyć modelu ",
+    ["model"],
+    "."
+  ],
+  "d32eca3e5fe3048d": "Następna tura"
 }

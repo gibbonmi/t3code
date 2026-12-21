@@ -23626,5 +23626,14 @@
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " sont aussi activés sur une autre connexion."
   ],
-  "8add4081e25298b3": "Répondue"
+  "8add4081e25298b3": "Répondue",
+  "487a742d61293764": ["Modèle pour ", ["bot"], " : ", ["model"]],
+  "92b096990468b9f1": ["Rakazo ne propose plus ", ["model"], "."],
+  "b56a9f0d0b8ab63f": ["Modèle pour le prochain tour : ", ["model"]],
+  "a84ac765588d1857": [
+    "Rakazo n'a pas répondu. Le prochain tour n'utilisera peut-être pas ",
+    ["model"],
+    "."
+  ],
+  "d32eca3e5fe3048d": "Prochain tour"
 }

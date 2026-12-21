@@ -1,4 +1,4 @@
-import { t3CodeModels } from "@t3tools/client-runtime/rakazo";
+import { type ModelChoice, t3CodeModels } from "@t3tools/client-runtime/rakazo";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -7,12 +7,15 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { expect, it } from "vite-plus/test";
-import { liveT3Models } from "./RakazoAsk.logic";
+import { effortModel, liveT3Models, modelName, offeredCatalog } from "./RakazoAsk.logic";
 
 function provider(
   instanceId: string,
   driver: string,
-  models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "name" | "subProvider">>,
+  models: ReadonlyArray<
+    Pick<ServerProviderModel, "slug" | "name" | "subProvider"> &
+      Partial<Pick<ServerProviderModel, "capabilities">>
+  >,
   state: Partial<Pick<ServerProvider, "status" | "auth" | "displayName" | "subProviders">> = {},
 ): ServerProvider {
   return {
@@ -24,7 +27,7 @@ function provider(
     status: "ready",
     auth: { status: "authenticated" },
     checkedAt: "2026-12-20T00:00:00.000Z",
-    models: models.map((model) => ({ ...model, isCustom: false, capabilities: {} })),
+    models: models.map((model) => ({ capabilities: {}, ...model, isCustom: false })),
     slashCommands: [],
     skills: [],
     ...state,
@@ -74,15 +77,20 @@ it("names each ready T3 model by its instance, the way Rakazo's T3 Code connecti
     },
   };
 
-  const live = liveT3Models(providers, settings);
-  expect(live).toEqual({
-    instanceIds: ["claudeAgent", "claude_work", "codex", "cursor", "opencode", "fx"],
-    models: [
-      { modelId: "claudeAgent/claude-opus-5-5", label: "Claude Opus 5.5 · Claude" },
-      { modelId: "claude_work/claude-opus-5-5", label: "Claude Opus 5.5 · Claude Work" },
-      { modelId: "fx/local/llama", label: "Llama · fx" },
-    ],
-  });
+  const live = liveT3Models(providers, settings, null);
+  expect(live.instanceIds).toEqual([
+    "claudeAgent",
+    "claude_work",
+    "codex",
+    "cursor",
+    "opencode",
+    "fx",
+  ]);
+  expect(live.models.map(({ modelId, label }) => ({ modelId, label }))).toEqual([
+    { modelId: "claudeAgent/claude-opus-5-5", label: "Claude Opus 5.5 · Claude" },
+    { modelId: "claude_work/claude-opus-5-5", label: "Claude Opus 5.5 · Claude Work" },
+    { modelId: "fx/local/llama", label: "Llama · fx" },
+  ]);
 
   const t3Code = {
     provider: "openai-compatible",
@@ -111,4 +119,89 @@ it("names each ready T3 model by its instance, the way Rakazo's T3 Code connecti
       botChoice: null,
       botDefault: null,
     });
+});
+
+it("lists only what Rakazo offers, with the model's own effort words cut to the shared levels", () => {
+  const effort = {
+    id: "effort",
+    label: "Reasoning",
+    type: "select" as const,
+    options: [
+      { id: "low", label: "Low" },
+      { id: "medium", label: "Medium", isDefault: true },
+      { id: "xhigh", label: "Extra High" },
+      { id: "ultracode", label: "Ultracode" },
+      { id: "ultrathink", label: "Ultrathink" },
+    ],
+    promptInjectedValues: ["ultrathink"],
+  };
+  const live = liveT3Models(
+    [
+      provider("claudeAgent", "claudeAgent", [
+        {
+          slug: "claude-opus-5-5",
+          name: "Claude Opus 5.5",
+          capabilities: {
+            optionDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean" }, effort],
+          },
+        },
+        { slug: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
+      ]),
+      provider("codex", "codex", [{ slug: "gpt-5.5", name: "GPT-5.5" }]),
+      provider(
+        "fx",
+        "fx",
+        [
+          { slug: "local/llama", name: "Llama", subProvider: "local" },
+          { slug: "cloud/kimi", name: "Kimi", subProvider: "cloud" },
+        ],
+        { subProviders: [{ name: "local" }, { name: "cloud" }] },
+      ),
+    ],
+    {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [ProviderInstanceId.make("fx")]: { driver: ProviderDriverKind.make("fx"), enabled: true },
+      },
+    },
+    null,
+  );
+  const opus = live.models.find((model) => model.modelId === "claudeAgent/claude-opus-5-5");
+  if (!opus) throw new Error("Expected Opus");
+  // Levels only T3 knows, or that a prompt switches on, mean nothing to Rakazo.
+  expect(opus.levels).toEqual(["low", "medium", "xhigh"]);
+  expect(live.models.find((model) => model.modelId === "codex/gpt-5.5")?.levels).toEqual([]);
+
+  const choice = (modelId: string): ModelChoice => ({
+    provider: "openai-compatible",
+    modelId,
+    label: modelId,
+    levels: ["low", "xhigh"],
+    defaultLevel: "xhigh",
+  });
+  const offered = offeredCatalog(live, [choice(opus.modelId), choice("fx/local/llama")]);
+  expect(offered.entries.map((entry) => entry.instanceId)).toEqual(["claudeAgent", "fx"]);
+  expect(offered.entries[1]?.snapshot.subProviders).toEqual([{ name: "local" }]);
+  expect([...offered.options.values()].flat().map((option) => option.slug)).toEqual([
+    "claude-opus-5-5",
+    "local/llama",
+  ]);
+  // Rakazo's connection sets the default, not the model's own.
+  expect(effortModel(opus, choice(opus.modelId)).capabilities?.optionDescriptors).toEqual([
+    {
+      id: "effort",
+      label: "Reasoning",
+      type: "select",
+      options: [
+        { id: "low", label: "Low" },
+        { id: "xhigh", label: "Extra High", isDefault: true },
+      ],
+    },
+  ]);
+
+  const named = (modelId: string, thinkingLevel: string | null = null) =>
+    modelName(live, { provider: "openai-compatible", modelId, thinkingLevel });
+  expect(named(opus.modelId, "xhigh")).toBe("Claude Opus 5.5 · Claude · Extra High");
+  expect(named("claudeAgent/retired")).toBe("retired · Claude");
+  expect(named("gone/model")).toBe("gone/model");
 });

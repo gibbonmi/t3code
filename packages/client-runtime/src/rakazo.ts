@@ -11,6 +11,7 @@ const decodeRoster = Schema.decodeUnknownSync(
       runErrorId: Schema.NullOr(Schema.String),
       modelProvider: Schema.optional(Schema.NullOr(Schema.String)),
       modelId: Schema.optional(Schema.NullOr(Schema.String)),
+      thinkingLevel: Schema.optional(Schema.NullOr(Schema.String)),
       archivedAt: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
@@ -41,7 +42,11 @@ export function workspaceBots(raw: unknown) {
       archived: Boolean(bot.archivedAt),
       model:
         bot.modelProvider && bot.modelId
-          ? { provider: bot.modelProvider, modelId: bot.modelId }
+          ? {
+              provider: bot.modelProvider,
+              modelId: bot.modelId,
+              thinkingLevel: bot.thinkingLevel ?? null,
+            }
           : null,
     };
   });
@@ -71,6 +76,10 @@ const Detail = Schema.Struct({
   spaceId: Schema.String,
   threadId: Schema.String,
   interruptionReason: Schema.NullOr(Schema.String),
+  version: Schema.Number,
+  modelProvider: Schema.NullOr(Schema.String),
+  modelId: Schema.NullOr(Schema.String),
+  thinkingLevel: Schema.NullOr(Schema.String),
   effectiveModel: Schema.Struct({
     provider: Schema.NullOr(Schema.String),
     modelId: Schema.NullOr(Schema.String),
@@ -143,7 +152,14 @@ const decodeCapabilities = Schema.decodeUnknownSync(
   }),
 );
 const decodeTasks = Schema.decodeUnknownSync(Schema.Array(Task));
-// Only what names a connection's models. Addresses and key state stay in Rakazo.
+const ReasoningSettings = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    reasoning: Schema.optional(Schema.Boolean),
+    thinkingLevel: Schema.optional(Schema.String),
+  }),
+);
+// Only what names a connection's models and how they reason. Addresses and key state stay in Rakazo.
 const decodeConnections = Schema.decodeUnknownSync(
   Schema.Array(
     Schema.Struct({
@@ -151,6 +167,10 @@ const decodeConnections = Schema.decodeUnknownSync(
       label: Schema.String,
       modelId: Schema.optional(Schema.String),
       enabledModelIds: Schema.optional(Schema.Array(Schema.String)),
+      apiProtocol: Schema.optional(Schema.String),
+      thinkingLevel: Schema.optional(Schema.NullOr(Schema.String)),
+      modelSettings: Schema.optional(ReasoningSettings),
+      modelDefaults: Schema.optional(ReasoningSettings),
     }),
   ),
 );
@@ -222,7 +242,14 @@ type Router = {
         initialPrompt: string;
         modelProvider: string;
         modelId: string;
+        thinkingLevel: string | null;
         clientNonce: string;
+      }>;
+      update: Call<{
+        taskId: string;
+        modelProvider: string | null;
+        modelId: string | null;
+        thinkingLevel: string | null;
       }>;
     };
     plans: {
@@ -363,6 +390,30 @@ function planApproval(detail: Detail, plan: Plan) {
 }
 export type PlanApproval = NonNullable<ReturnType<typeof planApproval>>;
 
+/** What the task's next turn runs on, and the task's own choice; without one it follows its bot. */
+function nextTurnModel(detail: Detail) {
+  const { effectiveModel, modelProvider, modelId, thinkingLevel } = detail;
+  return {
+    version: detail.version,
+    runs:
+      effectiveModel.provider && effectiveModel.modelId
+        ? { provider: effectiveModel.provider, modelId: effectiveModel.modelId }
+        : null,
+    own: modelProvider && modelId ? { provider: modelProvider, modelId, thinkingLevel } : null,
+  };
+}
+export type NextTurn = ReturnType<typeof nextTurnModel>;
+
+/** The next turn's model with its effort. Only the task's own choice or its bot can name one. */
+export function nextTurnShown({ runs, own }: NextTurn, botModel: TaskModel | null) {
+  if (!runs) return null;
+  const chosen = own ?? botModel;
+  return {
+    ...runs,
+    thinkingLevel: sameModel(chosen, runs) ? (chosen?.thinkingLevel ?? null) : null,
+  };
+}
+
 export function currentEvidence(row: RakazoTask, raw: unknown) {
   const detail = decodeDetail(raw);
   const candidate = detail.activeCandidate;
@@ -380,6 +431,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
     return { kind: "changed" } as const;
   }
   const { interruptionReason } = detail;
+  const nextTurn = nextTurnModel(detail);
   if (!candidate) {
     const plan = detail.plans.find(
       (plan) =>
@@ -394,8 +446,9 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         plan,
         approval: planApproval(detail, plan),
         interruptionReason,
+        nextTurn,
       } as const;
-    return { kind: "empty", interruptionReason, threadId: detail.threadId } as const;
+    return { kind: "empty", interruptionReason, threadId: detail.threadId, nextTurn } as const;
   }
   const checks = new Map<string, (typeof detail.checks)[number]>();
   for (const check of detail.checks) {
@@ -416,6 +469,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
     patch: candidate.patchText,
     checks: [...checks.values()],
     interruptionReason,
+    nextTurn,
     accept:
       acceptedAt === null &&
       candidate.changedFiles.length > 0 &&
@@ -609,10 +663,31 @@ export async function importRepository(
 }
 
 export const T3_CODE_CONNECTION = "T3 Code";
-const COMPATIBLE_PROVIDER = "openai-compatible";
+export const COMPATIBLE_PROVIDER = "openai-compatible";
 export type ModelConnections = NonNullable<Awaited<ReturnType<typeof readModelConnections>>>;
-export type ModelChoice = { provider: string; modelId: string; label: string };
 type ModelRef = { provider: string; modelId: string };
+/** A model with the effort levels it can be asked for, lowest first; none when it has no choice. */
+export type ModelChoice = ModelRef & {
+  label: string;
+  levels: ReadonlyArray<Effort>;
+  /** The level it runs at when nobody picks one. */
+  defaultLevel: Effort | null;
+};
+/** A model and effort exactly as a task saves them. */
+export type TaskModel = ModelRef & { thinkingLevel: string | null };
+
+/** The effort levels T3's CLIs and Rakazo both name, lowest first. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+export function sameModel(left: ModelRef | null, right: ModelRef | null) {
+  return left?.provider === right?.provider && left?.modelId === right?.modelId;
+}
+
+/** The wanted effort where the model has it, else the model's default, so none outlives its model. */
+export function effortFor(choice: ModelChoice, wanted: string | null | undefined) {
+  return choice.levels.find((level) => level === wanted) ?? choice.defaultLevel;
+}
 
 /** The id T3's companion serves a model under, so two instances of one driver stay apart. */
 export function t3ModelId(instanceId: string, slug: string) {
@@ -621,45 +696,84 @@ export function t3ModelId(instanceId: string, slug: string) {
 
 /** What T3 runs now, by `t3ModelId`, and every provider instance it has in any state. */
 export type LiveT3 = {
-  models: ReadonlyArray<{ modelId: string; label: string }>;
+  models: ReadonlyArray<{ modelId: string; label: string; levels: ReadonlyArray<Effort> }>;
   instanceIds: ReadonlyArray<string>;
 };
+
+type ModelConnection = ModelConnections[number];
+
+function servedModels(connection: ModelConnection) {
+  if (connection.enabledModelIds?.length) return connection.enabledModelIds;
+  return connection.modelId ? [connection.modelId] : [];
+}
+
+/** The efforts both T3's model and Rakazo's connection to it support, and the one Rakazo falls back to. */
+function sharedEfforts(
+  connection: ModelConnection | undefined,
+  modelId: string,
+  levels: ReadonlyArray<Effort>,
+) {
+  const own = connection?.modelSettings?.[modelId];
+  const inherited = connection?.modelDefaults?.[modelId];
+  if (!connection || !(own?.reasoning ?? inherited?.reasoning))
+    return { levels: [], defaultLevel: null };
+  // Rakazo turns every Anthropic Messages effort into a budget that stops at high.
+  const shared =
+    connection.apiProtocol === "anthropic-messages"
+      ? levels.filter((level) => level !== "xhigh" && level !== "max")
+      : levels;
+  const saved =
+    own?.thinkingLevel ??
+    inherited?.thinkingLevel ??
+    (connection.modelId === modelId ? connection.thinkingLevel : null);
+  return {
+    levels: shared,
+    defaultLevel:
+      shared.find((level) => level === saved) ??
+      shared.find((level) => level === "medium") ??
+      shared[0] ??
+      null,
+  };
+}
 
 /**
  * Models T3 runs that Rakazo reaches through the T3 Code connection, by exact id. An id another
  * compatible connection serves is left out: a task names no connection, so it could run there.
  * A bot's own model that T3 would run is offered only here, never as the bot's default.
  */
-export function t3CodeModels(
+export function t3CodeModels<BotModel extends ModelRef>(
   connections: ModelConnections | null,
   live: LiveT3,
-  botModel: ModelRef | null,
+  botModel: BotModel | null,
 ) {
   const compatible = (connections ?? []).filter(
     (connection) => connection.provider === COMPATIBLE_PROVIDER,
   );
-  const served = (connection: (typeof compatible)[number]) =>
-    connection.enabledModelIds?.length
-      ? connection.enabledModelIds
-      : connection.modelId
-        ? [connection.modelId]
-        : [];
   const bridge = compatible.filter((connection) => connection.label === T3_CODE_CONNECTION);
-  const exposed = new Set(bridge.flatMap(served));
+  const exposed = new Set(bridge.flatMap(servedModels));
   const elsewhere = new Set(
-    compatible.filter((connection) => connection.label !== T3_CODE_CONNECTION).flatMap(served),
+    compatible
+      .filter((connection) => connection.label !== T3_CODE_CONNECTION)
+      .flatMap(servedModels),
   );
   const running = new Set(live.models.map((model) => model.modelId));
   const models = live.models.flatMap((model): ModelChoice[] =>
     exposed.has(model.modelId) && !elsewhere.has(model.modelId)
-      ? [{ provider: COMPATIBLE_PROVIDER, modelId: model.modelId, label: model.label }]
+      ? [
+          {
+            provider: COMPATIBLE_PROVIDER,
+            modelId: model.modelId,
+            label: model.label,
+            ...sharedEfforts(
+              bridge.find((connection) => servedModels(connection).includes(model.modelId)),
+              model.modelId,
+              model.levels,
+            ),
+          },
+        ]
       : [],
   );
-  const botChoice = botModel
-    ? models.find(
-        (model) => model.provider === botModel.provider && model.modelId === botModel.modelId,
-      )
-    : undefined;
+  const botChoice = models.find((model) => sameModel(model, botModel));
   const instanceEnd = botModel?.modelId.indexOf("/") ?? -1;
   const botRunsOnT3 =
     botModel?.provider === COMPATIBLE_PROVIDER &&
@@ -703,7 +817,7 @@ export type AskRequest = {
   projectId: string;
   botId: string;
   prompt: string;
-  model: { provider: string; modelId: string };
+  model: TaskModel;
 };
 
 /**
@@ -727,6 +841,7 @@ export async function askBot(
         initialPrompt: prompt.trim(),
         modelProvider: model.provider,
         modelId: model.modelId,
+        thinkingLevel: model.thinkingLevel,
         clientNonce,
       },
       { signal, context: { spaceId } },
@@ -737,11 +852,67 @@ export async function askBot(
   const task = decodeDetail(reply);
   if (task.spaceId !== spaceId || task.projectId !== projectId || task.bot.id !== botId)
     throw new Error("Rakazo created a different task");
-  const runs = task.effectiveModel;
+  return { kind: "created", taskId: task.id, substitute: substituteFor(model, task) } as const;
+}
+
+/** The model Rakazo runs in place of the named one, such as a workspace's fixed model. */
+function substituteFor(model: ModelRef, { effectiveModel: runs }: Detail) {
+  return runs.provider === model.provider && runs.modelId === model.modelId ? null : runs;
+}
+
+/** `followBot` clears the task's own model and effort, so it runs on its bot's again. */
+export type TaskModelPick = TaskModel & { followBot: boolean };
+
+/** Whether a task whose own choice is `own` already runs this pick, so sending it changes nothing. */
+export function savesPick(own: TaskModel | null, pick: TaskModelPick) {
+  if (pick.followBot) return own === null;
+  return sameModel(own, pick) && own?.thinkingLevel === pick.thinkingLevel;
+}
+
+/**
+ * Saves the model and effort of a task's next turn and starts nothing. Rakazo saves any id it is
+ * given, so the connection is read again first and a model or effort it dropped is never sent.
+ */
+export async function setTaskModel(
+  client: Router,
+  { spaceId, taskId }: { spaceId: string; taskId: string },
+  model: TaskModelPick,
+  live: LiveT3,
+  signal: AbortSignal,
+) {
+  const options = { signal, context: { spaceId } };
+  const saved = model.followBot
+    ? { modelProvider: null, modelId: null, thinkingLevel: null }
+    : {
+        modelProvider: model.provider,
+        modelId: model.modelId,
+        thinkingLevel: model.thinkingLevel,
+      };
+  let reply: unknown;
+  try {
+    if (!model.followBot) {
+      const connections = await readModelConnections(client, spaceId, signal);
+      const choice = t3CodeModels(connections, live, model).botChoice;
+      if (!choice || effortFor(choice, model.thinkingLevel) !== model.thinkingLevel)
+        return { kind: "unavailable" } as const;
+    }
+    reply = await client.devWorkspace.tasks.update({ taskId, ...saved }, options);
+  } catch (error) {
+    return refusal(error);
+  }
+  const task = decodeDetail(reply);
+  if (
+    task.id !== taskId ||
+    task.spaceId !== spaceId ||
+    task.modelProvider !== saved.modelProvider ||
+    task.modelId !== saved.modelId ||
+    task.thinkingLevel !== saved.thinkingLevel
+  )
+    throw new Error("Rakazo saved a different model");
   return {
-    kind: "created",
-    taskId: task.id,
-    substitute: runs.provider === model.provider && runs.modelId === model.modelId ? null : runs,
+    kind: "saved",
+    version: task.version,
+    substitute: substituteFor(model, task),
   } as const;
 }
 

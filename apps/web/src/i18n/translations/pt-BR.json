@@ -23527,5 +23527,10 @@
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " também estão ativados em outra conexão."
   ],
-  "8add4081e25298b3": "Respondida"
+  "8add4081e25298b3": "Respondida",
+  "487a742d61293764": ["Modelo para ", ["bot"], ": ", ["model"]],
+  "92b096990468b9f1": ["O Rakazo não oferece mais ", ["model"], "."],
+  "b56a9f0d0b8ab63f": ["Modelo para o próximo turno: ", ["model"]],
+  "a84ac765588d1857": ["O Rakazo não respondeu. O próximo turno pode não usar ", ["model"], "."],
+  "d32eca3e5fe3048d": "Próximo turno"
 }

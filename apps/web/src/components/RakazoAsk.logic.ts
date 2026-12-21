@@ -1,12 +1,44 @@
-import { type LiveT3, t3ModelId } from "@t3tools/client-runtime/rakazo";
-import type { ServerProvider } from "@t3tools/contracts";
+import {
+  COMPATIBLE_PROVIDER,
+  EFFORTS,
+  type LiveT3,
+  type ModelChoice,
+  t3ModelId,
+  type TaskModel,
+} from "@t3tools/client-runtime/rakazo";
+import {
+  isReasoningSelect,
+  selectableProviderOptionChoices,
+} from "@t3tools/client-runtime/model-traits";
+import type {
+  EnvironmentId,
+  ProviderInstanceId,
+  SelectProviderOptionDescriptor,
+  ServerProvider,
+  ServerProviderModel,
+} from "@t3tools/contracts";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
-import { getAppModelOptionsForInstance } from "../modelSelection";
+import { createModelCapabilities } from "@t3tools/shared/model";
+import { type AppModelOption, getAppModelOptionsForInstance } from "../modelSelection";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../providerInstances";
+import { getProviderModelCapabilities } from "../providerModels";
+
+type T3Model = LiveT3["models"][number] & {
+  instanceId: ProviderInstanceId;
+  option: AppModelOption;
+  /** The model's own effort control, whose words the picker keeps. */
+  effort: SelectProviderOptionDescriptor | null;
+};
+/** What `LiveT3` tells the client, with what T3's own picker needs to draw it. */
+export type T3Catalog = Pick<LiveT3, "instanceIds"> & {
+  environmentId: EnvironmentId | null;
+  models: ReadonlyArray<T3Model>;
+  entries: ReadonlyArray<ProviderInstanceEntry>;
+};
 
 function readyAndSignedIn(entry: ProviderInstanceEntry) {
   return (
@@ -26,13 +58,16 @@ function readyAndSignedIn(entry: ProviderInstanceEntry) {
 export function liveT3Models(
   providers: ReadonlyArray<ServerProvider>,
   settings: UnifiedSettings,
-): LiveT3 {
+  environmentId: EnvironmentId | null,
+): T3Catalog {
   const entries = applyProviderInstanceSettings(
     deriveProviderInstanceEntries(providers),
     settings,
     null,
   );
   return {
+    environmentId,
+    entries,
     instanceIds: entries.map((entry) => entry.instanceId),
     models: entries.filter(readyAndSignedIn).flatMap((entry) => {
       const down = new Set(
@@ -40,16 +75,88 @@ export function liveT3Models(
           backend.unavailableReason === undefined ? [] : [backend.name],
         ),
       );
-      return getAppModelOptionsForInstance(settings, entry).flatMap((option) =>
-        option.isUnavailable || (option.subProvider && down.has(option.subProvider))
-          ? []
-          : [
-              {
-                modelId: t3ModelId(entry.instanceId, option.slug),
-                label: `${option.name} · ${entry.displayName}`,
-              },
-            ],
-      );
+      return getAppModelOptionsForInstance(settings, entry).flatMap((option): T3Model[] => {
+        if (option.isUnavailable || (option.subProvider && down.has(option.subProvider))) return [];
+        const { optionDescriptors } = getProviderModelCapabilities(
+          entry.models,
+          option.slug,
+          entry.driverKind,
+        );
+        const effort = optionDescriptors?.find(isReasoningSelect) ?? null;
+        const named = new Set(
+          effort ? selectableProviderOptionChoices(effort).map((choice) => choice.id) : [],
+        );
+        return [
+          {
+            modelId: t3ModelId(entry.instanceId, option.slug),
+            label: `${option.name} · ${entry.displayName}`,
+            levels: EFFORTS.filter((level) => named.has(level)),
+            instanceId: entry.instanceId,
+            option,
+            effort,
+          },
+        ];
+      });
     }),
   };
+}
+
+/** The offered models on their own instances, so T3's picker lists nothing Rakazo would not run. */
+export function offeredCatalog(catalog: T3Catalog, choices: ReadonlyArray<ModelChoice>) {
+  const offered = new Set(choices.map((choice) => choice.modelId));
+  const options = new Map<ProviderInstanceId, AppModelOption[]>();
+  for (const model of catalog.models) {
+    if (!offered.has(model.modelId)) continue;
+    const listed = options.get(model.instanceId);
+    if (listed) listed.push(model.option);
+    else options.set(model.instanceId, [model.option]);
+  }
+  const entries = catalog.entries.flatMap((entry): ProviderInstanceEntry[] => {
+    const listed = options.get(entry.instanceId);
+    if (!listed) return [];
+    const { subProviders, ...snapshot } = entry.snapshot;
+    if (!subProviders) return [entry];
+    // A backend with nothing on offer would show as an empty heading.
+    const kept = subProviders.filter((backend) =>
+      listed.some((option) => option.subProvider === backend.name),
+    );
+    return [{ ...entry, snapshot: kept.length ? { ...snapshot, subProviders: kept } : snapshot }];
+  });
+  return { entries, options };
+}
+
+/** The one model T3's effort column reads: its own effort words, cut to the levels on offer. */
+export function effortModel(model: T3Model, choice: ModelChoice): ServerProviderModel {
+  const { slug, name } = model.option;
+  const options = (model.effort?.options ?? []).flatMap(({ isDefault: _, ...option }) =>
+    choice.levels.some((level) => level === option.id)
+      ? [option.id === choice.defaultLevel ? { ...option, isDefault: true } : option]
+      : [],
+  );
+  return {
+    slug,
+    name,
+    isCustom: false,
+    capabilities: createModelCapabilities({
+      optionDescriptors:
+        model.effort && options.length
+          ? [{ id: model.effort.id, label: model.effort.label, type: "select", options }]
+          : [],
+    }),
+  };
+}
+
+/** The model and effort in the words T3's picker uses, also for a model it no longer offers. */
+export function modelName(catalog: T3Catalog, model: TaskModel) {
+  if (model.provider !== COMPATIBLE_PROVIDER) return model.modelId;
+  const live = catalog.models.find((item) => item.modelId === model.modelId);
+  if (live) {
+    const effort = live.effort?.options.find((option) => option.id === model.thinkingLevel);
+    return effort ? `${live.label} · ${effort.label}` : live.label;
+  }
+  const entry = catalog.entries.find((item) => model.modelId.startsWith(item.instanceId + "/"));
+  if (!entry) return model.modelId;
+  const slug = model.modelId.slice(entry.instanceId.length + 1);
+  const name = entry.models.find((item) => item.slug === slug)?.name ?? slug;
+  return `${name} · ${entry.displayName}`;
 }

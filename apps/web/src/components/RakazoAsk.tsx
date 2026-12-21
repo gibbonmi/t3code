@@ -1,11 +1,12 @@
 import {
   askBot,
+  sameModel,
   t3CodeModels,
   T3_CODE_CONNECTION,
   type AskRequest,
-  type LiveT3,
   type ModelConnections,
   type rakazoClient,
+  type TaskModel,
   type workspaceBots,
 } from "@t3tools/client-runtime/rakazo";
 import { T, useGT, Var } from "gt-react";
@@ -14,21 +15,23 @@ import { useEffect, useRef, useState } from "react";
 import { usePrimarySettings } from "../hooks/useSettings";
 import { randomUUID } from "../lib/utils";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
-import { liveT3Models } from "./RakazoAsk.logic";
+import { liveT3Models, type T3Catalog } from "./RakazoAsk.logic";
+import { offeredModel, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
-import { toastManager } from "./ui/toast";
 
 type Bot = ReturnType<typeof workspaceBots>[number];
 
-// Each workspace and project keeps its own draft and its own unanswered request.
+// Each workspace and project keeps its own draft, models and unanswered request.
 const drafts = new Map<string, string>();
+const pickedModels = new Map<string, Readonly<Record<string, TaskModel>>>();
 const unanswered = new Map<string, { request: AskRequest; clientNonce: string }>();
 
 export function forgetAsks() {
   drafts.clear();
+  pickedModels.clear();
   unanswered.clear();
 }
 
@@ -38,8 +41,8 @@ function sameRequest(left: AskRequest, right: AskRequest) {
     left.projectId === right.projectId &&
     left.botId === right.botId &&
     left.prompt === right.prompt &&
-    left.model.provider === right.model.provider &&
-    left.model.modelId === right.model.modelId
+    sameModel(left.model, right.model) &&
+    left.model.thinkingLevel === right.model.thinkingLevel
   );
 }
 
@@ -48,7 +51,11 @@ export function useLiveT3Models() {
   const environmentId = usePrimaryEnvironmentId();
   const providersByEnvironment = useEnvironmentProviders();
   const settings = usePrimarySettings();
-  return liveT3Models((environmentId && providersByEnvironment.get(environmentId)) || [], settings);
+  return liveT3Models(
+    (environmentId && providersByEnvironment.get(environmentId)) || [],
+    settings,
+    environmentId,
+  );
 }
 
 export function RakazoAsk({
@@ -68,7 +75,7 @@ export function RakazoAsk({
   project: { id: string; name: string };
   bots: ReadonlyArray<Bot>;
   connections: ModelConnections | null;
-  t3Models: LiveT3;
+  t3Models: T3Catalog;
   onCreated: (taskId: string) => void;
   onDenied: () => void;
 }) {
@@ -76,13 +83,14 @@ export function RakazoAsk({
   const draftKey = workspace.id + "\n" + project.id;
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const [pickedBotId, setBotId] = useState<string | null>(null);
-  const [pickedModel, setModel] = useState<string | null>(null);
+  const [picked, setPicked] = useState(() => pickedModels.get(draftKey) ?? {});
   const [status, setStatus] = useState<
     { kind: "idle" | "sending" | "failed" } | { kind: "rejected"; message: string }
   >({ kind: "idle" });
   const sending = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a request for a project the person left must not land in the one they opened
   useEffect(() => () => sending.current?.abort(), []);
+  const warnOfSubstitute = useSubstituteWarning(t3Models);
 
   const bot =
     bots.find((item) => item.id === pickedBotId) ??
@@ -94,29 +102,11 @@ export function RakazoAsk({
         <T>This workspace has no bot to ask.</T>
       </p>
     );
-  const { connected, models, botChoice, botDefault, notRunning, shared } = t3CodeModels(
-    connections,
-    t3Models,
-    bot.model,
-  );
-  const keyOf = (model: { provider: string; modelId: string }) =>
-    model.provider + "::" + model.modelId;
-  // T3's models come first; a bot default T3 has nothing to do with comes last.
-  const choices = [
-    ...models,
-    ...(botDefault
-      ? [
-          {
-            ...botDefault,
-            label: gt`${{ bot: bot.name }} default · ${{ model: botDefault.modelId }}`,
-          },
-        ]
-      : []),
-  ].map((model) => ({ ...model, key: keyOf(model) }));
-  const choice =
-    choices.find((item) => item.key === pickedModel) ??
-    choices.find((item) => botChoice && item.key === keyOf(botChoice)) ??
-    choices[0];
+  const offer = t3CodeModels(connections, t3Models, bot.model);
+  const { connected, models, notRunning, shared } = offer;
+  // Each bot starts on its own model. One Rakazo can't run now stays named, never swapped.
+  const wanted = picked[bot.id] ?? bot.model;
+  const choice = offeredModel(offer, wanted);
   // Say when the connection enables models the picker leaves out, so a mismatch is never silent.
   const notReadyNote = connected && (notRunning > 0 || (!models.length && !shared));
   const busy = status.kind === "sending";
@@ -129,7 +119,11 @@ export function RakazoAsk({
       projectId: project.id,
       botId: bot.id,
       prompt: text,
-      model: { provider: choice.provider, modelId: choice.modelId },
+      model: {
+        provider: choice.provider,
+        modelId: choice.modelId,
+        thinkingLevel: choice.thinkingLevel,
+      },
     };
     const previous = unanswered.get(draftKey);
     const clientNonce =
@@ -140,41 +134,30 @@ export function RakazoAsk({
     const run = new AbortController();
     sending.current = run;
     setStatus({ kind: "sending" });
-    try {
-      const outcome = await askBot(client, request, clientNonce, run.signal);
-      if (run.signal.aborted) return;
-      unanswered.delete(draftKey);
-      if (outcome.kind === "refused") {
-        setStatus({ kind: "idle" });
-        onDenied();
-        return;
-      }
-      if (outcome.kind === "rejected") {
-        setStatus({ kind: "rejected", message: outcome.message });
-        return;
-      }
-      drafts.delete(draftKey);
-      setText("");
-      setStatus({ kind: "idle" });
-      const runs = outcome.substitute;
-      // Only a model on the picker is named, so a raw T3 model id never reaches the screen.
-      const runsLabel =
-        runs &&
-        choices.find((item) => item.provider === runs.provider && item.modelId === runs.modelId)
-          ?.label;
-      if (runs)
-        toastManager.add({
-          type: "warning",
-          title: runsLabel
-            ? gt`Rakazo runs ${{ model: runsLabel }}, not ${{ chosen: choice.label }}`
-            : gt`Rakazo didn't keep ${{ chosen: choice.label }} for this task`,
-        });
-      onCreated(outcome.taskId);
-    } catch {
-      if (!run.signal.aborted) setStatus({ kind: "failed" });
-    } finally {
-      if (sending.current === run) sending.current = null;
+    const outcome = await askBot(client, request, clientNonce, run.signal).catch(
+      () => ({ kind: "failed" }) as const,
+    );
+    if (run.signal.aborted) return;
+    sending.current = null;
+    if (outcome.kind === "failed") {
+      setStatus({ kind: "failed" });
+      return;
     }
+    unanswered.delete(draftKey);
+    if (outcome.kind === "refused") {
+      setStatus({ kind: "idle" });
+      onDenied();
+      return;
+    }
+    if (outcome.kind === "rejected") {
+      setStatus({ kind: "rejected", message: outcome.message });
+      return;
+    }
+    drafts.delete(draftKey);
+    setText("");
+    setStatus({ kind: "idle" });
+    warnOfSubstitute(choice, outcome.substitute, offer);
+    onCreated(outcome.taskId);
   }
 
   return (
@@ -276,9 +259,7 @@ export function RakazoAsk({
               items={bots.map((item) => ({ value: item.id, label: item.name }))}
               value={bot.id}
               onValueChange={(botId) => {
-                if (busy || !botId) return;
-                setBotId(botId);
-                setModel(null);
+                if (!busy && botId) setBotId(botId);
               }}
             >
               <SelectTrigger size="sm" aria-label={gt`Bot`}>
@@ -294,28 +275,25 @@ export function RakazoAsk({
             </Select>
           </div>
         )}
-        {choice && (
-          <div className="w-full min-w-0 sm:w-72">
-            <Select
-              items={choices.map((item) => ({ value: item.key, label: item.label }))}
-              value={choice.key}
-              onValueChange={(key) => {
-                if (!busy && key) setModel(key);
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Model`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                {choices.map((item) => (
-                  <SelectItem key={item.key} value={item.key}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
-        )}
+        <RakazoModelPicker
+          // Another bot's models are another list, so an open picker never carries over.
+          key={bot.id}
+          t3Models={t3Models}
+          offer={offer}
+          botName={bot.name}
+          value={wanted}
+          disabled={busy}
+          size="sm"
+          popupAlign="start"
+          // The prompt and the bot above stay in view while picking.
+          popupSide="bottom"
+          labelFor={(model) => gt`Model for ${{ bot: bot.name }}: ${{ model }}`}
+          onPick={(pick) => {
+            const next = { ...picked, [bot.id]: pick };
+            pickedModels.set(draftKey, next);
+            setPicked(next);
+          }}
+        />
         <Button type="submit" size="sm" className="ms-auto" aria-disabled={!ready || undefined}>
           {busy ? (
             <>

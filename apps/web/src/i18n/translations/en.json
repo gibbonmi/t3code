@@ -23226,5 +23226,10 @@
     " ",
     "connection's models are also enabled on another connection."
   ],
-  "8add4081e25298b3": "Answered"
+  "8add4081e25298b3": "Answered",
+  "487a742d61293764": ["Model for ", ["bot"], ": ", ["model"]],
+  "92b096990468b9f1": ["Rakazo no longer offers ", ["model"], "."],
+  "b56a9f0d0b8ab63f": ["Model for the next turn: ", ["model"]],
+  "a84ac765588d1857": ["Rakazo didn't answer. The next turn may not run on ", ["model"], "."],
+  "d32eca3e5fe3048d": "Next turn"
 }
