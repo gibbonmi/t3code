@@ -117,7 +117,7 @@ If a reload, another account or the end of the session removes **Try again** bef
 1. Go back to the same account, workspace and project, then choose **Refresh**.
 2. Look for a task with the same bot and the first line of your prompt as its title. A long title is shortened near 80 characters.
 3. Select the task and choose **Open in Rakazo**. The browser must use the same account and workspace there.
-4. Compare the first message in the chat with your whole prompt, because an older task can have the same title. If they match, continue in that task.
+4. Compare the first message in the chat with your whole prompt, because an older task can have the same title. If they match, continue in that task, unless it could be an earlier ask with the same prompt.
 
 A missing task or an empty chat doesn't prove that the ask failed. Rakazo saves the task before the prompt, so the prompt may still arrive. An empty task may also be an older one. Don't send the prompt to it. Check the list and the chat again later. Neither app can confirm that a lost ask failed, so ask again only if you can accept a second task.
 
