@@ -627,6 +627,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         select({});
         return;
       }
+      // Whoever signs in next starts from their own default.
+      opened.current = {};
       if (rakazoDesktopUrl) {
         forgetVisit();
         signedInSession = undefined;
