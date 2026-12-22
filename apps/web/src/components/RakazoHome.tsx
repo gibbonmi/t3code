@@ -789,8 +789,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         <div className="ms-auto flex gap-2">
           {signedIn && (
             <Button variant="ghost" size="sm" onClick={signOut}>
-              <LogOutIcon className="hidden @max-xl/rakazo-header:block" />
-              <span className="@max-xl/rakazo-header:sr-only">
+              <LogOutIcon className="hidden @max-2xl/rakazo-header:block" />
+              <span className="@max-2xl/rakazo-header:sr-only">
                 <T>Sign out of Rakazo</T>
               </span>
             </Button>
