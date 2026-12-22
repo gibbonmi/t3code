@@ -835,6 +835,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       <div
         tabIndex={-1}
         data-workspace-focus-default
+        onFocus={(event) => {
+          // A request moves focus once, or every return of the page would repeat it. This area holds
+          // focus while the page loads, so its own focus doesn't answer one.
+          if (focusAfter && event.target !== event.currentTarget) setFocusAfter(null);
+        }}
         className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both border-t p-4 outline-none md:p-6"
       >
         {rakazoDesktopUrl && !signedIn ? (
