@@ -93,7 +93,9 @@ The picker shows a model's effort levels only when the **T3 Code** connection ha
 
 **Ask** creates one task in that project with the picked provider, model id and effort, then opens it. Nothing else starts. **Try again** after an unanswered request returns the task the first request created. If you change the prompt, bot or model instead, **Ask** creates a new task. Each project keeps its own draft, the bot it is for, and its own model for each bot. T3 holds them and the last open project in memory for one account on one Rakazo. A reload, another account or the end of the Rakazo session clears them. In a browser, the panel notices a sign-out or another account at its next [account check](#verify-the-connection). If Rakazo no longer lists the bot, it stays named and reads **(Unavailable)**, and **Ask** stays off until you pick another.
 
-The panel stays on the open project when T3 regains focus, reconnects or refreshes, even if Rakazo now lists another project first. The same account returns to that project after leaving the panel. If the project is archived, the panel opens no other in its place. If Rakazo refuses to open a task it lists, the panel goes back to that task's project. If Rakazo refuses that project too, the panel opens the account's default one. Another account starts on its own default project.
+The panel stays on the open project when T3 regains focus, reconnects or refreshes, even if Rakazo now lists another project first. The same account returns to that project after leaving the panel. If the project is archived, the panel opens no other in its place. Another account starts on its own default project.
+
+If Rakazo refuses to open a listed task, the panel returns to that task's project. If the account loses access to Projects in that workspace, the panel shows a message there. If the account loses access to the workspace itself, the panel opens the account's default workspace.
 
 If Rakazo runs a different model than the one picked, a warning says so.
 
