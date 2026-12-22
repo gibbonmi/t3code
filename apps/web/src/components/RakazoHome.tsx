@@ -830,7 +830,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           )}
         </div>
       </WorkspacePageHeader>
-      <div className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both border-t p-4 md:p-6">
+      {/* Takes focus when a control goes away, else the header's first one does and the next Space
+          signs a desktop user out and erases drafts. It never unmounts, so focus stays put. */}
+      <div
+        tabIndex={-1}
+        data-workspace-focus-default
+        className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both border-t p-4 outline-none md:p-6"
+      >
         {rakazoDesktopUrl && !signedIn ? (
           <div className="grid justify-items-center py-12">
             <DesktopSignIn url={rakazoDesktopUrl} onSignedIn={connect} />

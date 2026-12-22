@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
+import { createWorkspaceFocusController } from "../lib/workspaceFocus";
 import { liveT3Models } from "./RakazoAsk.logic";
 import { RakazoHome } from "./RakazoHome";
 import { forgetVisit } from "./RakazoVisit";
@@ -871,15 +872,24 @@ it("keeps the project it opened by default, and opens no other once that one is 
   await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
   const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
   const project = screen.getByRole("combobox", { name: "Project" });
+  using _focus = { [Symbol.dispose]: createWorkspaceFocusController(document).dispose };
   await prompt.fill("Only for rakazo");
 
   window.dispatchEvent(new Event("offline"));
   await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
+  // Typing on while the page empties and returns must press nothing, and Tab must lead back into
+  // the page. On desktop the first header button is Sign out, which erases drafts.
+  await expect.poll(() => document.activeElement).not.toBe(document.body);
+  await expect.element(screen.getByRole("button", { name: "Refresh" })).not.toHaveFocus();
+  const resting = document.activeElement;
   // Rakazo lists the latest change first, so work elsewhere moves the open project down.
   rakazo.projects.unshift({ id: "home-t3code", spaceId: "home", repositoryKey: "t3code" });
   window.dispatchEvent(new Event("online"));
   await expect.element(project).toMatchTextContent("rakazo");
   await expect.element(prompt).toHaveValue("Only for rakazo");
+  expect(document.activeElement).toBe(resting);
+  await userEvent.keyboard(" {Tab}");
+  await expect.element(project).toHaveFocus();
   await screen.rerender(<></>);
   await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
   await expect.element(project).toMatchTextContent("rakazo");
