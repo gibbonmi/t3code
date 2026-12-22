@@ -112,7 +112,14 @@ The picker shows a model's effort levels only when the **T3 Code** connection ha
 
 **Ask** creates one task in that project with the picked provider, model id and effort, then opens it. Nothing else starts. **Try again** after an unanswered request returns the task the first request created. If you change the prompt, bot or model instead, **Ask** creates a new task. Each project keeps its own draft, the bot it is for, and its own model for each bot. T3 holds them and the last open project in memory for one account on one Rakazo. A reload, another account or the end of the Rakazo session clears them and removes **Try again**. In a browser, the panel notices a sign-out or another account at its next [account check](#verify-the-connection). If Rakazo no longer lists the bot, it stays named and reads **(Unavailable)**, and **Ask** stays off until you pick another.
 
-If **Try again** disappears before Rakazo answers, the task may still have been saved. Asking again, here or in Rakazo, would then create a second one. Go back to the same account, workspace and project, choose **Refresh** and look in the task list for the first few words of your prompt. If the task is there, use it. If it isn't, choose **Refresh** again later. A missing task doesn't prove that the request was lost.
+If a reload, another account or the end of the session removes **Try again** before Rakazo answers, the task may still have been saved. Another ask, here or in Rakazo, could then create a second one. Look for the first task before you ask again.
+
+1. Go back to the same account, workspace and project, then choose **Refresh**.
+2. Look for a task with the same bot and the first line of your prompt as its title. A long title is shortened near 80 characters.
+3. Select the task and choose **Open in Rakazo**. The browser must use the same account and workspace there.
+4. Compare the first message in the chat with your whole prompt, because an older task can have the same title. If they match, continue in that task.
+
+A missing task or an empty chat doesn't prove that the ask failed. Rakazo saves the task before the prompt, so the prompt may still arrive. An empty task may also be an older one. Don't send the prompt to it. Check the list and the chat again later. Neither app can confirm that a lost ask failed, so ask again only if you can accept a second task.
 
 The panel stays on the open project when T3 regains focus, reconnects or refreshes, even if Rakazo now lists another project first. The same account returns to that project after leaving the panel. If the project is archived, the panel opens no other in its place. Another account starts on its own default project.
 
