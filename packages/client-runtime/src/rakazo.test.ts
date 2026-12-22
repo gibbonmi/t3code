@@ -1303,6 +1303,7 @@ it("creates one task per request, approves and accepts in its workspace, and rep
       { operation: "workspace.check", operationKey: "approve:v3:g2:check" },
     ],
     continueNonce: "continue:approve:v3:g2:write",
+    promptSeq: 1,
   };
   const approvedFrom = sent.length;
   await expect(approvePlan(client, "work", approval, signal)).resolves.toEqual({

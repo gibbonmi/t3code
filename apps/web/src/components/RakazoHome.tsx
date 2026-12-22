@@ -743,13 +743,25 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     approving?.status.kind === "sending" ||
     accepting?.status.kind === "sending" ||
     switching?.status.kind === "sending";
-  const heldApproval = task && approving?.approval.taskId === task.id ? approving : null;
+  // A lost approval can be retried while Rakazo still offers its plan. Once a grant has landed the
+  // task reads "stopped", and only an unchanged newest prompt shows that nothing went on since.
+  const retryStands =
+    evidence?.kind === "plan" &&
+    evidence.plan.version === approving?.approval.planVersion &&
+    (evidence.approval !== null ||
+      (task?.status === "stopped" &&
+        evidence.promptSeq !== null &&
+        evidence.promptSeq === approving.approval.promptSeq));
+  const heldApproval =
+    task &&
+    approving?.approval.taskId === task.id &&
+    (approving.status.kind !== "failed" || retryStands)
+      ? approving
+      : null;
+  const offeredApproval = evidence?.kind === "plan" ? evidence.approval : null;
   const approval =
-    heldApproval && heldApproval.status.kind !== "rejected"
-      ? heldApproval.approval
-      : evidence?.kind === "plan"
-        ? evidence.approval
-        : null;
+    offeredApproval ??
+    (heldApproval && heldApproval.status.kind !== "rejected" ? heldApproval.approval : null);
   const heldAccept = task && accepting?.taskId === task.id ? accepting : null;
   const acceptTarget =
     heldAccept && heldAccept.status.kind !== "rejected"
