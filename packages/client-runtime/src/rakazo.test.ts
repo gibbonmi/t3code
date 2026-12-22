@@ -93,6 +93,7 @@ it("keeps a previous pass off a repair and refuses a detail that raced the list"
   });
   expect(taskGroup("verified")).toBe("attention");
   expect(taskGroup("accepted")).toBe("closed");
+  expect(taskGroup("branch_removed")).toBe("closed");
 });
 
 it("only shows the current plan on the same task and worktree before a patch exists", () => {
@@ -470,7 +471,7 @@ it("offers each authorized repository until it is a project and retries an impor
       repositoryKey: "t3code",
       name: "T3 fork",
       defaultBaseRef: "main",
-      archived: { defaultBaseCommit: archivedBase },
+      archived: { defaultBaseCommit: archivedBase, archivedAt: "2026-12-01T00:00:00.000Z" },
     },
   ]);
   expect(rakazo.creates).toEqual([]);
@@ -512,6 +513,13 @@ it("offers each authorized repository until it is a project and retries an impor
   const after = await rakazo.read("home");
   expect(after.availableRepositories).toEqual([]);
   expect(after.projects.map((p) => p.id)).toEqual(["saved-t3code", "home-rakazo"]);
+
+  // That reply was lost and someone archived the project again, so its retry must restore nothing.
+  rakazo.projects[0]!.archivedAt = "2026-12-02T00:00:00.000Z";
+  await expect(importRepository(rakazo.client, "home", archived!, signal)).resolves.toEqual({
+    kind: "changed",
+  });
+  expect(rakazo.creates).toHaveLength(3);
 });
 
 it("refuses a revoked repository and anything Rakazo answers for another workspace", async () => {
@@ -1154,6 +1162,30 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     expect(task?.status, name).toBe(detailed ? status : undefined);
     expect(chatReads.length, name).toBe(detailed ? 1 : 0);
   }
+
+  // The list says accepted either way. An older server doesn't say what became of the branch.
+  const acceptedRow = { ...row, phase: "accepted", activeCandidateId: "change" };
+  const acceptedChange = {
+    id: "change",
+    taskId: "task",
+    workspaceGeneration: 2,
+    sequence: 1,
+    patchText: "+ fix",
+    changedFiles: [{ path: "src/time.mjs" }],
+    acceptedRef: "rakazo/fix-clock",
+    acceptedCommit: "abc1234",
+    acceptedAt: "2026-12-20T00:00:00Z",
+  };
+  for (const [activeCandidate, status] of [
+    [acceptedChange, "accepted"],
+    [{ ...acceptedChange, acceptedRefState: "gone" }, "branch_removed"],
+  ]) {
+    const detail = { ...acceptedRow, ...detailFields, activeCandidate, checks: [], plans: [] };
+    const { data } = read(answerChat, acceptedRow, acceptedRow, () =>
+      Response.json({ json: detail }),
+    );
+    await expect(data).resolves.toMatchObject({ tasks: [{ status }], task: { status } });
+  }
 });
 
 it("creates one task per request, approves and accepts in its workspace, and reports what Rakazo refused", async () => {
@@ -1164,6 +1196,7 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     runs: null as { provider: string; modelId: string } | null,
     refuse: null as { status: number; code: string; message: string } | null,
     connections: [] as unknown[],
+    branch: {} as { acceptedRefState?: string },
   };
   const detailOf = (id: string, input: Record<string, unknown>) => ({
     ...planRow,
@@ -1219,6 +1252,7 @@ it("creates one task per request, approves and accepts in its workspace, and rep
               acceptedRef: "rakazo/fix-clock",
               acceptedCommit: "abc1234",
               acceptedAt: "2026-12-20T00:00:00Z",
+              ...server.branch,
             },
           },
         });
@@ -1345,14 +1379,45 @@ it("creates one task per request, approves and accepts in its workspace, and rep
   ]);
 
   const target = { taskId: "task", candidateId: "change" };
+  // The task was reset after Rakazo accepted the change and before it replied.
+  const resetTask = detailOf("task", { projectId: "project", botId: "chief" });
+  const acceptedChange = {
+    id: "change",
+    taskId: "task",
+    workspaceGeneration: 1,
+    sequence: 1,
+    patchText: "",
+    changedFiles: [],
+    acceptedRef: "rakazo/fix-clock",
+    acceptedCommit: "abc1234",
+    acceptedAt: "2026-12-20T00:00:00Z",
+  };
+  const acceptOn = (detail: object) => {
+    const answering = async () => Response.json({ json: detail });
+    const replacing = rakazoClient("http://127.0.0.1:5173", answering);
+    return acceptChange(replacing, "work", target, "accept:0", signal);
+  };
+  await expect(acceptOn({ ...resetTask, candidates: [acceptedChange] })).resolves.toMatchObject({
+    kind: "accepted",
+    branch: "rakazo/fix-clock",
+  });
+  // Without the list nobody can say, so it isn't reported as unaccepted.
+  await expect(acceptOn(resetTask)).rejects.toThrow();
   await expect(acceptChange(client, "work", target, "accept:1", signal)).resolves.toEqual({
     kind: "accepted",
     branch: "rakazo/fix-clock",
     commit: "abc1234",
+    branchGone: false,
   });
   expect(sent.at(-1)).toMatchObject({
     spaceId: "work",
     input: { taskId: "task", candidateId: "change", operationKey: "accept:1" },
+  });
+  // The first reply was lost, and the branch is gone by the retry.
+  server.branch = { acceptedRefState: "gone" };
+  await expect(acceptChange(client, "work", target, "accept:1", signal)).resolves.toMatchObject({
+    kind: "accepted",
+    branchGone: true,
   });
 
   server.refuse = {
@@ -1369,4 +1434,19 @@ it("creates one task per request, approves and accepts in its workspace, and rep
   await expect(acceptChange(client, "work", target, "accept:2", signal)).resolves.toEqual({
     kind: "refused",
   });
+
+  // Neither reply says what became of the accept. Rakazo wrote the first, a proxy the second.
+  server.refuse = { status: 429, code: "TOO_MANY_REQUESTS", message: "Too many requests" };
+  await expect(acceptChange(client, "work", target, "accept:3", signal)).rejects.toThrow(
+    "Too many requests",
+  );
+  const proxied = (status: number) => {
+    const answering = async () => new Response(null, { status });
+    const proxy = rakazoClient("http://127.0.0.1:5173", answering);
+    return acceptChange(proxy, "work", target, "accept:3", signal);
+  };
+  await expect(proxied(408)).rejects.toThrow("Request Timeout");
+  // A proxy's other refusals are answers, and a retry would only repeat them.
+  await expect(proxied(403)).resolves.toEqual({ kind: "refused" });
+  await expect(proxied(413)).resolves.toMatchObject({ kind: "rejected" });
 });
