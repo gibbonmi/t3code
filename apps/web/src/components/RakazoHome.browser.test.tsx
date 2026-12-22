@@ -200,11 +200,13 @@ function serveRakazo({
   ];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
+    const { origin: serverOrigin, pathname: path } = new URL(request.url);
+    // T3's own server shares this fetch and is out of reach here. Any other call must be Rakazo's.
+    if (serverOrigin === window.location.origin) throw new TypeError("Failed to fetch");
     const requested = request.headers.get("x-rakazo-space-id");
     const spaceId = requested ?? "home";
     const body = (await request.json().catch(() => ({}))) as { json?: Record<string, string> };
     const sent = body.json ?? {};
-    const path = new URL(request.url).pathname;
     const expected = request.headers.get("x-rakazo-expected-user-id");
     requests.push({ path, expected, as: signedIn.as });
     if (expected !== null && expected !== signedIn.as)
