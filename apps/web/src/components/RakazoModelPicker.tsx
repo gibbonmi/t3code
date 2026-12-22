@@ -203,7 +203,8 @@ export function RakazoModelPicker({
       disabled={disabled}
       open={open && !disabled}
       onOpenChange={setOpen}
-      triggerClassName={"group/model-trigger " + SETTINGS_PICKER_TRIGGER_CLASSNAME}
+      // Settings pickers keep their full width, which pushes a long name out of a narrow row.
+      triggerClassName={"group/model-trigger " + SETTINGS_PICKER_TRIGGER_CLASSNAME + " shrink"}
       // Without a match the picker would show the first model it lists.
       {...(current ? {} : { triggerLabel: name })}
       triggerAriaLabel={labelFor(name)}

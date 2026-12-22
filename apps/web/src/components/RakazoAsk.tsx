@@ -182,7 +182,7 @@ export function RakazoAsk({
     <form
       aria-label={gt`Ask ${{ bot: botName }}`}
       aria-busy={busy}
-      className="my-5 grid gap-2 rounded-xl border bg-card p-3"
+      className="my-5 grid grid-cols-1 gap-2 rounded-xl border bg-card p-3 wrap-anywhere"
       onSubmit={(event) => {
         event.preventDefault();
         void ask();
@@ -287,7 +287,7 @@ export function RakazoAsk({
               <SelectTrigger size="sm" aria-label={gt`Bot`}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectPopup>
+              <SelectPopup className="max-w-[calc(100vw-1rem)] wrap-anywhere">
                 {bots.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
                     {item.name}
@@ -320,7 +320,7 @@ export function RakazoAsk({
         <Button
           type="submit"
           size="sm"
-          className="ms-auto"
+          className="ms-auto min-w-0 shrink"
           aria-disabled={!request || busy || undefined}
         >
           {busy ? (
@@ -331,7 +331,7 @@ export function RakazoAsk({
           ) : unanswered ? (
             <T>Try again</T>
           ) : (
-            gt`Ask ${{ bot: botName }}`
+            <span className="truncate">{gt`Ask ${{ bot: botName }}`}</span>
           )}
         </Button>
       </div>

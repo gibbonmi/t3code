@@ -29,12 +29,14 @@ import {
   GitBranchIcon,
   GitCommitHorizontalIcon,
   LayersIcon,
+  LogOutIcon,
   PlusIcon,
+  RefreshCwIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { randomUUID } from "../lib/utils";
+import { cn, randomUUID } from "../lib/utils";
 import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
@@ -742,15 +744,22 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       role="main"
       className="h-dvh min-h-0 overflow-hidden"
     >
-      <WorkspacePageHeader electron={isElectron}>
-        <LayersIcon className="size-4 text-primary" />
-        <h1 className="font-medium text-sm">
+      <WorkspacePageHeader electron={isElectron} className="@container/rakazo-header">
+        <LayersIcon
+          className={cn("size-4 shrink-0 text-primary", data && "@max-lg/rakazo-header:hidden")}
+        />
+        <h1
+          className={cn(
+            "truncate font-medium text-sm",
+            data && "shrink-0 @max-lg/rakazo-header:sr-only",
+          )}
+        >
           <T>Rakazo projects</T>
         </h1>
         {data && (
           <Menu>
-            <MenuTrigger render={<Button variant="ghost" size="sm" className="min-w-0" />}>
-              <span className="text-muted-foreground">
+            <MenuTrigger render={<Button variant="ghost" size="sm" className="min-w-0 shrink" />}>
+              <span className="text-muted-foreground @max-lg/rakazo-header:sr-only">
                 <T>Workspace</T>
               </span>
               <span className="truncate">{data.workspace.name}</span>
@@ -780,12 +789,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         <div className="ms-auto flex gap-2">
           {signedIn && (
             <Button variant="ghost" size="sm" onClick={signOut}>
-              <T>Sign out of Rakazo</T>
+              <LogOutIcon className="hidden @max-2xl/rakazo-header:block" />
+              <span className="@max-2xl/rakazo-header:sr-only">
+                <T>Sign out of Rakazo</T>
+              </span>
             </Button>
           )}
           {(!rakazoDesktopUrl || signedIn) && (
             <Button variant="outline" size="sm" onClick={retry}>
-              <T>Refresh</T>
+              <RefreshCwIcon className="hidden @max-lg/rakazo-header:block" />
+              <span className="@max-lg/rakazo-header:sr-only">
+                <T>Refresh</T>
+              </span>
             </Button>
           )}
         </div>
@@ -832,7 +847,9 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                     >
                       <SelectValue placeholder={gt`Project`} />
                     </SelectTrigger>
-                    <SelectPopup>
+                    {/* Options are at least 20px wider than this full-width trigger, so a wider margin
+                        would cut them off. */}
+                    <SelectPopup className="max-w-[calc(100vw-1rem)] wrap-anywhere">
                       {data.projects.map((p) => (
                         <SelectItem key={p.id} value={p.id}>
                           {p.name}
