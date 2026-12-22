@@ -626,6 +626,16 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   });
   const receive = useEffectEvent(
     (next: RakazoState, chosen: RakazoSelection, entered: RakazoVisit | null) => {
+      if (next.kind === "dropped") {
+        // The lost reply may have been a refusal, so the page empties until Rakazo has settled the
+        // account and the project again. That read skips the task, so it can't end here twice.
+        opened.current = { ...chosen, taskDropped: true };
+        setState({ kind: "loading" });
+        select(opened.current);
+        return;
+      }
+      // A lost connection says nothing about the task alone, so the next read asks for it again.
+      if (next.kind === "offline") opened.current = { ...opened.current, taskDropped: false };
       if (next.kind === "denied") {
         // Rakazo can refuse a task it lists and still allow its project. Membership of a chosen
         // workspace can also end while the session lives on.
@@ -673,16 +683,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
             : { kind: "ready", data },
         ),
     );
-    const reconnect = () => select({ ...opened.current });
+    const refocus = () => select({ ...opened.current });
+    // A project read can start after "offline" and set the flag again, so this clears it too.
+    const reconnect = () => select({ ...opened.current, taskDropped: false });
     const disconnect = () => {
       stop();
-      setState({ kind: "offline" });
+      receive({ kind: "offline" }, selection, entered);
     };
-    window.addEventListener("focus", reconnect);
+    window.addEventListener("focus", refocus);
     window.addEventListener("online", reconnect);
     window.addEventListener("offline", disconnect);
     return () => {
-      window.removeEventListener("focus", reconnect);
+      window.removeEventListener("focus", refocus);
       window.removeEventListener("online", reconnect);
       window.removeEventListener("offline", disconnect);
       stop();
@@ -805,7 +817,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
             </Button>
           )}
           {(!rakazoDesktopUrl || signedIn) && (
-            <Button variant="outline" size="sm" onClick={retry}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => select({ ...opened.current, taskDropped: false })}
+            >
               <RefreshCwIcon className="hidden @max-lg/rakazo-header:block" />
               <span className="@max-lg/rakazo-header:sr-only">
                 <T>Refresh</T>

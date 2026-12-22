@@ -86,8 +86,11 @@ type ServedTask = {
   version: number;
   botModel: { provider: string; modelId: string };
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
-  /** Rakazo lists it and answers this when it is opened. Null leaves that read unanswered. */
-  failure?: { code: string; status: number; message: string } | null;
+  /**
+   * Rakazo lists it and answers this when it is opened. Null leaves that read unanswered, and "cut"
+   * loses its reply after the headers.
+   */
+  failure?: { code: string; status: number; message: string } | "cut" | null;
 };
 
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
@@ -316,6 +319,12 @@ function serveRakazo({
       case "/rpc/devWorkspace/tasks/get": {
         const opened = findTask(sent.taskId);
         if (opened?.failure === null) return unanswered(request);
+        if (opened?.failure === "cut") {
+          const body = new ReadableStream({
+            start: (reply) => reply.error(new TypeError("network error")),
+          });
+          return new Response(body, { headers: { "Content-Type": "application/json" } });
+        }
         if (opened?.failure)
           return Response.json(
             { json: { defined: false, ...opened.failure } },
@@ -902,6 +911,7 @@ it.each([
     pane: "Task unavailable",
   },
   { answer: "never answers for", failure: null, pane: "Loading…" },
+  { answer: "drops its reply about", failure: "cut" as const, pane: "Task unavailable" },
 ])("keeps the project, draft and retry when Rakazo $answer a task", async ({ failure, pane }) => {
   const rakazo = serveRakazo({
     projectIn: ["home"],
@@ -938,11 +948,16 @@ it.each([
   await expect
     .element(screen.getByRole("alert"))
     .toMatchTextContent("A retry won't add a second task.");
-  if (failure === null) {
+  if (failure === null || failure === "cut") {
+    const taskReads = () =>
+      rakazo.requests.filter(({ path }) => path === "/rpc/devWorkspace/tasks/get").length;
+    const readsBefore = taskReads();
     // Going offline empties the page, so only the new read can bring the project back.
     window.dispatchEvent(new Event("offline"));
     await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
     window.dispatchEvent(new Event("online"));
+    // The outage may be why the task never arrived, so coming back asks for it again.
+    await expect.poll(taskReads).toBeGreaterThan(readsBefore);
     await expect.element(screen.getByText(pane)).toBeVisible();
   }
   await expect.element(project).toMatchTextContent("t3code");
