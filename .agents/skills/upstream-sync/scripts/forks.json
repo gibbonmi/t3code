@@ -1,0 +1,28 @@
+[
+  {
+    "name": "rakazo",
+    "checkout": "../rakazo",
+    "origin": "https://github.com/gibbonmi/rakazo.git",
+    "upstream": "https://github.com/elie222/rakazo.git",
+    "branch": "main",
+    "target": "newest-release",
+    "delivery": "pull-request",
+    "ciWorkflow": "ci.yml",
+    "historySince": "2026-12-15",
+    "backportMarker": "^[ \\t]*(?:[-*] )?Backport elie222/rakazo#\\d+ \\(([0-9a-f]{40})\\)",
+    "migrations": "packages/db/prisma/migrations/"
+  },
+  {
+    "name": "t3code",
+    "checkout": ".",
+    "origin": "https://github.com/gibbonmi/t3code.git",
+    "upstream": "https://github.com/pingdotgg/t3code.git",
+    "branch": "rakazo/desktop-",
+    "target": "installed-t3",
+    "delivery": "release-branch",
+    "ciWorkflow": null,
+    "historySince": "2026-12-11",
+    "backportMarker": "^\\(cherry picked from commit ([0-9a-f]{40})\\)$",
+    "migrations": null
+  }
+]
