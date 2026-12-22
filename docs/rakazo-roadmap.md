@@ -1,68 +1,70 @@
 # Rakazo in T3 Code
 
-An engineer should be able to leave during a change, return to the right decision, inspect the evidence and continue in the original workspace. The engineer sets priorities, grants permission and decides what to accept.
+**Updated 22 December 2026 · Next: bring the merged work into daily use, then sync both forks**
+
+A developer reviewing a change has an idea, a second agent asks for permission and CI fails in another repository. They capture the idea, finish the review and close the laptop. Tomorrow, opening T3 should tell them what still needs a decision, what someone else owns and exactly where to resume. They should be able to trust that answer without reopening every conversation.
+
+This fork brings Rakazo’s persistent teammates into T3’s development environment. It has two product tests.
+
+| Test               | What an engineer should be able to do                                                                                                                 | Evidence                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **First Change**   | Give an agent a scoped change, understand its permissions, review the diff and accept the result into a new branch unaided.                           | Observe five engineers new to delegation doing it with a local repository.                                        |
+| **Return to Work** | Leave several tasks running, return after an interruption and identify the correct next action without losing an idea, a draft or a pending decision. | Compare native T3 organization with a small change to the existing rail. Time correct returns and count mistakes. |
+
+### Where to start
+
+- **Continuing work?** Read [Current decision](#current-decision), then [Next changes](#next-changes). Verify the checked-out refs before relying on any status here.
+- **Planning work?** Use the [delivery sequence](#delivery-sequence) and [milestones](#milestones). The windows are estimates. Evidence determines when to move on.
+- **Changing the interface?** Start with [existing designs](#existing-designs) and [attention and interruption](#attention-and-interruption).
+- **Changing an integration?** Check [ownership](#ownership-and-recovery), the [architecture assessment](rakazo/architecture-assessment.md) and the [maintenance review](#maintenance-and-ci).
+- **Running a study?** Use the [dogfooding guide](rakazo/dogfooding.md) and the [comparison protocol](#comparison-protocol).
+- **Checking a claim?** The [engineering baseline](rakazo/engineering-baseline.md) is a snapshot of 21 December, before the first three changes. It holds the revisions, the R1 reproduction, CI measurements and upgrade rehearsals.
 
 ## Current decision
 
-**Finish making every Rakazo bot on this project follow `poteto-mode`, then put the merged work into daily use and bring both forks up to date.** Bots on both projects are now told to use it, but nothing yet stops one from skipping it. As of 22 December 2026 the first three changes are merged. An answered Rakazo task says so in the list without being opened, T3 shows the same answer in rows and counts, and the `ci` workflow on Rakazo main passes again. None of it helps until the engineer runs it. [Start with the next changes](#next-changes).
+**Put the merged work into daily use, then bring both forks up to date.** As of 22 December 2026 the first three changes are merged, and Rakazo refuses a bot's plan until the bot has loaded `poteto-mode`. None of this has been proved in real use.
 
-Keep Rakazo Projects responsible for a Projects change from request through branch creation. Keep T3 responsible for native coding sessions. Link independently authorized work where it helps. Do not give both systems write access to the same working tree. Ordinary T3 must work with the integration switched off.
+Keep Rakazo Projects responsible for a Projects change from request through branch creation. Keep T3 responsible for native coding sessions. Do not give both systems write access to the same working tree. Ordinary T3 must work with the integration switched off.
 
-| Start here                                                                                                     | What it establishes                                                                                            |
-| -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| [Engineering baseline](rakazo/engineering-baseline.md)                                                         | Snapshot of 21 December, before the first three changes: revisions, R1 reproduction, CI and upgrade rehearsals |
-| [Architecture assessment](rakazo/architecture-assessment.md)                                                   | Who owns state and recovery, which upstream code to use, what to remove                                        |
-| [Dogfooding](rakazo/dogfooding.md)                                                                             | How to work today, record interruptions and decide whether a return feature helps                              |
-| [Integration runbook](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md) | Setup, fallback, recovering a saved Ask and the manual overlap check                                           |
+**Scope for the first release:** local development on desktop and web, one active Rakazo workspace at a time, ordinary T3 always available. The existing local Git Projects path stays on web and desktop. New shared functionality needs a decision for both mobile clients. Defer a marketplace, autonomous merges and new bot roles until the core workflow works. Keep Projects in Labs.
 
-This roadmap lives on T3 fork main. The integration lives on `rakazo/desktop-0.1.16`. All Rakazo Projects work is on Rakazo main since [PR 52](https://github.com/gibbonmi/rakazo/pull/52). Read both checkouts' instructions and verify the refs before acting. Keep daily evidence and decisions on the originating task.
-
-## Two equal product tests
-
-**First Change.** An engineer who knows Git but is new to delegation opens Projects, adds an authorized local repository, describes a change, understands the plan and its limits, watches progress, checks the diff and results, then accepts into a new local branch unaided. Preserve the [seven-step map](https://github.com/gibbonmi/rakazo/blob/cd93dd6fb710b533a96dd42e767bbe32650999f0/docs/context/first-change.md), persistent permissions strip, inline plan, timeline, review pane, redo and guarded undo. Keep Projects in Labs. Use the existing [five-person pilot and pass criteria](rakazo/dogfooding.md#first-change). Screenshot judgments cannot establish newcomer success.
-
-**Return to Work.** After an interruption the engineer can name the last verified result, what changed, why work stopped, who owns it, what needs a decision and where to resume. Preserve the draft, selection and evidence. A useful answer can wait. A pending approval survives reading and dismissal. A running worker stays quiet. A missing or stale result stays visibly uncertain. Test [correct returns](rakazo/dogfooding.md#return-to-work) before building a new view.
+This roadmap lives on T3 fork main. The integration lives on `rakazo/desktop-0.1.16`. All Rakazo Projects work is on Rakazo main since [PR 52](https://github.com/gibbonmi/rakazo/pull/52).
 
 ## What works now
 
-The Rakazo fork provides isolated changes, versioned permissions, check receipts, review, acceptance and recovery. T3 provides native agents, projects, threads, scheduling, navigation and remote execution. Its optional Rakazo client can import a repository, ask Chief, select a model, review, approve and accept. The Claude gateway supplies inference. A separate upstream Rakazo connector can start T3 work in eligible chats. Projects excludes that connector.
+T3’s optional Rakazo client can import a repository, ask Chief, select a model, review, approve and accept.
 
 - **R1 is done.** [Rakazo](https://github.com/gibbonmi/rakazo/pull/21) reports an optional `hasAnswer` fact beside the phase and sends no message text with it. [T3](https://github.com/gibbonmi/t3code/pull/2) reads it for rows, groups, counts and detail. T3 still infers an answer from the selected chat when an older server omits the fact. Delete that fallback once no supported server omits it.
-- **Rakazo main's `ci` passes.** The [Compose](https://github.com/gibbonmi/rakazo/pull/22) and [offline image](https://github.com/gibbonmi/rakazo/pull/23) fixes cleared the two repeated failures. Some workflows inherited from upstream still fail because the fork has no secrets for them, so main can still look red.
-- **Drafts, retries and reviews are safer.** Later fixes in both forks keep drafts and retries with the right account and project, withdraw a lost approval once work has moved on, and refuse to accept a change whose review is incomplete.
+- **Rakazo main's `ci` passes.** Some workflows inherited from upstream still fail because the fork has no secrets for them, so main can still look red.
+- **Drafts, retries and reviews are safer.** Both forks keep drafts and retries with the right account and project, withdraw a lost approval once work has moved on, and refuse to accept a change whose review is incomplete.
 
-These changes were tested with synthetic replies and disposable data. They have not been proved on a live server or in the packaged desktop app.
-
-Use Rakazo bots for real bounded work, and check that each task [loaded `poteto-mode`](#1-make-every-bot-use-poteto-mode). Use standard T3 with Devstack for independent proof, unsupported checks and recovery. A bot's workflow cannot extend its tool grants. Treat a switch to T3 as evidence about the product.
+These changes were tested with synthetic replies and disposable data. They have not been proved in the packaged desktop app.
 
 ## Next changes
 
 ### 1. Make every bot use poteto-mode
 
-- **Problem and evidence.** `poteto-mode` is the pstack skill that routes engineering work through a playbook: understand, plan, make the smallest change, prove it. On 22 December the bot working on this project had neither the skill nor instructions to use it. The `/pstack-mode` command in the Rakazo repository reaches Claude Code only.
-- **Done on 22 December.** Work moved to the maintainer's own Space, which already has Cursor's `cursor/plugins#pstack`. The separate test account is retired. Both projects there carry a preference to load `poteto-mode` with `skill_read` first and follow the matching playbook. Every bot in a development task sees project preferences, including bots added later. Chief also has Engineer-pstack's activation and Rakazo translation instructions. In two test tasks on the Rakazo project, Rakazo's tool history shows Chief loading the skill and then a playbook, before it saved a plan in the task that needed one.
-- **Still open.** This is an instruction, not a guarantee. Rakazo must refuse a saved plan until the bot has loaded `poteto-mode` in that task. Projects that do not require it must keep working, and the refusal must tell the bot what to load. Outside project tasks, the plain Engineer bot has no such instruction. The `t3code` project has the preference but no test task yet.
-- **Proof and recovery.** A plan saved without the skill must fail and the same plan must succeed after loading it. The refusal reaches the engineer only when the local service runs a build that includes it. Undo by removing the preferences and instructions, and by reverting the code change separately. If the Cursor wording misleads the bot, port the skill into `pstack-rakazo`.
+- **Done on 22 December.** `poteto-mode` is the pstack skill that routes engineering work through a playbook: understand, plan, make the smallest change, prove it. Both projects tell every bot to load it first. [PR 56](https://github.com/gibbonmi/rakazo/pull/56) adds a **Required skill for plans** setting that makes Rakazo refuse a bot's plan until the skill is loaded. The local service runs that build and both projects have the setting on.
+- **Still open.** Watch one real task be refused and then succeed. The check shows that a bot received the skill. It cannot show that the bot followed it. An external agent CLI that hides where a step ends can still save a plan right after loading the skill. Outside project tasks, the plain Engineer bot has no such instruction.
+- **Recovery.** Set the project's required skill to None. If the Cursor wording misleads the bot, port the skill into `pstack-rakazo`.
 
 ### 2. Run the merged builds
 
-- **Done on 22 December.** The engineer's local Rakazo was 67 commits behind. It now runs Rakazo main, after a backup and with no database change. The Projects rail search and grouping are [merged](https://github.com/gibbonmi/rakazo/pull/51).
-- **Still open.** New Rakazo tasks now start from Rakazo main, but from a pinned commit that does not follow later merges. Nothing in the app moves it, so it needs a manual step after each update. The `t3code` project is still pinned to an older commit of `rakazo/desktop-0.1.16`. Existing tasks keep their own base. The local T3 launcher starts only from `rakazo/desktop-0.1.16`.
-- **Scope and dependency.** Update the T3 build to the published branch. T3's Rakazo page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work.
+- **Done on 22 December.** The local Rakazo runs Rakazo main, after a backup.
+- **Still open.** Run the T3 build from `rakazo/desktop-0.1.16`. Its Rakazo page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work. New bot tasks start from a pinned commit that does not follow later merges, so each project needs a manual step after every update. The `t3code` project is still pinned to an older integration commit.
 - **Proof and recovery.** Repeat the [two-task case](rakazo/engineering-baseline.md#r1-reproduction) against the running pair, then one real Ask, approval and acceptance, and a desktop restart while signed in. Restore the previous checkout and its backup together. Never point the old build at a migrated database.
 
 ### 3. Bring both forks up to date
 
-- **Problem and evidence.** Rakazo is based on v0.32.0 with v0.40.0 due. T3 is based on v0.1.16 with v0.1.17 due. The 22 December report found 53 conflicting files for Rakazo, 31 of them touched only by the fork's own backports, and 13 for T3, 11 of them translation catalogs.
-- **Scope and dependency.** Follow the `upstream-sync` skill. The two forks can go separately. T3's unpublished sign-in commits have [landed](https://github.com/gibbonmi/t3code/pull/13), which clears its blocker. Publishing the [pstack command](https://github.com/gibbonmi/rakazo/pull/46) cleared Rakazo's unpushed commit, so neither fork is blocked by unpublished work.
-- **Known trap.** Upstream's side chats migration redefines two `threads` constraints that the Projects migrations also changed. Git merges this cleanly, but the database would then reject new Projects tasks. The maintainer approved the fix on 22 December: a fork migration that sorts last and allows both.
-- **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. Record active human time, because the upkeep limit in R6 cannot be judged without it.
+- **Evidence.** Rakazo is based on v0.32.0 with v0.40.0 due. T3 is based on v0.1.16 with v0.1.17 due. The 22 December report found 53 conflicting files for Rakazo, 31 of them touched only by the fork's own backports, and 13 for T3, 11 of them translation catalogs.
+- **Scope.** Follow the `upstream-sync` skill. The two forks can go separately, and neither is blocked by unpublished work.
+- **Known trap.** Upstream's side chats migration redefines two `threads` constraints that the Projects migrations also changed. Git merges this cleanly, but the database would then reject new Projects tasks. The maintainer approved a fork migration that sorts last and allows both.
+- **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. Record active human time for R6.
 
 ### 4. Make the return trial fair, then run it with people
 
-- **Problem and evidence.** R2 prototypes that restore the open task and cursor, and a private note, pass browser tests but remain unreleased. No person has tried them. An independent review found that the scoring could name a winner even when every visit needed a hint. It also favoured the restoring build by requiring the old task to be reopened first.
-- **Scope and dependency.** Follow [Return to Work](rakazo/dogfooding.md#return-to-work). Measure the decision independently of cursor position, give no hints, stop on a missed approval, and put the same merged fixes in both variants.
-- **Proof and recovery.** At least five paired trials with people. Agent and browser runs can rehearse the kit but cannot pick a winner. Remove the experiment on a tie.
+- **Evidence.** An independent review found that the scoring could name a winner even when every visit needed a hint.
+- **Scope and proof.** Measure the decision independently of cursor position, give no hints, stop on a missed approval, and put the same merged fixes in both variants. Agent and browser runs can rehearse the kit but cannot pick a winner. Remove the experiment on a tie.
 
 ## Open decisions
 
@@ -71,21 +73,241 @@ These belong to the maintainer. Nothing here is approved yet.
 1. Turn off the inherited Rakazo workflows that cannot pass on the fork, or leave them failing.
 2. Choose whether the v0.1.17 sync moves the T3 integration onto T3 fork main, so that both forks have one long-lived branch.
 
-## Decisions beyond the next changes
+## Delivery sequence
 
-| Outcome                         | Dependency and decision rule                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R2 · Resume work in place       | Prototypes exist and are private. Decide after [the trial](#4-make-the-return-trial-fair-then-run-it-with-people). Compare existing navigation with restored selection and cursor, then a small Resume link and Needs Me filter. Ship only a measured advantage over defaults.                                                                                                        |
-| R2 · Catch an unrelated thought | A private, unsent local note is prototyped. No model, branch, worktree, issue, notification or sync on capture. Keep it only if capture and privacy meet the trial criteria.                                                                                                                                                                                                          |
-| R3 · Prevent overlapping work   | A [manual check](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md#check-for-overlapping-work) is in the runbook. Match on the complete issue, PR or branch reference, because shortened numbers and bot names give false matches. A stale or private match must reveal nothing. Prove no duplicate writer before adding automatic suggestions. |
-| R4 · Link a native session      | Offline observation only so far. The existing connector's status read can cancel or remove queued work, so it cannot be the observer. Keep the original run ID and show a missing run as unknown. Never resend to find out what happened. Test against a real authorized thread before trying a disposable launch. A T3 completion cannot fulfill a Projects grant.                   |
-| R6 · Sustain both forks         | A daily read-only sync report runs now. Finish [the first sync](#3-bring-both-forks-up-to-date), then count active human minutes, repeated failures and deletable code. Reduce ownership if routine work repeatedly exceeds an hour a week.                                                                                                                                           |
-| R7 · Widen access               | Not started. Require the First Change pilot, repeatable correct returns, verified authorization and recovery, and evidence that upkeep fits one maintainer. Respect client parity on every change. The existing local Git Projects path is web and desktop only. New shared functionality needs a decision for both mobile clients too.                                               |
+Day 1 is 21 December 2026 and day 90 is 20 March 2027. Treat dates as planning windows and advance when the evidence supports it. [Next changes](#next-changes) sets the order of work, so a milestone can start before its window. Run one product experiment at a time alongside at most one maintenance investigation.
 
-**Non-goals** include a second task database, a cross-system scheduler, an automatic task merger, an always-on dashboard or a universal model proxy. Resist expanding the T3 panel into a second full Projects editor. Keep native review and recovery one authorized link away. Replace the optional adapter only when supported upstream behavior covers its cases.
+| Window                                | Outcome                                                                                                                                    | Proof required before expanding                                                                                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Days 1–7 · R1 (done) · to 27 December | Establish an unmodified baseline, then fix confirmed gaps in unopened task state. Inventory both fork diffs and the existing designs.      | Selected and unopened tasks agree without opening every chat. Restart and authorization cases pass.                                                               |
+| Days 8–21 · R2 · to 10 January        | Make startup and reconnection repeatable. Test Resume, Needs me and private capture against the native sidebar.                            | Another engineer resumes the right task in under two minutes without losing a draft or missing a decision. Ordinary T3 still works with the integration disabled. |
+| Days 22–35 · R3 · to 24 January       | Connect sessions to outcomes. Add related-work suggestions, explicit handoff and overlap warnings.                                         | Two people can share a result while retaining one writer. Different outcomes with similar titles remain separate.                                                 |
+| Days 36–50 · R4 · to 8 February       | Prove native T3 delegation using existing MCP first. Preserve the working Rakazo execution route.                                          | Timeout, retry, cancellation and restart leave one intended session and verifiable evidence. Approvals remain with the enforcing runtime.                         |
+| Days 51–65 · R5 · to 23 February      | Give Chief, Engineer and Researcher distinct duties only where repeated use justifies them. Run pstack workflows inside existing sessions. | A real request moves from investigation to reviewed change without manual transcript copying. Adding a skill does not require another bot.                        |
+| Days 66–78 · R6 · to 8 March          | Trial a read-only maintenance routine for upgrades and CI waste. Add preparation of isolated changes only after useful reports.            | It finds a real maintenance opportunity and demonstrates the cost or work avoided without weakening validation.                                                   |
+| Days 79–90 · R7 · to 20 March         | Repeat the five-engineer first-change study, add an interrupted return, then test installation and recovery.                               | At least four of five finish unaided, no critical decisions disappear, and previously working first-change behavior survives. Keep Labs until validated.          |
 
-**Highest risk.** A lost response or a manual T3 turn can make one system believe a writer stopped while another is still running. Resolve ownership before retrying. **Highest-value product question.** Can the engineer make the right decision after lunch without opening unrelated threads? The number of visible activities is a poor measure of that result.
+The critical dependency is trustworthy task state. A faster interface that hides the wrong decision is a regression. The [CI baseline](rakazo/engineering-baseline.md#ci-evidence) recorded during R1 gives R6 a real comparison. Collect ideas throughout the trial without automatically scheduling them.
 
-## What keeps this from being the daily workspace?
+## Existing designs
 
-Use it for scoped engineering once the merged builds are running. Do not depend on it yet as the sole place to discover outstanding work. A decision can sit outside the current project, and a successful named check can cover only whitespace. The biggest maintenance risk is repeatedly reconciling changes across Rakazo internals. The highest-value investment after the sync is reaching the right evidence and original decision in one action, even after a failed run. A new orchestration protocol would leave all of these problems intact.
+Reuse these before adding anything. The baseline came from source inspection and the forks’ own descriptions, so recheck links after upgrades and record both SHAs before every trial.
+
+| Existing work                                                                                                   | Preserve or test                                                                                                                                                                                                                                                                                |
+| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [First-change map](https://github.com/gibbonmi/rakazo/blob/main/docs/context/first-change.md)                   | One repository/task rail, task thread and review pane. Keep the empty repository-specific composer, permission strip, plan card in context, timeline, elapsed time and check output. Keep status readable without colour. Layout evidence includes AI screenshot judgments. Repeat with people. |
+| [Rakazo Product](https://github.com/gibbonmi/rakazo/blob/main/PRODUCT.md)                                       | Activity replaces the regular list. Reuse this one-view-at-a-time idea. Preserve a visible pending question while the person continues working. Reconcile the stale Tasks status paragraph about acceptance and undo with observed behavior on each surface.                                    |
+| [T3 threads](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/user/thread-sidebar.md)         | Try Working, pinning, thread groups, project grouping, scratch threads, side chats, snooze and settle before building equivalents. Grouped threads stay in place. Snooze can wake early. Settlement can stop attached actions. Archive prevents scheduled messages. Test these differences.     |
+| [T3 integration guide](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md) | Use import, Ask Chief, model selection, plan approval and acceptance. Open Rakazo for actions the panel lacks, including recovery and undo. Keep local checks distinct from remote CI. A bot's workspace status cannot stand in for a particular task.                                          |
+
+A design note describes intent. A passing trial requires an observed result on named revisions. Screenshot judgments cannot establish newcomer success.
+
+## Attention and interruption
+
+Organize the workspace around the result the engineer wants. One outcome can include research, an implementation session, a second person's review and several CI attempts. Group sessions under that outcome and retain access to each original thread. A new event must not move the text being read, take keyboard focus or replace an unsent draft.
+
+**Test two configurations before adding another permanent panel.** A uses the existing sidebar, Working, groups and task rail. B adds a temporary **Needs me** filter in the same rail and one **Resume** row. Keep the selected thread and its review pane stable. Use the smaller design if results tie.
+
+| Situation                           | Proposed behavior                                                                                                                                    | Failure to test                                                                                                                                            |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| I have another idea mid-review      | Capture one line, retain source and cursor, return immediately. Until implemented, use an unsent local note or draft.                                | No agent call, lost draft, branch or notification. Private until explicitly shared.                                                                        |
+| I come back after a break           | Resume shows last verified change, next action and why progress stopped. Expand to the exact diff, failed check or pending question.                 | A stale summary cannot override live evidence. Show unavailable or last known when disconnected.                                                           |
+| Several sessions finish             | Working stays quiet. Needs me groups decisions by outcome. Reading a row does not resolve an approval. Ordinary answers appear as available results. | A finished helper cannot mark the whole task complete. A snoozed urgent approval must remain discoverable.                                                 |
+| Two ideas solve the same problem    | Before promotion, show authorized related tasks with a reason, such as the same issue or touched component. Offer link, join or keep separate.       | No automatic merge. Similar titles alone are weak evidence. Never reveal a private task's existence.                                                       |
+| Two engineers work in the same repo | Show owner, current writer, reviewer, base revision and affected paths when known. Let a reviewer join read-only. Recheck ownership before dispatch. | Two simultaneous claims produce one writer for that task. Separate tasks with overlapping paths get a warning. A handoff invalidates stale write attempts. |
+| Multiple checks fail together       | Group a suspected shared failure with links to every affected run. Show which revision each covers.                                                  | Never hide distinct failures, mark skipped checks successful, or reuse an old green result on a new patch.                                                 |
+| Maintenance keeps interrupting      | Batch upgrade candidates and routine failures into a review window. Escalate blockers to the owner.                                                  | No badge for every upstream release. Preserve a direct path to inspect all activity.                                                                       |
+
+### Example return after lunch
+
+| In the rail  | What the person sees                                                                  |
+| ------------ | ------------------------------------------------------------------------------------- |
+| Resume       | R6 · You were checking the v0.1.17 sync. Next, open a side chat on the migrated copy. |
+| Needs me · 2 | Approve the revised task-list plan · Review a teammate's check-filter change          |
+| Working · 3  | Collapsed. Expand to see individual sessions and owners.                              |
+| Later        | One private idea and a grouped maintenance digest.                                    |
+
+These are example data. Render a compact filter in the existing interface. Keep counts scoped to the active workspace and identify items another teammate owns. Never show a private capture in a shared digest.
+
+### Decide what earns an interruption
+
+1. **Direct decision.** A specific person must answer, approve or resolve a blocker. Show that person the requested action, who is waiting, the consequence of waiting and a link to the enforcing surface. Show unresolved items on return even if their notification was read.
+2. **Useful result.** An investigation finished or an answer arrived. Keep it available in the outcome. Promote it only if review was requested or a decision is due.
+3. **Progress.** A helper started, a check retried or a worker is still running. Update the timeline in place. Avoid stealing focus, moving the selected row or generating a fresh unread badge for every step.
+4. **Routine maintenance.** A release or potential cleanup belongs in the next digest unless it blocks active work. A person can always inspect the underlying events.
+
+A decision can be both unread and resolved by a teammate. Recheck it before offering an action. If a person is already typing when another event arrives, preserve their draft and announce the change without moving keyboard focus. Test with keyboard-only navigation, both themes and a narrow window.
+
+### From an idea to a shared outcome
+
+A private capture needs only a line of text. Record its source locally when allowed. During triage, let the owner discard it, park it, attach it to authorized work or promote it to a scoped request. Show exactly what will become visible before sharing. Keep private context out of shared search results, prompts and reports.
+
+A title match cannot authorize access, assign another engineer or close a task.
+
+## Ownership and recovery
+
+Use a shared outcome to connect work, starting with a simple link in each task. A cross-repo change can have two independently reviewable tasks. Each task has one execution owner. Parallel read-only research can proceed while the writer works. Add a separate persistence layer only after an experiment demonstrates what the existing systems cannot retain.
+
+| Question                                    | Source of truth                                             | Integration responsibility                                                                               |
+| ------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Who is Chief and what can the bot remember? | Rakazo bot, workspace and access rules                      | Display only authorized identities and context. Clear old workspace data on access changes.              |
+| What did the person request?                | Rakazo project task and approved plan version               | Link related tasks and sessions. Preserve the original request on retries.                               |
+| Who can write?                              | The selected executor and its permission system             | Bind work to an owner, revision and worktree. A plan approval cannot silently authorize another runtime. |
+| What is running?                            | T3 for native sessions, Rakazo for its own runs             | Reconcile against the originating system after reconnect. Preserve the route back to the session.        |
+| What changed?                               | Git and the exact candidate under review                    | Link the diff to its base and candidate. Re-evaluate after edits.                                        |
+| What passed?                                | Local check evidence and the remote CI provider, separately | Show revision and scope. Unknown, skipped, interrupted and passed are distinct.                          |
+| What needs me?                              | Current authorized tasks, decisions and ownership           | Derive a personal view. An LLM may explain a result but cannot declare a check passed or a grant valid.  |
+
+### Two integration paths
+
+**Model access.** The existing [integration guide](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md) describes an optional Claude gateway with tools disabled in the provider process. Rakazo manages tools and approvals. Keep this boundary intact. An available model does not imply a resumable coding session.
+
+**Delegated execution.** [Rakazo’s T3 connector](https://github.com/gibbonmi/rakazo/blob/main/docs/self-host-integrations.md) can start T3 work in eligible chats. Projects excludes it. Its status read can cancel or remove queued work, so it cannot act as an observer. A native coding session should return an identifiable execution, current status, pending decisions and revision-specific evidence. Where a capability is missing, link to the native owner first and document the measured gap.
+
+| Failure                       | Safe behavior to demonstrate                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Dispatch times out            | Look up the original request and session before retrying. If the result is ambiguous, pause for reconciliation.                                  |
+| Either service restarts       | Re-read the outcome and linked session. Do not start a second writer. Mark unavailable data explicitly.                                          |
+| A person edits the worktree   | Preserve the edit, surface drift and re-evaluate the plan and checks before acceptance.                                                          |
+| A provider disappears         | Keep the selected model visible as unavailable. Ask before switching.                                                                            |
+| Cancellation races completion | Show the executor’s confirmed result. Retain inspectable work and resolve any ambiguous state before reuse.                                      |
+| A teammate takes over         | Transfer responsibility explicitly. Reject an action from the old writer after the transfer.                                                     |
+| The integration breaks        | Restore the bundled frontend or disable the integration using the existing guide. Verify ordinary T3 projects and sessions are still accessible. |
+
+## Milestones
+
+The IDs below are stable references for tasks, PRs and pstack handoffs. Each milestone ends with a decision to proceed, revise or stop.
+
+### R1 · Trust unopened task state
+
+**Status:** done and merged in both forks. See [What works now](#what-works-now).
+
+**Left to prove:** the two-task case against the running pair, as part of [running the merged builds](#2-run-the-merged-builds).
+
+### R2 · Return without reconstructing the day
+
+**Status:** startup, reconnection and draft fixes are merged. Prototypes that restore the open task and cursor, and a private unsent note, pass browser tests but stay unreleased. No person has tried them.
+
+First verify a clean startup, understandable connection errors and recovery. Compare existing T3 defaults with a temporary Resume row and Needs me filter. Test capture independently so one improvement cannot conceal another regression. The smallest useful change might be a better default or a clearer task label.
+
+**Deliver:** a repeatable startup path and paired return trials. Keep the version that protects decisions and drafts with the fewest unnecessary thread opens. If neither is safe, fix the underlying state before adding more views.
+
+### R3 · Share work without duplicating it
+
+**Status:** a [manual check](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md#check-for-overlapping-work) is in the runbook. Match on the complete issue, PR or branch reference, because shortened numbers and bot names give false matches. Prove no duplicate writer before automating suggestions.
+
+Use a real cross-fork change. Let one engineer investigate the producer while a second reviews the consumer. Start with existing project links and thread groups. Show ownership before starting related work. Simultaneous claims on one task and overlapping paths on separate tasks require different treatment.
+
+**Deliver:** a demonstrated handoff, one prevented duplicate and one similar task correctly left independent. If the app cannot establish the current writer, keep the join action read-only.
+
+### R4 · Delegate one change end to end
+
+**Status:** offline observation only. Keep the original run ID and show a missing run as unknown. Never resend to find out what happened. A T3 completion cannot fulfill a Projects grant.
+
+Run the same small fixture through the working Rakazo path and a native T3 session, in separate clean worktrees. Compare time, permission prompts, manual context transfers and recovery. Ask Chief to prepare a change, inspect the plan, approve in the correct runtime, interrupt the connection, resume, review and accept on a new branch. Verify the original checkout remains intact.
+
+**Deliver:** trace one request through one execution to one reviewed result. Demonstrate rejection of stale approval and recovery from an ambiguous dispatch. Keep native delegation optional if the existing route is better.
+
+### R5 · Make pstack reusable
+
+**Status:** [requiring `poteto-mode`](#1-make-every-bot-use-poteto-mode) covers the workflow part. No work on distinct duties for the three bots is recorded yet.
+
+Give Chief responsibility for coordinating outcomes, Engineer for scoped implementation and Researcher for read-only investigations. Start by assigning existing bots or skills. Only introduce another persistent identity when its ongoing context, schedule, permissions or independence warrants it. A human retains product priority and acceptance decisions.
+
+**Deliver:** use pstack for a real change without manually copying transcripts between tools. Show which checks actually ran, where the review happened and what the engineer decided. Keep the workflow usable when a skill or provider is unavailable.
+
+### R6 · Have the workspace help maintain its forks
+
+**Status:** a daily read-only sync report runs, and the CI baseline is recorded. Finish [the first sync](#3-bring-both-forks-up-to-date), then count active human minutes, repeated failures and deletable code.
+
+Run a read-only maintenance review covering one upstream change and one source of CI waste. Ask whether upstream now provides a feature this fork maintains. Prefer deleting redundant custom code when behavior and upgrade tests agree. If a routine repeatedly produces empty or unactionable reports, reduce its frequency or retire it.
+
+**Deliver:** one digest with a measured opportunity, a reversible experiment and its observed cost. Allow isolated change preparation only after the digest proves useful. Preserve human control of publishing, merging and releases.
+
+### R7 · Decide whether to widen access
+
+**Status:** not started. It also needs repeatable correct returns and evidence that upkeep fits one maintainer.
+
+Run First Change with five engineers unfamiliar with this workflow. Observe setup, repository selection, plan comprehension, permissions, progress, review and acceptance without coaching. Run Return to Work separately. Include a service outage and a normal T3 session with the integration off.
+
+**Deliver:** publish scrubbed results and a recommendation. Seek four of five unaided first changes, correct returns and no lost decisions or unauthorized access. Keep the pilot limited when evidence is incomplete. Re-test after correcting the largest observed failure.
+
+## Dogfooding
+
+Use the product to build the product. If you have to open another tool, repeat a prompt, rediscover a decision or repair a link, record the reason and finish the job through the safest available route. Group recurring problems in the weekly review. The [dogfooding guide](rakazo/dogfooding.md) has the full working routine, the observed baseline and the study rules.
+
+### Comparison protocol
+
+Use the same workload in A and B with different task names and reversed order for alternate testers. Use eight sessions spanning two repositories, one pending approval, one failed check, one ordinary answer, two active workers, two related investigations and a completed task. Add a private idea and one maintenance reminder. Ask the tester what needs their decision, who owns the related work and where to resume. Check their answer against a hidden list of expected decisions. Time ends only when the correct next action is identified.
+
+Record at least five matched pairs for an initial directional result. Compare each person's paired times and errors. Keep the five-person onboarding test separate. Five pairs guide the next design choice. They cannot establish a general population effect.
+
+| Measure            | Proposed decision rule                                                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Correct return     | Median under 120 seconds with fewer unnecessary thread opens than A. Count wrong returns even when fast.                      |
+| Interruption cost  | Capture within 10 seconds, zero lost drafts and no unintended execution.                                                      |
+| Decision integrity | No missed approvals, leaked private items, duplicate writers or stale green checks. Stop and fix any breach before expanding. |
+| Collaboration      | Detect the planted overlap before a second writer starts. Keep the deliberately distinct task separate.                       |
+| Complexity         | If A performs as well, keep A and improve defaults or onboarding. If B helps, ship only the part responsible.                 |
+
+Record each trial with the [private friction record](rakazo/dogfooding.md#record-friction-once). Use aliases and keep raw observations outside the public repository.
+
+## Maintenance and CI
+
+Both forks already classify changes and cancel superseded PR runs. Inspect [Rakazo CI](https://github.com/gibbonmi/rakazo/blob/main/.github/workflows/ci.yml) and [T3 CI](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/.github/workflows/ci.yml) before adding another filter. Rakazo's changed-areas.sh and T3's ci-changes.cjs cover different dependency graphs. Keep each repo's own policy.
+
+1. Start from the [CI baseline](rakazo/engineering-baseline.md#ci-evidence), which covers ten Rakazo PRs. T3 cost is still unknown. Sum job time for cost across every attempt and measure elapsed time separately. Mark missing data unknown.
+2. Pick the largest evidenced waste. Examples include duplicate runs for one change, repeated setup or broad suites triggered by unrelated inputs. Check the dependency and required-check rules before suggesting a skip.
+3. Replay a proposed rule against historical diffs and deliberately affected fixtures. Compare it with full validation in shadow mode on a bounded sample. Include unknown paths and classifier failures. Fall back to full validation on uncertainty. Preserve required checks and main/release coverage.
+4. Ship one reversible change only if the avoided work is measurable. Compare like-for-like runner minutes per merged PR and time to first meaningful failure. Revert for any missed affected failure, lost required check or materially worse feedback.
+5. Deliver one maintenance digest with cost, evidence, risk and the next decision. Group repeated symptoms but retain each run link. No automatic reruns, upstream merges or new issues per alert.
+
+**Fork review each week.** Record upstream and fork revisions, custom edits outside integration directories, conflicts, upgrade time and code that upstream now replaces. Evaluate Rakazo fixes selectively and test a matching T3 frontend/backend pair in isolation. Confirm ordinary T3 works with integration disabled. Aim for under an hour of routine upkeep per week. If missed twice, prioritize removing a customization before expanding the feature set.
+
+### Keep upgrades reversible
+
+- Record the exact working T3 desktop, custom frontend, backend and Rakazo revisions. Keep a known-good pair available before testing an upgrade.
+- Evaluate changes in an isolated checkout. Separate generally useful upstream fixes from integration-specific behavior. Prefer a supported extension point, then a small adapter, then a focused upstream contribution. Own a fork-specific implementation only when the gap is demonstrated.
+- Rehearse import, Ask Chief, plan approval, one representative check, reconnection, branch acceptance and ordinary T3 fallback. Verify old and new clients where a shared contract changed. If persistent state changes, validate recovery on a disposable copy first.
+- Summarize what changed, what failed, what can be removed and whether the time saved justifies the upgrade. Keep the working pair when evidence is insufficient.
+
+## Risks and non-goals
+
+**Non-goals** include a second task database, a cross-system scheduler, an automatic task merger, an always-on dashboard or a universal model proxy. Resist expanding the T3 panel into a second full Projects editor.
+
+**Highest risk.** A lost response or a manual T3 turn can make one system believe a writer stopped while another is still running. Resolve ownership before retrying.
+
+**Not yet the daily workspace.** Do not depend on it as the sole place to discover outstanding work. A decision can sit outside the current project, and a successful named check can cover only whitespace. After the sync, the highest-value investment is reaching the right evidence and original decision in one action, even after a failed run.
+
+## Keeping the roadmap current
+
+| Record                    | Proposed home                                                                       | When it changes                                                                                                   |
+| ------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Purpose and product rules | Rakazo VISION.md and PRODUCT.md                                                     | When a decision becomes durable. Keep the existing first-change job.                                              |
+| Cross-fork plan           | This file in gibbonmi/t3code at `docs/rakazo-roadmap.md`                            | When priorities, experiments or evidence change a decision. Keep one canonical plan. Related docs link here.      |
+| Active outcome            | One Rakazo Projects task per scoped repository change                               | Assign an owner, a next action and an evidence link. Use a common outcome ID such as R1 across forks.             |
+| Execution                 | One writer per change in a named worktree. Link T3 sessions and PRs from that task. | Sessions can be replaced. Preserve the outcome and links through retries.                                         |
+| Private thought           | Personal capture note with source thread and optional project                       | Promote, link, defer or discard during triage. Capture alone creates no task, agent run, branch, issue or CI job. |
+| Evidence                  | Test or PR in the owning repo. Keep raw personal study notes private.               | Link the exact revision and relevant result. Publish only scrubbed conclusions.                                   |
+
+The T3 fork owns the cross-fork roadmap. Link it from the fork’s docs index and the Rakazo integration runbook. When the integration branch changes, update the pointers and recheck source links. Keep implementation details in code, tests and the appropriate runbook.
+
+### pstack session routine
+
+| Moment               | Action                                                                                                                                 | Leave behind                                                                    |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Start                | Read Current decision, the active task and both repositories’ applicable instructions. Inspect the active checkouts and existing work. | One question this session will answer.                                          |
+| Investigate          | Reproduce the symptom and compare with native behavior. Inspect relevant upstream work.                                                | An observation tied to a revision and a reason to change or stop.               |
+| Plan                 | Choose the smallest reversible change. Review engineering risks and use design review for interaction changes.                         | Scope, writer, files, checks, approval and rollback.                            |
+| Implement and verify | Use the approved execution path. Run focused checks, then the owning repository’s required checks. Test the interrupted path.          | Diff, actual check results, remaining unknowns and fallback.                    |
+| Review               | Inspect the result independently. Use browser QA for visible behavior. Separate a local pass from remote CI.                           | A decision the author can act on.                                               |
+| Pause                | Update the originating task while the evidence is fresh.                                                                               | One resumption note with the next action and blocker.                           |
+| Weekly               | Compare observed results against the milestone. Choose one next product experiment and up to one maintenance investigation.            | Replace the current decision when it changes. Keep superseded decisions in Git. |
+
+Leave the short [handoff note](rakazo/dogfooding.md#start-today) on the originating task when you pause.
+
+### When to change this file
+
+Update the current decision when the active experiment, its evidence or its stopping condition changes. Correct obsolete assumptions in place. Record daily activity on the task. Keep sensitive identifiers, credentials, raw study notes and private conversations out of source control.
+
+**Review question:** What did this change remove from the list of things an engineer must remember, reopen, reconcile or maintain?

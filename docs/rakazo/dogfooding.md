@@ -4,7 +4,7 @@
 
 ## Start today
 
-Choose a real, reversible job. Use the native pstack workflow on a Rakazo bot for a bounded investigation, a plan, a candidate or an independent reading of public evidence. Confirm that the bot loads `poteto-mode`. [Nothing enforces it yet](../rakazo-roadmap.md#1-make-every-bot-use-poteto-mode). Use standard T3 and Devstack for cross-fork investigation, independent checks and recovery when the task tools cannot do the work.
+Choose a real, reversible job. Use the native pstack workflow on a Rakazo bot for a bounded investigation, a plan, a candidate or an independent reading of public evidence. Rakazo refuses the bot's plan until it has [loaded `poteto-mode`](../rakazo-roadmap.md#1-make-every-bot-use-poteto-mode). That does not show that the bot followed it. Use standard T3 and Devstack for cross-fork investigation, independent checks and recovery when the task tools cannot do the work.
 
 1. **Choose the owner.** Confirm the Space, repository key, pinned base, bot, actual model and permitted tools. Inspect existing tasks, authorized PRs and native sessions for the same issue or branch. Do not open a second writer while an outcome is ambiguous.
 2. **Begin with evidence.** Ask one answerable question, such as which server fact separates the last reply from the latest prompt. Give the bot the task-local evidence it is allowed to read. It cannot assume access to this roadmap in another checkout.
