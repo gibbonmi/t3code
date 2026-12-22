@@ -11,8 +11,10 @@ import { connectionAtomRuntime } from "./runtime";
 import { RakazoSessionStore } from "./storage";
 
 export type DesktopSession = NonNullable<ReturnType<typeof desktopSession>> & { resumeId: string };
-const resumeKey = "t3code:rakazo:resume";
-const ResumeId = Schema.NullOr(Schema.NonEmptyString);
+// Sign-out must hold even while the catalog can't be written. A list, so ending one login never
+// brings back an older one that is still in the catalog.
+const endedKey = "t3code:rakazo:ended";
+const EndedIds = Schema.Array(Schema.String);
 const isSavedSession = Schema.is(
   Schema.Struct({
     resumeId: Schema.NonEmptyString,
@@ -59,7 +61,7 @@ export function rakazoSessions(origin: string) {
           Effect.flatMap((storage) => storage.read),
           Effect.map((previous) => {
             const saved = matches(previous);
-            return saved && saved.resumeId === readLocalStorageValue(resumeKey, null, ResumeId)
+            return saved && !readLocalStorageValue(endedKey, [], EndedIds).includes(saved.resumeId)
               ? saved
               : null;
           }),
@@ -67,7 +69,6 @@ export function rakazoSessions(origin: string) {
       ).catch(() => null);
     },
     save(session: DesktopSession) {
-      writeLocalStorageValue(resumeKey, session.resumeId, null, ResumeId);
       return update(session, () => ({
         resumeId: session.resumeId,
         origin,
@@ -78,10 +79,8 @@ export function rakazoSessions(origin: string) {
       }));
     },
     async clear(resumeId: string) {
+      writeLocalStorageValue(endedKey, (ended) => [...ended, resumeId], [], EndedIds);
       if (memoryOnly?.origin === origin && memoryOnly.session?.resumeId !== resumeId) return;
-      if (readLocalStorageValue(resumeKey, null, ResumeId) === resumeId) {
-        writeLocalStorageValue(resumeKey, null, null, ResumeId);
-      }
       await update(null, (previous) =>
         matches(previous)?.resumeId === resumeId ? undefined : previous,
       );

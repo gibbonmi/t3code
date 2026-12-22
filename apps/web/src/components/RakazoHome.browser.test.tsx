@@ -221,6 +221,7 @@ function serveRakazo({
   const taskReply = Promise.withResolvers<void>();
   const updates = { hold: null as Promise<void> | null, lose: false };
   const approvals = { lose: false };
+  const access = { readOnly: false };
   // How each ask ends once Rakazo has saved its task.
   const asks = {
     end: "created" as "created" | "lost" | { code: string; status: number; message: string },
@@ -262,8 +263,14 @@ function serveRakazo({
         { json: { defined: false, code: "UNAUTHORIZED", status: 401, message: "Unauthorized" } },
         { status: 401 },
       );
-    if (/create|update|approve|send|accept/.test(request.url))
+    if (/create|update|approve|send|accept/.test(request.url)) {
       writes.push({ path, spaceId: requested, input: sent });
+      if (access.readOnly)
+        return Response.json(
+          { json: { defined: false, code: "FORBIDDEN", status: 403, message: "Forbidden" } },
+          { status: 403 },
+        );
+    }
     switch (path) {
       case "/rpc/me": {
         const reply = Response.json({ json: { userId: signedIn.as } });
@@ -470,6 +477,7 @@ function serveRakazo({
     asks,
     updates,
     approvals,
+    access,
     /** What happened to the asked task in Rakazo, for the page to find on its next read. */
     moveTask: (change: Partial<ServedTask>) => {
       if (task) Object.assign(task, change);
@@ -700,6 +708,16 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   ]);
   expect(accepted[1]).toEqual(accepted[0]);
   expect(new Set(accepted.map(({ operationKey }) => operationKey)).size).toBe(5);
+
+  rakazo.access.readOnly = true;
+  rakazo.moveTask({ phase: "plan_ready", planVersion: 3 });
+  await refresh.click();
+  await screen.getByRole("button", { name: "Approve plan v3" }).click();
+  await expect.element(screen.getByText("Rakazo denied access to rakazo")).toBeVisible();
+  rakazo.offerChange("fifth", 5);
+  await refresh.click();
+  await accept.click();
+  await expect.element(screen.getByText(/Revision 5.*denied access to rakazo/)).toBeVisible();
 });
 
 it("asks on a model and effort picked by keyboard, then switches the task's next turn without a run", async () => {
