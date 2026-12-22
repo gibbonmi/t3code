@@ -124,6 +124,8 @@ const Detail = Schema.Struct({
       acceptedRef: Schema.NullOr(Schema.String),
       acceptedCommit: Schema.NullOr(Schema.String),
       acceptedAt: Schema.NullOr(Schema.String),
+      // "gone" when the accepted branch doesn't exist. Absent on an older Rakazo server.
+      acceptedRefState: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
   checks: Schema.Array(
@@ -140,6 +142,9 @@ const Detail = Schema.Struct({
   ),
 });
 const decodeDetail = Schema.decodeUnknownSync(Detail);
+const decodeCandidates = Schema.decodeUnknownSync(
+  Schema.Struct({ candidates: Schema.optional(Schema.Array(Detail.fields.activeCandidate)) }),
+);
 const decodeProject = Schema.decodeUnknownSync(Project);
 const decodeProjects = Schema.decodeUnknownSync(Schema.Array(Project));
 const decodeCapabilities = Schema.decodeUnknownSync(
@@ -224,7 +229,7 @@ export type AvailableRepository = {
   repositoryKey: string;
   name: string;
   defaultBaseRef: string;
-  archived: { defaultBaseCommit: string } | null;
+  archived: { defaultBaseCommit: string; archivedAt: string } | null;
 };
 /** null only asks which workspace the session opens. */
 type WorkspaceContext = { spaceId: string | null };
@@ -341,6 +346,7 @@ export function taskGroup(status: string) {
     case "checking":
       return "active";
     case "accepted":
+    case "branch_removed":
     case "archived":
       return "closed";
     default:
@@ -482,7 +488,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
     if (!previous || Date.parse(check.createdAt) > Date.parse(previous.createdAt))
       checks.set(check.checkName, check);
   }
-  const { acceptedRef, acceptedCommit, acceptedAt } = candidate;
+  const { acceptedRef, acceptedCommit, acceptedAt, acceptedRefState } = candidate;
   return {
     kind: "current",
     sequence: candidate.sequence,
@@ -500,7 +506,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         : null,
     accepted:
       acceptedAt !== null && acceptedRef !== null
-        ? { branch: acceptedRef, commit: acceptedCommit }
+        ? { branch: acceptedRef, commit: acceptedCommit, branchGone: acceptedRefState === "gone" }
         : null,
   } as const;
 }
@@ -574,6 +580,9 @@ function taskStatus(
   evidence: ReturnType<typeof currentEvidence> | null,
   chatState: NonNullable<ReturnType<typeof taskReply>>["state"],
 ) {
+  // The list says accepted either way. Only the open task says whether its branch still exists.
+  if (row.phase === "accepted" && evidence?.kind === "current" && evidence.accepted?.branchGone)
+    return "branch_removed";
   if (row.phase !== "new" || evidence?.kind === "changed") return row.phase;
   if (chatState === "working" || chatState === "asking") return chatState;
   const hasAnswer = evidence?.hasAnswer ?? row.hasAnswer ?? chatState === "answered";
@@ -662,7 +671,10 @@ export async function readProject(
             repositoryKey: saved.repositoryKey,
             name: saved.name,
             defaultBaseRef: saved.defaultBaseRef,
-            archived: { defaultBaseCommit: saved.defaultBaseCommit },
+            archived: {
+              defaultBaseCommit: saved.defaultBaseCommit,
+              archivedAt: saved.archivedAt,
+            },
           },
         ];
       })
@@ -743,7 +755,8 @@ export async function readProject(
 /**
  * Saves one authorized repository as a project of this workspace and starts nothing.
  * Rakazo keeps one project per repository, so a retry returns the project an unanswered
- * request saved, and an archived project comes back at its original pinned base.
+ * request saved, and an archived project comes back at its original pinned base. Rakazo restores
+ * whatever is archived, so one that was archived after `repository` was read is left alone.
  */
 export async function importRepository(
   client: Router,
@@ -751,20 +764,25 @@ export async function importRepository(
   repository: AvailableRepository,
   signal: AbortSignal,
 ) {
+  const api = client.devWorkspace.projects;
+  const options = { signal, context: { spaceId } };
   let reply: unknown;
   try {
-    reply = await client.devWorkspace.projects.create(
+    const saved = decodeProjects(await api.list({ includeArchived: true }, options)).find(
+      (project) => project.repositoryKey === repository.repositoryKey,
+    );
+    if (saved?.archivedAt && saved.archivedAt !== repository.archived?.archivedAt)
+      return { kind: "changed" } as const;
+    reply = await api.create(
       {
         repositoryKey: repository.repositoryKey,
         name: repository.name,
         defaultBaseRef: repository.defaultBaseRef,
       },
-      { signal, context: { spaceId } },
+      options,
     );
   } catch (error) {
-    if (error instanceof ORPCError && (error.status === 401 || error.status === 403))
-      return { kind: "refused" } as const;
-    throw error;
+    return refusal(error);
   }
   const project = decodeProject(reply);
   if (
@@ -919,6 +937,8 @@ function taskTitle(prompt: string) {
 
 /** A refusal the person can read, apart from a failure a retry with the same key may fix. */
 function refusal(error: unknown) {
+  // Rakazo's own client counts these as uncertain delivery, so a retry must keep its key.
+  if (error instanceof ORPCError && (error.status === 408 || error.status === 429)) throw error;
   if (error instanceof ORPCError && (error.status === 401 || error.status === 403))
     return { kind: "refused" } as const;
   if (error instanceof ORPCError && error.status >= 400 && error.status < 500)
@@ -1074,7 +1094,10 @@ export async function approvePlan(
   return { kind: "approved" } as const;
 }
 
-/** Accepts the reviewed change on its own branch. A retry with the same key replays. */
+/**
+ * Accepts the reviewed change on its own branch. Rakazo saves the key before it accepts, so a retry
+ * with the same key never accepts twice and may only report that nothing was accepted.
+ */
 export async function acceptChange(
   client: Router,
   spaceId: string,
@@ -1092,18 +1115,20 @@ export async function acceptChange(
     return refusal(error);
   }
   const detail = decodeDetail(reply);
-  const candidate = detail.activeCandidate;
-  if (
-    detail.id !== target.taskId ||
-    candidate?.id !== target.candidateId ||
-    candidate.acceptedRef === null ||
-    candidate.acceptedAt === null
-  )
-    throw new Error("Rakazo accepted a different change");
+  const { candidates = [] } = decodeCandidates(reply);
+  // Another change or a reset can replace this one before the reply, and it stays in the list.
+  const candidate = [detail.activeCandidate, ...candidates].find(
+    (saved) => saved?.id === target.candidateId,
+  );
+  if (detail.id !== target.taskId || !candidate)
+    throw new Error("Rakazo answered without this change");
+  if (candidate.acceptedRef === null || candidate.acceptedAt === null)
+    return { kind: "unaccepted" } as const;
   return {
     kind: "accepted",
     branch: candidate.acceptedRef,
     commit: candidate.acceptedCommit,
+    branchGone: candidate.acceptedRefState === "gone",
   } as const;
 }
 

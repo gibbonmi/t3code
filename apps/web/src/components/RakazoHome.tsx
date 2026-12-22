@@ -80,6 +80,7 @@ function useLabels(): Record<string, string> {
     check_interrupted: gt`Check interrupted`,
     verified: gt`Checks passed`,
     accepted: gt`Accepted`,
+    branch_removed: gt`Accepted, branch removed`,
     failed: gt`Failed`,
     interrupted: gt`Interrupted`,
     drifted: gt`Workspace changed`,
@@ -90,7 +91,10 @@ function useLabels(): Record<string, string> {
   };
 }
 
-type WriteStatus = { kind: "sending" | "failed" } | { kind: "rejected"; message: string };
+type WriteStatus =
+  | { kind: "sending" | "failed" }
+  /** `revision` names the refused change, since the task may show another one by the next read. */
+  | { kind: "rejected"; message: string; revision?: number };
 
 const AGENT_STATUSES = new Set(["planning", "working", "checking"]);
 // A run is open and keeps its model, so the next turn's model waits until it ends.
@@ -124,9 +128,18 @@ function WriteAction({
       {status && status.kind !== "sending" && (
         <p role="alert" className="flex items-start gap-1.5 text-destructive-foreground text-sm">
           <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-          {status.kind === "rejected"
-            ? status.message
-            : (failure ?? <T>Rakazo didn't answer. A retry repeats the same request.</T>)}
+          {status.kind === "rejected" ? (
+            <>
+              {status.revision !== undefined && (
+                <span className="shrink-0 font-medium">
+                  <T>Revision</T> {status.revision}
+                </span>
+              )}
+              {status.message}
+            </>
+          ) : (
+            (failure ?? <T>Rakazo didn't answer. A retry repeats the same request.</T>)
+          )}
         </p>
       )}
       {offered && (
@@ -183,6 +196,7 @@ function ImportReview({
   account,
   repository,
   status,
+  refusal,
   onCancel,
   onConfirm,
 }: {
@@ -191,6 +205,7 @@ function ImportReview({
   account: string | undefined;
   repository: AvailableRepository;
   status: "open" | "sending" | "failed";
+  refusal: string | undefined;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -231,10 +246,13 @@ function ImportReview({
           commit={repository.archived?.defaultBaseCommit}
         />
       </p>
-      {status === "failed" && (
-        <p role="alert" className="flex items-start gap-1.5 text-destructive-foreground text-sm">
+      {(refusal || status === "failed") && (
+        <p
+          role="alert"
+          className="flex items-start gap-1.5 wrap-anywhere text-destructive-foreground text-sm"
+        >
           <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-          <T>Rakazo didn't answer. A retry won't add a second project.</T>
+          {refusal ?? <T>Rakazo didn't answer. A retry won't add a second project.</T>}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -390,7 +408,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const [review, setReview] = useState<{
     spaceId: string;
     repositoryKey: string;
+    /** When the reviewed project was archived. Undefined for a repository without one. */
+    archivedAt: string | undefined;
     status: "open" | "sending" | "failed";
+    refusal?: string;
   } | null>(null);
   const pendingImport = useRef<AbortController | null>(null);
   // One approval or acceptance at a time, kept with its keys so a retry replays it.
@@ -485,17 +506,24 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     const run = new AbortController();
     pendingImport.current = run;
     const { repositoryKey } = repository;
-    setReview({ spaceId, repositoryKey, status: "sending" });
+    const reviewed = { spaceId, repositoryKey, archivedAt: repository.archived?.archivedAt };
+    setReview({ ...reviewed, status: "sending" });
     void importRepository(client, spaceId, repository, run.signal).then(
       (outcome) => {
         if (pendingImport.current !== run) return;
         pendingImport.current = null;
+        if (outcome.kind === "rejected") {
+          setReview({ ...reviewed, status: "open", refusal: outcome.message });
+          retry();
+          return;
+        }
         setReview(null);
-        if (outcome.kind === "refused") {
-          toastManager.add({
-            type: "warning",
-            title: gt`Rakazo denied access to ${{ repository: repository.name }}`,
-          });
+        if (outcome.kind !== "saved") {
+          if (outcome.kind === "refused")
+            toastManager.add({
+              type: "warning",
+              title: gt`Rakazo denied access to ${{ repository: repository.name }}`,
+            });
           setFocusAfter({ repositoryKey });
           retry();
           return;
@@ -515,7 +543,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       () => {
         if (pendingImport.current !== run) return;
         pendingImport.current = null;
-        setReview({ spaceId, repositoryKey, status: "failed" });
+        setReview({ ...reviewed, status: "failed" });
       },
     );
   }
@@ -543,7 +571,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       },
     );
   }
-  function accept(spaceId: string, target: { taskId: string; candidateId: string }) {
+  function accept(
+    spaceId: string,
+    target: { taskId: string; candidateId: string },
+    revision: number,
+  ) {
     if (!client || pendingWrite.current) return;
     const operationKey =
       accepting?.candidateId === target.candidateId && accepting.status.kind === "failed"
@@ -553,15 +585,26 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     pendingWrite.current = run;
     setAccepting({ ...target, operationKey, status: { kind: "sending" } });
     void acceptChange(client, spaceId, target, operationKey, run.signal).then(
-      (outcome) => {
+      (answer) => {
         if (pendingWrite.current !== run) return;
         pendingWrite.current = null;
+        const outcome =
+          answer.kind === "unaccepted"
+            ? {
+                kind: "rejected" as const,
+                message: gt`This change isn't accepted in Rakazo. Check it before you accept again.`,
+              }
+            : answer;
         setAccepting(
           outcome.kind === "rejected"
-            ? { ...target, operationKey, status: { kind: "rejected", message: outcome.message } }
+            ? {
+                ...target,
+                operationKey,
+                status: { kind: "rejected", message: outcome.message, revision },
+              }
             : null,
         );
-        if (outcome.kind === "accepted")
+        if (outcome.kind === "accepted" && !outcome.branchGone)
           toastManager.add({
             type: "success",
             title: gt`Accepted on ${{ branch: outcome.branch }}`,
@@ -679,6 +722,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         const project = { spaceId: next.data.workspace.id, projectId: next.data.project.id };
         opened.current = { ...chosen, ...project };
         if (entered) entered.project = project;
+        const { task, evidence } = next.data;
+        if (
+          accepting &&
+          accepting.candidateId === task?.activeCandidateId &&
+          evidence?.kind === "current" &&
+          evidence.accepted
+        ) {
+          // This read answers the accept, even one still on its way. Nothing of it may return after
+          // an undo.
+          if (accepting.status.kind === "sending") pendingWrite.current = null;
+          setAccepting(null);
+        }
       }
       setState(next);
     },
@@ -739,6 +794,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     (row) => taskGroup(row.status) === "attention" && !matches.includes(row),
   ).length;
   const activeReview = review && review.spaceId === data?.workspace.id ? review : null;
+  // An import is settled once its repository isn't offered as it was. A kept retry would restore a
+  // project that someone archived in the meantime.
+  if (
+    activeReview &&
+    activeReview.status !== "sending" &&
+    !data?.availableRepositories.some(
+      ({ repositoryKey, archived }) =>
+        repositoryKey === activeReview.repositoryKey &&
+        archived?.archivedAt === activeReview.archivedAt,
+    )
+  )
+    setReview(null);
   const writing =
     approving?.status.kind === "sending" ||
     accepting?.status.kind === "sending" ||
@@ -762,7 +829,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const approval =
     offeredApproval ??
     (heldApproval && heldApproval.status.kind !== "rejected" ? heldApproval.approval : null);
-  const heldAccept = task && accepting?.taskId === task.id ? accepting : null;
+  // A refusal stays on its task until the next accept. A retry is offered only on its own change.
+  const heldAccept =
+    accepting &&
+    accepting.taskId === task?.id &&
+    (accepting.status.kind === "rejected" ||
+      (evidence?.kind === "current" && accepting.candidateId === task.activeCandidateId))
+      ? accepting
+      : null;
   const acceptTarget =
     heldAccept && heldAccept.status.kind !== "rejected"
       ? heldAccept
@@ -1033,6 +1107,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                           account={session?.email}
                           repository={repository}
                           status={activeReview.status}
+                          refusal={activeReview.refusal}
                           onCancel={() => {
                             setReview(null);
                             setFocusAfter({ repositoryKey: repository.repositoryKey });
@@ -1057,6 +1132,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                 setReview({
                                   spaceId: data.workspace.id,
                                   repositoryKey: repository.repositoryKey,
+                                  archivedAt: repository.archived?.archivedAt,
                                   status: "open",
                                 });
                               }}
@@ -1450,38 +1526,51 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                   ),
                                 )}
                               </pre>
-                              {evidence.accepted ? (
+                              {evidence.accepted && (
                                 <p className="flex flex-wrap items-center gap-2 text-sm">
-                                  <span className="text-success-foreground">{labels.accepted}</span>
+                                  {evidence.accepted.branchGone ? (
+                                    <span className="text-warning-foreground">
+                                      {labels.branch_removed}
+                                    </span>
+                                  ) : (
+                                    <span className="text-success-foreground">
+                                      {labels.accepted}
+                                    </span>
+                                  )}
                                   <BaseRef
                                     branch={evidence.accepted.branch}
                                     commit={evidence.accepted.commit ?? undefined}
                                   />
                                 </p>
-                              ) : (
-                                <WriteAction
-                                  status={heldAccept?.status}
-                                  offered={acceptTarget !== null}
-                                  writing={writing}
-                                  idle={
-                                    <>
-                                      <GitBranchIcon />
-                                      <T>Accept on new branch</T>
-                                    </>
-                                  }
-                                  busy={<T>Accepting…</T>}
-                                  onPress={() =>
-                                    acceptTarget &&
-                                    accept(data.workspace.id, {
-                                      taskId: acceptTarget.taskId,
-                                      candidateId: acceptTarget.candidateId,
-                                    })
-                                  }
-                                />
                               )}
                             </>
                           )
                         )}
+                        {/* Outside the change, since a refusal outlasts a reset of the task. */}
+                        <WriteAction
+                          status={heldAccept?.status}
+                          offered={acceptTarget !== null}
+                          writing={writing}
+                          idle={
+                            <>
+                              <GitBranchIcon />
+                              <T>Accept on new branch</T>
+                            </>
+                          }
+                          busy={<T>Accepting…</T>}
+                          onPress={() =>
+                            acceptTarget &&
+                            evidence?.kind === "current" &&
+                            accept(
+                              data.workspace.id,
+                              {
+                                taskId: acceptTarget.taskId,
+                                candidateId: acceptTarget.candidateId,
+                              },
+                              evidence.sequence,
+                            )
+                          }
+                        />
                       </>
                     )
                   )}

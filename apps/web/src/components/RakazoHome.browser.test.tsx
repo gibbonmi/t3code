@@ -76,7 +76,16 @@ const t3CodeConnection = {
 };
 
 type Write = { path: string; spaceId: string | null; input: Record<string, unknown> };
-type ServedProject = { id: string; spaceId: string; repositoryKey: string };
+type ServedProject = {
+  id: string;
+  spaceId: string;
+  repositoryKey: string;
+  archivedAt?: string | null;
+};
+/** How each import ends. Rakazo saves the project unless it refuses. */
+type ServedImports = {
+  end: "saved" | "lost" | { code: string; status: number; message: string };
+};
 type ServedTask = {
   id: string;
   title: string;
@@ -95,6 +104,8 @@ type ServedTask = {
    * loses its reply after the headers.
    */
   failure?: { code: string; status: number; message: string } | "cut" | null;
+  /** The change under review, once it isn't the first. */
+  change?: { id: string; sequence: number };
 };
 
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
@@ -117,6 +128,7 @@ function taskDetail(task: ServedTask) {
           acceptedRef: accepted ? "rakazo/fix-clock" : null,
           acceptedCommit: accepted ? "abc1234def" : null,
           acceptedAt: accepted ? "2026-12-20T00:00:00.000Z" : null,
+          ...task.change,
         };
   return {
     id: task.id,
@@ -174,6 +186,9 @@ function taskDetail(task: ServedTask) {
   };
 }
 
+const branchRefusal =
+  'Branch "rakazo/fix-clock" is in the way, so nothing was accepted. Rename it, then accept again.';
+
 /** A request Rakazo never answers. It ends when the page gives up on it. */
 function unanswered(request: Request) {
   return new Promise<Response>((_, reject) => {
@@ -189,6 +204,7 @@ function serveRakazo({
   savedTasks = [] as ServedTask[],
   botModel = { provider: "openai-compatible", modelId: opus },
   extraBot = false,
+  imports = { end: "saved" } as ServedImports,
 } = {}) {
   // Drafts and picks outlive the page on purpose, so each case starts as a fresh sign-in does.
   forgetVisit();
@@ -217,6 +233,8 @@ function serveRakazo({
     as: string | null;
   }> = [];
   const chatReads: Write[] = [];
+  // Rakazo saves an accept's key before it looks at the branch, so a repeat only returns the task.
+  const accepts = { keys: new Set<string | undefined>(), branchInTheWay: false, lose: false };
   let task: ServedTask | null = null;
   const findTask = (id: string | undefined) =>
     [...savedTasks, task].find((served) => served?.id === id) ?? null;
@@ -293,12 +311,17 @@ function serveRakazo({
               name: project.repositoryKey,
               defaultBaseRef: "main",
               defaultBaseCommit: "1234567890abcdef",
-              archivedAt: null,
+              archivedAt: project.archivedAt ?? null,
             })),
         });
       case "/rpc/devWorkspace/projects/create": {
         creates.push(requested);
         await createReply.promise;
+        if (typeof imports.end === "object")
+          return Response.json(
+            { json: { defined: false, ...imports.end } },
+            { status: imports.end.status },
+          );
         const repositoryKey = body.json?.repositoryKey ?? "";
         let project = projects.find(
           (saved) => saved.spaceId === spaceId && saved.repositoryKey === repositoryKey,
@@ -307,6 +330,8 @@ function serveRakazo({
           project = { id: spaceId + "-" + repositoryKey, spaceId, repositoryKey };
           projects.push(project);
         }
+        project.archivedAt = null;
+        if (imports.end === "lost") throw new TypeError("Failed to fetch");
         return Response.json({
           json: {
             ...project,
@@ -411,9 +436,18 @@ function serveRakazo({
         // Chief finishes the approved plan and its check passes.
         if (task) task.phase = "verified";
         return Response.json({ json: {} });
-      case "/rpc/devWorkspace/candidates/accept":
-        if (task) task.phase = "accepted";
+      case "/rpc/devWorkspace/candidates/accept": {
+        const repeated = accepts.keys.has(sent.operationKey);
+        accepts.keys.add(sent.operationKey);
+        if (task && !repeated && !accepts.branchInTheWay) task.phase = "accepted";
+        if (accepts.lose) throw new TypeError("Failed to fetch");
+        if (!repeated && accepts.branchInTheWay)
+          return Response.json(
+            { json: { defined: false, code: "CONFLICT", status: 409, message: branchRefusal } },
+            { status: 409 },
+          );
         return Response.json({ json: task && taskDetail(task) });
+      }
       case "/rpc/notifications/subscribe":
         return unanswered(request);
       default:
@@ -423,6 +457,11 @@ function serveRakazo({
   return {
     projects,
     bots,
+    accepts,
+    /** The task has this change and it isn't accepted: the bot saved it, or someone undid it. */
+    offerChange: (id: string, sequence: number) => {
+      if (task) Object.assign(task, { phase: "changed", change: { id, sequence } });
+    },
     signedIn,
     requests,
     creates,
@@ -478,7 +517,8 @@ it("imports a repository only after one confirmation and keeps the other on offe
 });
 
 it("drops a reply for a workspace the person has left, even one with the same name", async () => {
-  const rakazo = serveRakazo();
+  const imports: ServedImports = { end: "saved" };
+  const rakazo = serveRakazo({ imports });
   await using screen = await render(<RakazoHome origin={origin} t3Models={noT3Models} />);
   await screen.getByRole("button", { name: "Import… t3code" }).click();
   await screen.getByRole("button", { name: "Import project" }).click();
@@ -493,6 +533,35 @@ it("drops a reply for a workspace the person has left, even one with the same na
   await expect.element(screen.getByRole("button", { name: "Import… t3code" })).toBeEnabled();
   await expect.element(screen.getByRole("combobox", { name: "Project" })).not.toBeInTheDocument();
   expect(rakazo.creates).toEqual(["home"]);
+
+  // Rakazo saves this one, its reply is lost, and someone archives it before the page reads again.
+  const archive = (archivedAt: string) => {
+    for (const project of rakazo.projects) project.archivedAt = archivedAt;
+  };
+  const tryAgain = screen.getByRole("button", { name: "Try again" });
+  const restore = screen.getByRole("button", { name: "Restore… t3code" });
+  imports.end = "lost";
+  await screen.getByRole("button", { name: "Import… t3code" }).click();
+  await screen.getByRole("button", { name: "Import project" }).click();
+  await expect.element(tryAgain).toBeVisible();
+  archive("2026-12-20T00:00:00.000Z");
+  await tryAgain.click();
+  await expect.element(restore).toBeVisible();
+
+  // The same happens to a restore, and this time the page reads it first.
+  await restore.click();
+  await screen.getByRole("button", { name: "Restore project" }).click();
+  await expect.element(tryAgain).toBeVisible();
+  archive("2026-12-21T00:00:00.000Z");
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  await expect.element(restore).toBeVisible();
+
+  const message = 'Could not resolve Git base reference "main".';
+  imports.end = { code: "BAD_REQUEST", status: 400, message };
+  await restore.click();
+  await screen.getByRole("button", { name: "Restore project" }).click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent(message);
+  await expect.element(screen.getByRole("button", { name: "Restore project" })).toBeVisible();
 });
 
 it("asks Chief once on a live T3 model, approves the reviewed plan and accepts the checked change", async () => {
@@ -570,6 +639,61 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
     modelId: opus,
     thinkingLevel: "xhigh",
   });
+
+  const accept = screen.getByRole("button", { name: "Accept on new branch" });
+  rakazo.offerChange("second", 2);
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  // Rakazo refuses, and the reply that says why is lost.
+  rakazo.accepts.branchInTheWay = true;
+  rakazo.accepts.lose = true;
+  await accept.click();
+  await expect.element(screen.getByText(/Rakazo didn't answer/)).toBeVisible();
+  rakazo.accepts.lose = false;
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(screen.getByText(/This change isn't accepted in Rakazo/)).toBeVisible();
+  await accept.click();
+  await expect.element(screen.getByText(branchRefusal, { exact: false })).toBeVisible();
+
+  // That refusal stays through a reset and beside the next change, under the revision it is about.
+  const refusal = screen.getByText(/Revision 2.*is in the way/);
+  rakazo.accepts.branchInTheWay = false;
+  rakazo.moveTask({ phase: "stopped" });
+  await refresh.click();
+  await expect.element(stopped).toBeVisible();
+  await expect.element(refusal).toBeVisible();
+  rakazo.offerChange("third", 3);
+  await refresh.click();
+  await expect.element(accept).toBeVisible();
+  await expect.element(refusal).toBeVisible();
+  rakazo.accepts.lose = true;
+  await accept.click();
+  await expect.element(screen.getByText(/Rakazo didn't answer/)).toBeVisible();
+  // The retry of that lost accept never moves to the next change.
+  rakazo.offerChange("fourth", 4);
+  await refresh.click();
+  await accept.click();
+  await expect.element(screen.getByText(/Rakazo didn't answer/)).toBeVisible();
+  rakazo.accepts.lose = false;
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  await expect.element(screen.getByText("rakazo/fix-clock")).toBeVisible();
+  // Undone in Rakazo, it is offered afresh. The lost accept was settled when it read as accepted.
+  rakazo.offerChange("fourth", 4);
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  await accept.click();
+  await expect.element(screen.getByText("rakazo/fix-clock")).toBeVisible();
+  const [, ...accepted] = rakazo.writes
+    .filter(({ path }) => path.endsWith("/accept"))
+    .map(({ input }) => input);
+  expect(accepted.map(({ candidateId }) => candidateId)).toEqual([
+    "second",
+    "second",
+    "second",
+    "third",
+    "fourth",
+    "fourth",
+  ]);
+  expect(accepted[1]).toEqual(accepted[0]);
+  expect(new Set(accepted.map(({ operationKey }) => operationKey)).size).toBe(5);
 });
 
 it("asks on a model and effort picked by keyboard, then switches the task's next turn without a run", async () => {
