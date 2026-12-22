@@ -1,6 +1,5 @@
 import {
   COMPATIBLE_PROVIDER,
-  effortFor,
   sameModel,
   type t3CodeModels,
   type TaskModel,
@@ -11,7 +10,13 @@ import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { useClientSettings } from "../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import { effortModel, modelName, offeredCatalog, type T3Catalog } from "./RakazoAsk.logic";
+import {
+  effortModel,
+  modelName,
+  offeredCatalog,
+  offeredModel,
+  type T3Catalog,
+} from "./RakazoAsk.logic";
 import type { ComposerControlSize } from "./chat/ComposerControl";
 import { ComposerEffortColumn, describeComposerEffort } from "./chat/ComposerModelEffort";
 import { DockedPickerContext, ProviderModelPicker } from "./chat/ProviderModelPicker";
@@ -21,21 +26,6 @@ import { toastManager } from "./ui/toast";
 
 /** What Rakazo can run one bot on, from `t3CodeModels`. */
 export type BotOffer = ReturnType<typeof t3CodeModels<TaskModel>>;
-
-/** The offered model as Rakazo would run it, or null when nothing on offer matches. */
-export function offeredModel(offer: BotOffer, wanted: TaskModel | null): TaskModelPick | null {
-  if (!wanted) return null;
-  const { botDefault } = offer;
-  if (botDefault && sameModel(botDefault, wanted)) return { ...botDefault, followBot: true };
-  const choice = offer.models.find((model) => sameModel(model, wanted));
-  if (!choice) return null;
-  return {
-    provider: choice.provider,
-    modelId: choice.modelId,
-    thinkingLevel: effortFor(choice, wanted.thinkingLevel),
-    followBot: false,
-  };
-}
 
 /** Says when Rakazo runs another model than the one picked, such as a workspace's fixed model. */
 export function useSubstituteWarning(t3Models: T3Catalog) {
@@ -85,6 +75,7 @@ export function RakazoModelPicker({
   offer,
   botName,
   value,
+  current: settled,
   disabled,
   size,
   popupAlign,
@@ -96,6 +87,8 @@ export function RakazoModelPicker({
   offer: BotOffer;
   botName: string;
   value: TaskModel | null;
+  /** What `value` runs as, null when it can't. Left out, its nearest offer counts. */
+  current?: TaskModelPick | null;
   disabled: boolean;
   size: ComposerControlSize;
   popupAlign: "start" | "end";
@@ -133,7 +126,7 @@ export function RakazoModelPicker({
         ])
       : options;
 
-  const current = offeredModel(offer, value);
+  const current = settled === undefined ? offeredModel(offer, value) : settled;
   const followsBot = current?.followBot ?? false;
   const choice = followsBot ? undefined : offer.models.find((model) => sameModel(model, current));
   const model = choice && t3Models.models.find((item) => item.modelId === choice.modelId);

@@ -9,6 +9,7 @@ import {
   importRepository,
   nextTurnShown,
   rakazoClient,
+  readAccount,
   readProject as readRakazoProject,
   savesPick,
   setTaskModel,
@@ -224,6 +225,31 @@ it("uses native authorization only on the local desktop relay and never includes
   ).toThrow();
 });
 
+it("names the account from a workspace that isn't paused, and nobody when none is left or it signed out", async () => {
+  const read = (paused: ReadonlyArray<string>, signedIn = true) => {
+    const client = rakazoClient("http://127.0.0.1:5173", async (input, init) => {
+      const request = new Request(input, init);
+      const listing = new URL(request.url).pathname === "/rpc/spaces/list";
+      const spaceId = request.headers.get("x-rakazo-space-id") ?? "home";
+      // Rakazo lists a paused workspace and refuses every other read in it.
+      if (!signedIn || (!listing && paused.includes(spaceId))) {
+        const status = signedIn ? 403 : 401;
+        const code = signedIn ? "FORBIDDEN" : "UNAUTHORIZED";
+        const refusal = { defined: false, code, status, message: "Access denied" };
+        return Response.json({ json: refusal }, { status });
+      }
+      if (!listing) return Response.json({ json: { userId: "first" } });
+      const spaces = ["home", "work"].map((id) => ({ id, name: id, paused: paused.includes(id) }));
+      return Response.json({ json: { current: { id: spaceId, name: spaceId, bots: [] }, spaces } });
+    });
+    return readAccount(client, new AbortController().signal);
+  };
+  await expect(read([])).resolves.toBe("first");
+  await expect(read(["home"])).resolves.toBe("first");
+  await expect(read(["home", "work"])).resolves.toBe(null);
+  await expect(read([], false)).resolves.toBe(null);
+});
+
 it("acts in one workspace per watch, from the first read to the stream, and switches cleanly", async () => {
   const workspaces = [
     { id: "home", name: "Personal" },
@@ -279,10 +305,13 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
   async function watch(selection: { spaceId?: string }) {
     const ready = Promise.withResolvers<Extract<RakazoState, { kind: "ready" }>>();
     const published: RakazoState[] = [];
-    const stop = watchProject(client, selection, (state) => {
-      published.push(state);
-      if (state.kind === "ready") ready.resolve(state);
-    });
+    const stop = watchProject(
+      async () => ({ client, selection }),
+      (state) => {
+        published.push(state);
+        if (state.kind === "ready") ready.resolve(state);
+      },
+    );
     return { stop, published, data: (await ready.promise).data };
   }
 

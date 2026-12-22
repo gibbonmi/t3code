@@ -1,12 +1,9 @@
 import {
   askBot,
-  sameModel,
   t3CodeModels,
   T3_CODE_CONNECTION,
   type AskRequest,
   type ModelConnections,
-  type rakazoClient,
-  type TaskModel,
   type workspaceBots,
 } from "@t3tools/client-runtime/rakazo";
 import { T, useGT, Var } from "gt-react";
@@ -15,36 +12,24 @@ import { useEffect, useRef, useState } from "react";
 import { usePrimarySettings } from "../hooks/useSettings";
 import { randomUUID } from "../lib/utils";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
-import { liveT3Models, modelName, type T3Catalog } from "./RakazoAsk.logic";
-import { offeredModel, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import {
+  keptPick,
+  liveT3Models,
+  modelName,
+  offeredModel,
+  replayOf,
+  sentModel,
+  settleAsk,
+  type T3Catalog,
+} from "./RakazoAsk.logic";
+import { RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import type { RakazoVisit, SavedAsk } from "./RakazoVisit";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
 
 type Bot = ReturnType<typeof workspaceBots>[number];
-
-// Each workspace and project keeps its own draft, models and unanswered request.
-const drafts = new Map<string, string>();
-const pickedModels = new Map<string, Readonly<Record<string, TaskModel>>>();
-const unanswered = new Map<string, { request: AskRequest; clientNonce: string }>();
-
-export function forgetAsks() {
-  drafts.clear();
-  pickedModels.clear();
-  unanswered.clear();
-}
-
-function sameRequest(left: AskRequest, right: AskRequest) {
-  return (
-    left.spaceId === right.spaceId &&
-    left.projectId === right.projectId &&
-    left.botId === right.botId &&
-    left.prompt === right.prompt &&
-    sameModel(left.model, right.model) &&
-    left.model.thinkingLevel === right.model.thinkingLevel
-  );
-}
 
 /** The models this T3's own providers can run now. */
 export function useLiveT3Models() {
@@ -59,7 +44,7 @@ export function useLiveT3Models() {
 }
 
 export function RakazoAsk({
-  client,
+  visit,
   origin,
   workspace,
   project,
@@ -70,7 +55,7 @@ export function RakazoAsk({
   onDenied,
   onUnavailable,
 }: {
-  client: NonNullable<ReturnType<typeof rakazoClient>>;
+  visit: RakazoVisit;
   origin: string;
   workspace: { id: string };
   project: { id: string; name: string };
@@ -83,72 +68,90 @@ export function RakazoAsk({
   onUnavailable: () => void;
 }) {
   const gt = useGT();
-  const draftKey = workspace.id + "\n" + project.id;
-  const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
-  const [pickedBotId, setBotId] = useState<string | null>(null);
-  const [picked, setPicked] = useState(() => pickedModels.get(draftKey) ?? {});
+  // Each workspace and project keeps its own ask.
+  const askKey = workspace.id + "\n" + project.id;
+  const [saved, setSaved] = useState<SavedAsk>(() => visit.asks.get(askKey) ?? {});
+  function save(change: SavedAsk) {
+    const next = { ...visit.asks.get(askKey), ...change };
+    visit.asks.set(askKey, next);
+    setSaved(next);
+  }
+  const text = saved.text ?? "";
+  // Rakazo trims the prompt too, so a stray newline doesn't make another ask.
+  const prompt = text.trim();
+  const unsettled = saved.unsettled ?? [];
   const [status, setStatus] = useState<
-    { kind: "idle" | "sending" | "failed" } | { kind: "rejected"; message: string }
+    { kind: "idle" | "sending" } | { kind: "rejected"; message: string }
   >({ kind: "idle" });
   const sending = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a request for a project the person left must not land in the one they opened
   useEffect(() => () => sending.current?.abort(), []);
   const warnOfSubstitute = useSubstituteWarning(t3Models);
+  function edit(change: SavedAsk) {
+    save(change);
+    if (status.kind === "rejected") setStatus({ kind: "idle" });
+  }
 
-  const bot =
-    bots.find((item) => item.id === pickedBotId) ??
-    bots.find((item) => item.name === "Chief") ??
-    bots[0];
-  if (!bot)
+  const recipient = saved.bot ?? bots.find((item) => item.name === "Chief") ?? bots[0];
+  if (!recipient)
     return (
       <p className="text-muted-foreground text-sm">
         <T>This workspace has no bot to ask.</T>
       </p>
     );
-  const offer = t3CodeModels(connections, t3Models, bot.model);
+  const bot = bots.find((item) => item.id === recipient.id);
+  const botName = bot?.name ?? recipient.name;
+  const offer = t3CodeModels(connections, t3Models, bot?.model ?? null);
   const { connected, models, notRunning, shared } = offer;
   // Each bot starts on its own model. One Rakazo can't run now stays named, never swapped.
-  const wanted = picked[bot.id] ?? bot.model;
-  const choice = offeredModel(offer, wanted);
+  const picked = saved.models?.[recipient.id] ?? sentModel(unsettled, recipient.id, prompt);
+  const wanted = picked ?? bot?.model ?? null;
+  const choice = picked ? keptPick(offer, picked) : offeredModel(offer, wanted);
+  const request: AskRequest | null =
+    bot && choice && prompt
+      ? {
+          spaceId: workspace.id,
+          projectId: project.id,
+          botId: bot.id,
+          prompt,
+          model: {
+            provider: choice.provider,
+            modelId: choice.modelId,
+            thinkingLevel: choice.thinkingLevel,
+            followBot: choice.followBot,
+          },
+        }
+      : null;
+  const replay = request && replayOf(unsettled, request);
   // Say when the connection enables models the picker leaves out, so a mismatch is never silent.
   const notReadyNote = connected && (notRunning > 0 || (!models.length && !shared));
   const busy = status.kind === "sending";
-  const ready = Boolean(choice && text.trim()) && !busy;
+  const unanswered = replay !== null && !replay.answered && status.kind === "idle";
 
   async function ask() {
-    if (!bot || !choice || !text.trim() || sending.current) return;
-    const request: AskRequest = {
-      spaceId: workspace.id,
-      projectId: project.id,
-      botId: bot.id,
-      prompt: text,
-      model: {
-        provider: choice.provider,
-        modelId: choice.modelId,
-        thinkingLevel: choice.thinkingLevel,
-        followBot: choice.followBot,
-      },
-    };
-    const previous = unanswered.get(draftKey);
-    const clientNonce =
-      previous && sameRequest(previous.request, request)
-        ? previous.clientNonce
-        : `t3:${randomUUID()}`;
-    unanswered.set(draftKey, { request, clientNonce });
+    if (!request || !choice || sending.current) return;
+    const sent = replay ?? { request, clientNonce: `t3:${randomUUID()}` };
+    // Until Rakazo answers, leaving the page counts as no answer.
+    save({ unsettled: settleAsk(unsettled, sent, "failed") });
     const run = new AbortController();
     sending.current = run;
     setStatus({ kind: "sending" });
-    const outcome = await askBot(client, request, clientNonce, t3Models, run.signal).catch(
-      () => ({ kind: "failed" }) as const,
-    );
+    const outcome = await askBot(
+      visit.rakazo,
+      sent.request,
+      sent.clientNonce,
+      t3Models,
+      run.signal,
+    ).catch(() => ({ kind: "failed" }) as const);
     if (run.signal.aborted) return;
     sending.current = null;
+    save({ unsettled: settleAsk(unsettled, sent, outcome.kind) });
     if (outcome.kind === "failed") {
-      setStatus({ kind: "failed" });
+      setStatus({ kind: "idle" });
       return;
     }
     if (outcome.kind === "unavailable") {
-      // Nothing was sent. The new read names the model as unavailable until another is picked.
+      // The new read names the model as unavailable until another is picked.
       setStatus({
         kind: "rejected",
         message: gt`Rakazo no longer offers ${{ model: modelName(t3Models, choice) }}.`,
@@ -156,9 +159,12 @@ export function RakazoAsk({
       onUnavailable();
       return;
     }
-    unanswered.delete(draftKey);
     if (outcome.kind === "refused") {
-      setStatus({ kind: "idle" });
+      setStatus({
+        kind: "rejected",
+        message: gt`Rakazo denied access to ${{ repository: project.name }}`,
+      });
+      // The new read ends the panel if the account lost more than this ask.
       onDenied();
       return;
     }
@@ -166,8 +172,7 @@ export function RakazoAsk({
       setStatus({ kind: "rejected", message: outcome.message });
       return;
     }
-    drafts.delete(draftKey);
-    setText("");
+    save({ text: "" });
     setStatus({ kind: "idle" });
     warnOfSubstitute(choice, outcome.substitute, offer);
     onCreated(outcome.taskId);
@@ -175,7 +180,7 @@ export function RakazoAsk({
 
   return (
     <form
-      aria-label={gt`Ask ${{ bot: bot.name }}`}
+      aria-label={gt`Ask ${{ bot: botName }}`}
       aria-busy={busy}
       className="my-5 grid gap-2 rounded-xl border bg-card p-3"
       onSubmit={(event) => {
@@ -184,15 +189,13 @@ export function RakazoAsk({
       }}
     >
       <Textarea
-        aria-label={gt`Ask ${{ bot: bot.name }}`}
-        placeholder={gt`What should ${{ bot: bot.name }} change in ${{ project: project.name }}?`}
+        aria-label={gt`Ask ${{ bot: botName }}`}
+        placeholder={gt`What should ${{ bot: botName }} change in ${{ project: project.name }}?`}
         rows={2}
         value={text}
         readOnly={busy}
         onChange={(event) => {
-          setText(event.target.value);
-          drafts.set(draftKey, event.target.value);
-          if (status.kind === "rejected") setStatus({ kind: "idle" });
+          edit({ text: event.target.value, bot: { id: recipient.id, name: botName } });
         }}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -201,7 +204,7 @@ export function RakazoAsk({
           }
         }}
       />
-      {status.kind === "failed" && (
+      {unanswered && (
         <p role="alert" className="flex items-start gap-1.5 text-destructive-foreground text-sm">
           <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
           <T>Rakazo didn't answer. A retry won't add a second task.</T>
@@ -251,7 +254,7 @@ export function RakazoAsk({
               <code>
                 <Var>{T3_CODE_CONNECTION}</Var>
               </code>{" "}
-              in Rakazo to run <Var>{bot.name}</Var> on T3's models.
+              in Rakazo to run <Var>{botName}</Var> on T3's models.
             </T>
           )}
           <a
@@ -266,13 +269,19 @@ export function RakazoAsk({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {bots.length > 1 && (
+        {(bots.length > 1 || !bot) && (
           <div className="w-full sm:w-40">
             <Select
-              items={bots.map((item) => ({ value: item.id, label: item.name }))}
-              value={bot.id}
+              items={[
+                ...bots.map((item) => ({ value: item.id, label: item.name })),
+                ...(bot
+                  ? []
+                  : [{ value: recipient.id, label: gt`${{ bot: botName }} (Unavailable)` }]),
+              ]}
+              value={recipient.id}
               onValueChange={(botId) => {
-                if (!busy && botId) setBotId(botId);
+                const next = bots.find((item) => item.id === botId);
+                if (!busy && next) edit({ bot: { id: next.id, name: next.name } });
               }}
             >
               <SelectTrigger size="sm" aria-label={gt`Bot`}>
@@ -288,36 +297,41 @@ export function RakazoAsk({
             </Select>
           </div>
         )}
-        <RakazoModelPicker
-          // Another bot's models are another list, so an open picker never carries over.
-          key={bot.id}
-          t3Models={t3Models}
-          offer={offer}
-          botName={bot.name}
-          value={wanted}
-          disabled={busy}
+        {bot && (
+          <RakazoModelPicker
+            // Another bot's models are another list, so an open picker never carries over.
+            key={bot.id}
+            t3Models={t3Models}
+            offer={offer}
+            botName={botName}
+            value={wanted}
+            current={choice}
+            disabled={busy}
+            size="sm"
+            popupAlign="start"
+            // The prompt and the bot above stay in view while picking.
+            popupSide="bottom"
+            labelFor={(model) => gt`Model for ${{ bot: botName }}: ${{ model }}`}
+            onPick={(pick) => {
+              edit({ models: { ...saved.models, [bot.id]: pick } });
+            }}
+          />
+        )}
+        <Button
+          type="submit"
           size="sm"
-          popupAlign="start"
-          // The prompt and the bot above stay in view while picking.
-          popupSide="bottom"
-          labelFor={(model) => gt`Model for ${{ bot: bot.name }}: ${{ model }}`}
-          onPick={(pick) => {
-            const next = { ...picked, [bot.id]: pick };
-            pickedModels.set(draftKey, next);
-            setPicked(next);
-            if (status.kind === "rejected") setStatus({ kind: "idle" });
-          }}
-        />
-        <Button type="submit" size="sm" className="ms-auto" aria-disabled={!ready || undefined}>
+          className="ms-auto"
+          aria-disabled={!request || busy || undefined}
+        >
           {busy ? (
             <>
               <Spinner />
               <T>Asking…</T>
             </>
-          ) : status.kind === "failed" ? (
+          ) : unanswered ? (
             <T>Try again</T>
           ) : (
-            gt`Ask ${{ bot: bot.name }}`
+            gt`Ask ${{ bot: botName }}`
           )}
         </Button>
       </div>
