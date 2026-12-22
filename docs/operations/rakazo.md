@@ -85,29 +85,20 @@ Rakazo keeps one project per repository in a workspace, so **Try again** after a
 
 ## Check for overlapping work
 
-Before you choose **Approve plan** in Rakazo or start a T3 thread that will change files, look for the same work in both apps. This manual check can show an overlap, but it can't rule one out. Neither app locks work for the other, so someone can start right after you look.
+Before you choose **Approve plan** or start a T3 thread that will change files, look for the same work in both apps. This check can show an overlap but can't rule one out. Neither app stops the other from writing.
 
-1. Open the issue or pull request on its host and copy the full link, such as `https://github.com/pingdotgg/t3code/pull/22889`. Opening it confirms that you have access now and shows the host, repository and current state. An issue and its pull request have different links, so check both.
-2. Paste the link into T3's command palette (`Cmd/Ctrl+K`). A thread linked to that pull request shows **PR: #22889** in its row. A thread linked to an issue shows **Issue:** and the number. Use the full link, because the short form `pingdotgg/t3code#22889` also matches the same repository path on another host.
-3. In **Rakazo projects**, pick the workspace and a project that could hold the work, then choose **Refresh**. Enter the link in **Find task or bot**. A Rakazo task has no issue or pull request field, so the search finds a link only in a task's title. It also matches part of a number. For example, `https://github.com/pingdotgg/t3code/pull/2288` also finds a title that ends in `pull/22889`, which is a different pull request. Repeat this step for each project that could hold the work.
-4. Open every result before you rely on it. T3 keeps listing threads from an offline environment, so check that the thread doesn't say its environment is offline or reconnecting. In Rakazo, select the task, wait for it to load, then choose **Open in Rakazo** to read the request. A project's name doesn't prove which repository it uses. Run `git remote -v` in its checkout to confirm the host and repository.
+1. Open the issue or pull request on its host. Check its repository and state, then copy the full link, such as `https://github.com/pingdotgg/t3code/pull/22889`. An issue and its pull request have separate links.
+2. T3's command palette sends what you type to every connected environment. If any of them shouldn't see the link, skip this step and count T3 as unchecked. Otherwise press `Cmd/Ctrl+K` and paste the full link, because `pingdotgg/t3code#22889` can match another host. A linked thread shows **PR: #22889**, or **Issue:** and its number.
+3. In **Rakazo projects**, pick the workspace and project, choose **Refresh**, and enter the link in **Find task or bot**. This finds a link only in a task's title. It also matches partial numbers, so `pull/2288` finds `pull/22889`.
+4. Open only a result that names your exact link and that you're allowed to see. Check its current state. T3 can still list a thread whose environment is offline.
 
-Treat a result as overlapping work only when it names one of those exact links and you can open it now. A similar title is a reason to read further, not a match.
+If you can't confirm a result's repository, owner or state, leave it uncertain. A Rakazo project's name doesn't prove its repository. The palette omits archived threads, side chats and subagents, and the Rakazo panel lists only your own tasks. An empty search, an old result or a similar title is no reason to approve or start.
 
-No result means that you don't know. The palette leaves out archived threads, side chats and subagents. The Rakazo panel lists only your own tasks. If a link won't open or a task reads **Task unavailable**, don't guess what it covers. An empty search, an old result or a similar title is never a reason to approve or start.
+If work overlaps, hold your plan or thread until the other work's owner agrees who continues. Leave other people's work running. An inactive writer can still have edits waiting for review, even when both tasks are yours. Settle those edits first. A stopped writer doesn't give you permission to write.
 
-### Decide who acts next
+Only a Rakazo task's owner can approve its plan. A T3 approval belongs to the thread that asked. Being assigned the issue grants neither.
 
-- If the other work is running or has changes waiting for review, leave your plan unapproved or your thread unstarted. A draft plan grants nothing while it waits.
-- If the other work belongs to someone else, leave it alone. Ask them whether to wait, hand over or split the work.
-- If both are yours, pick one to continue. Approve or start it only after the other shows no run in progress.
-- If you can't tell who owns the other work or whether it stopped, ask before you approve or start anything.
-
-An issue's assignee is someone to ask, not the owner of an approval. Only the Rakazo task's owner can approve its plan. An approval in T3 belongs to the thread that asked for it.
-
-### Keep private references out
-
-Rakazo takes the task title from the first line of an Ask, up to about 80 characters. When you accept the change, the title becomes the commit subject and part of the branch name. Name an issue there only if it may appear in Git. The command palette sends your search to every connected T3 environment, so don't paste a private link that one of them shouldn't see. Don't use **Ask** only to record a link, because each new Ask creates a task.
+The first line of an Ask becomes the task title. When you accept, it also becomes the commit subject and part of the branch name. Keep private references out of it, and don't create an Ask only to record a link.
 
 ## Ask Chief
 
