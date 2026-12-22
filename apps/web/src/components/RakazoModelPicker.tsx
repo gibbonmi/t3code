@@ -75,6 +75,7 @@ export function RakazoModelPicker({
   offer,
   botName,
   value,
+  current: settled,
   disabled,
   size,
   popupAlign,
@@ -86,6 +87,8 @@ export function RakazoModelPicker({
   offer: BotOffer;
   botName: string;
   value: TaskModel | null;
+  /** What `value` runs as, null when it can't. Left out, its nearest offer counts. */
+  current?: TaskModelPick | null;
   disabled: boolean;
   size: ComposerControlSize;
   popupAlign: "start" | "end";
@@ -123,7 +126,7 @@ export function RakazoModelPicker({
         ])
       : options;
 
-  const current = offeredModel(offer, value);
+  const current = settled === undefined ? offeredModel(offer, value) : settled;
   const followsBot = current?.followBot ?? false;
   const choice = followsBot ? undefined : offer.models.find((model) => sameModel(model, current));
   const model = choice && t3Models.models.find((item) => item.modelId === choice.modelId);

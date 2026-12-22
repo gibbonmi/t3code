@@ -1,4 +1,10 @@
-import { type AskRequest, type ModelChoice, t3CodeModels } from "@t3tools/client-runtime/rakazo";
+import {
+  type AskRequest,
+  EFFORTS,
+  type ModelChoice,
+  t3CodeModels,
+  type TaskModel,
+} from "@t3tools/client-runtime/rakazo";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -9,9 +15,11 @@ import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contrac
 import { expect, it } from "vite-plus/test";
 import {
   effortModel,
+  keptPick,
   liveT3Models,
   modelName,
   offeredCatalog,
+  offeredModel,
   replayOf,
   sentModel,
   settleAsk,
@@ -239,4 +247,55 @@ it("replays a key only for the same ask, and calls it unanswered only when no re
   expect(settleAsk(refused, onGpt, "unavailable")).toEqual(refused);
   expect(replayOf(settleAsk(refused, onGpt, "failed"), onGpt.request)?.answered).toBe(false);
   expect(settleAsk(refused, onOpus, "created")).toEqual([{ ...onGpt, answered: true }]);
+});
+
+it("sends a retry as it first went out, or waits for a new pick when its effort is gone", () => {
+  const opus = { modelId: "claudeAgent/opus", label: "Opus", levels: EFFORTS };
+  const live = { models: [opus], instanceIds: ["claudeAgent"] };
+  const connection = {
+    provider: "openai-compatible",
+    label: "T3 Code",
+    enabledModelIds: [opus.modelId],
+    modelSettings: { [opus.modelId]: { reasoning: true, thinkingLevel: "xhigh" } },
+  };
+  // Anthropic Messages has no xhigh.
+  const noXhigh = { ...connection, apiProtocol: "anthropic-messages" };
+  const lostOn = (offer: ReturnType<typeof t3CodeModels<TaskModel>>, wanted: TaskModel) => {
+    const model = offeredModel(offer, wanted);
+    if (!model) throw new Error("Expected a model on offer");
+    const request = {
+      spaceId: "home",
+      projectId: "rakazo",
+      botId: "chief",
+      prompt: "Fix the clock",
+      model,
+    };
+    const unsettled = settleAsk([], { request, clientNonce: "t3:first" }, "failed");
+    return { request, unsettled, sent: sentModel(unsettled, "chief", "Fix the clock")! };
+  };
+
+  const onT3 = { provider: "openai-compatible", modelId: opus.modelId, thinkingLevel: null };
+  const xhigh = lostOn(t3CodeModels([connection], live, onT3), onT3);
+  expect(xhigh.sent.thinkingLevel).toBe("xhigh");
+  const reduced = t3CodeModels([noXhigh], live, onT3);
+  expect(keptPick(reduced, xhigh.sent)).toBeNull();
+  // Choosing the model again takes an effort it has now, and that is another ask.
+  const chosen = offeredModel(reduced, onT3)!;
+  expect(keptPick(reduced, chosen)).toEqual({ ...onT3, thinkingLevel: "medium", followBot: false });
+  expect(replayOf(xhigh.unsettled, { ...xhigh.request, model: chosen })).toBeNull();
+  const restored = keptPick(t3CodeModels([connection], live, onT3), xhigh.sent)!;
+  expect(replayOf(xhigh.unsettled, { ...xhigh.request, model: restored })?.clientNonce).toBe(
+    "t3:first",
+  );
+
+  // The picker never shows a bot default's effort, so its change in Rakazo is not the person's.
+  const atHigh = { provider: "anthropic", modelId: "sonnet", thinkingLevel: "high" };
+  const onDefault = lostOn(t3CodeModels([connection], live, atHigh), atHigh);
+  const lowered = t3CodeModels([connection], live, { ...atHigh, thinkingLevel: "low" });
+  const model = keptPick(lowered, onDefault.sent)!;
+  expect(replayOf(onDefault.unsettled, { ...onDefault.request, model })).toEqual({
+    request: onDefault.request,
+    clientNonce: "t3:first",
+    answered: false,
+  });
 });

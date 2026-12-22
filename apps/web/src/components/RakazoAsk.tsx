@@ -13,6 +13,7 @@ import { usePrimarySettings } from "../hooks/useSettings";
 import { randomUUID } from "../lib/utils";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
 import {
+  keptPick,
   liveT3Models,
   modelName,
   offeredModel,
@@ -103,12 +104,9 @@ export function RakazoAsk({
   const offer = t3CodeModels(connections, t3Models, bot?.model ?? null);
   const { connected, models, notRunning, shared } = offer;
   // Each bot starts on its own model. One Rakazo can't run now stays named, never swapped.
-  const wanted =
-    saved.models?.[recipient.id] ??
-    sentModel(unsettled, recipient.id, prompt) ??
-    bot?.model ??
-    null;
-  const choice = offeredModel(offer, wanted);
+  const picked = saved.models?.[recipient.id] ?? sentModel(unsettled, recipient.id, prompt);
+  const wanted = picked ?? bot?.model ?? null;
+  const choice = picked ? keptPick(offer, picked) : offeredModel(offer, wanted);
   const request: AskRequest | null =
     bot && choice && prompt
       ? {
@@ -132,7 +130,7 @@ export function RakazoAsk({
 
   async function ask() {
     if (!request || !choice || sending.current) return;
-    const sent = { request, clientNonce: replay?.clientNonce ?? `t3:${randomUUID()}` };
+    const sent = replay ?? { request, clientNonce: `t3:${randomUUID()}` };
     // Until Rakazo answers, leaving the page counts as no answer.
     save({ unsettled: settleAsk(unsettled, sent, "failed") });
     const run = new AbortController();
@@ -140,7 +138,7 @@ export function RakazoAsk({
     setStatus({ kind: "sending" });
     const outcome = await askBot(
       visit.rakazo,
-      request,
+      sent.request,
       sent.clientNonce,
       t3Models,
       run.signal,
@@ -307,6 +305,7 @@ export function RakazoAsk({
             offer={offer}
             botName={botName}
             value={wanted}
+            current={choice}
             disabled={busy}
             size="sm"
             popupAlign="start"

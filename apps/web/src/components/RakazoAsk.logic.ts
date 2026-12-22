@@ -185,21 +185,36 @@ export function offeredModel(
   };
 }
 
+/** The picker never shows or sets a bot default's effort, so that effort is no part of a pick. */
+function samePick(left: TaskModelPick, right: TaskModelPick) {
+  return (
+    sameModel(left, right) &&
+    ((left.followBot && right.followBot) || left.thinkingLevel === right.thinkingLevel)
+  );
+}
+
+/** A pick exactly as it was made, or null while its model or effort is not on offer. */
+export function keptPick(offer: Parameters<typeof offeredModel>[0], pick: TaskModelPick) {
+  const offered = offeredModel(offer, pick);
+  return offered && samePick(offered, pick) ? offered : null;
+}
+
 type UnsettledAsk = NonNullable<SavedAsk["unsettled"]>[number];
 
-/** The unsettled ask this request repeats exactly. Any change to an ask makes another one. */
+/** The unsettled ask this request repeats, at the effort it first went out with. */
 export function replayOf(unsettled: ReadonlyArray<UnsettledAsk>, request: AskRequest) {
-  return (
-    unsettled.find(
-      ({ request: sent }) =>
-        sent.spaceId === request.spaceId &&
-        sent.projectId === request.projectId &&
-        sent.botId === request.botId &&
-        sent.prompt === request.prompt &&
-        sameModel(sent.model, request.model) &&
-        sent.model.thinkingLevel === request.model.thinkingLevel,
-    ) ?? null
+  const repeated = unsettled.find(
+    ({ request: sent }) =>
+      sent.spaceId === request.spaceId &&
+      sent.projectId === request.projectId &&
+      sent.botId === request.botId &&
+      sent.prompt === request.prompt &&
+      samePick(sent.model, request.model),
   );
+  if (!repeated) return null;
+  // `followBot` stays today's: once a model leaves T3's list, a stored pick of it can't be sent.
+  const { thinkingLevel } = repeated.request.model;
+  return { ...repeated, request: { ...request, model: { ...request.model, thinkingLevel } } };
 }
 
 /** The model these words last went to this bot on, which a new default must not replace. */

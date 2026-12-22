@@ -1,10 +1,10 @@
-import type { AskRequest, rakazoClient, TaskModel } from "@t3tools/client-runtime/rakazo";
+import type { AskRequest, rakazoClient, TaskModelPick } from "@t3tools/client-runtime/rakazo";
 
 /** The unsent words for one project, with the bot they are for. */
 export type SavedAsk = {
   text?: string;
   bot?: { id: string; name: string };
-  models?: Readonly<Record<string, TaskModel>>;
+  models?: Readonly<Record<string, TaskModelPick>>;
   /** Asks no created task has settled. Each may have saved one, so the same ask replays its key. */
   unsettled?: ReadonlyArray<{ request: AskRequest; clientNonce: string; answered: boolean }>;
 };
