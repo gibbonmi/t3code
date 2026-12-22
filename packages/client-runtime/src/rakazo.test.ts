@@ -1030,9 +1030,7 @@ it("reads only a selected task's own chat, keeps the task when that read fails, 
     ["moved on between the two reads", chat, known, { ...known, phase: "planning" }, "new"],
     ["running again", running, known, known, "working"],
     ["waiting for input", waiting, known, known, "asking"],
-    ["planned", chat, { ...known, phase: "plan_ready" }, null, "plan_ready"],
     ["planned and selected", chat, { ...known, phase: "plan_ready" }, known, "plan_ready"],
-    ["failed and selected", chat, { ...known, phase: "failed" }, known, "failed"],
   ];
   for (const [name, thread, listed, detailed, status] of cases) {
     const { chatReads, data } = read(

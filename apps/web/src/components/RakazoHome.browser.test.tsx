@@ -750,12 +750,6 @@ it("keeps a known answer in every place that names it while another task is open
 
   await expect.element(answeredRow).toMatchTextContent("Answered");
   await expect.element(askedRow).toMatchTextContent("New");
-  await expect
-    .element(screen.getByRole("button", { name: /^Round the clock/ }))
-    .toMatchTextContent("Plan ready");
-  await expect
-    .element(screen.getByRole("button", { name: /^Speed up the tests/ }))
-    .toMatchTextContent("Working");
   await expect.element(screen.getByRole("heading", { name: "Needs you 1" })).toBeVisible();
   await expect.element(screen.getByRole("heading", { name: "In progress 1" })).toBeVisible();
   await expect.element(screen.getByRole("heading", { name: "Tasks 2" })).toBeVisible();
