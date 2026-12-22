@@ -665,6 +665,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       },
       (next) => receive(next, selection, entered),
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
+      // A page that already has an answer for a task keeps it until this whole read arrives.
+      (data) =>
+        setState((shown) =>
+          shown.kind === "ready" && shown.data.requestedId !== undefined
+            ? shown
+            : { kind: "ready", data },
+        ),
     );
     const reconnect = () => select({ ...opened.current });
     const disconnect = () => {

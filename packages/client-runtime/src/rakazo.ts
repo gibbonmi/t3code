@@ -576,6 +576,8 @@ function readModelConnections(client: Router, spaceId: string, signal: AbortSign
     .then(decodeConnections, projectsRefused);
 }
 
+type ProjectRead = Awaited<ReturnType<typeof readProject>>;
+
 export async function readProject(
   client: Router,
   selection: RakazoSelection & { spaceId: string },
@@ -583,6 +585,7 @@ export async function readProject(
   authorized = readAuthorizedRepositories(client, selection.spaceId, signal),
   connections = readModelConnections(client, selection.spaceId, signal),
   withdraw?: (taskId: string) => void,
+  showProject?: (data: ProjectRead) => void,
 ) {
   const options = { signal, context: { spaceId: selection.spaceId } };
   const api = client.devWorkspace;
@@ -631,6 +634,27 @@ export async function readProject(
       )
     : [];
   const selected = rows.find((t) => t.id === selection.taskId);
+  const listed = {
+    workspace: { id: navigation.current.id, name: navigation.current.name },
+    workspaces: navigation.spaces,
+    bots: workspaceBots(navigation.current.bots),
+    projects,
+    projectAccessDenied: savedProjects === null,
+    availableRepositories,
+    modelConnections,
+    project,
+  };
+  // The task or its chat may never answer, and the page needs neither to show the project.
+  if (selected && !signal.aborted)
+    showProject?.({
+      ...listed,
+      tasks: rows.map((row) => ({ ...row, status: taskStatus(row, null, null) })),
+      task: undefined,
+      evidence: null,
+      reply: null,
+      // Naming the task here would call it unavailable before Rakazo has answered.
+      requestedId: undefined,
+    });
   const [evidence, thread] = selected
     ? await Promise.all([
         api.tasks.get({ taskId: selected.id }, options).then(
@@ -660,14 +684,7 @@ export async function readProject(
         : taskStatus(row, null, null),
   }));
   return {
-    workspace: { id: navigation.current.id, name: navigation.current.name },
-    workspaces: navigation.spaces,
-    bots: workspaceBots(navigation.current.bots),
-    projects,
-    projectAccessDenied: savedProjects === null,
-    availableRepositories,
-    modelConnections,
-    project,
+    ...listed,
     tasks,
     task: evidence ? tasks.find((t) => t.id === selected?.id) : undefined,
     evidence,
@@ -1070,7 +1087,7 @@ export async function readAccount(client: Router, signal: AbortSignal) {
 
 export type RakazoState =
   | { kind: "loading" | "offline" | "denied" }
-  | { kind: "ready"; data: Awaited<ReturnType<typeof readProject>> };
+  | { kind: "ready"; data: ProjectRead };
 
 /** Takes a task Rakazo couldn't read off the page, with everything that could act on it. */
 export function withdrawTask(shown: RakazoState, taskId: string): RakazoState {
@@ -1086,11 +1103,13 @@ function accessDenied(error: unknown) {
  * Follows a project. `enter` settles whose it is before anything is read, and again when Rakazo
  * refuses a read, since another account may have signed in. It returns null to give up this watch.
  * `withdraw` names a task as soon as Rakazo can't read it, since a signal can discard that read.
+ * `showProject` hands over the project while its task is still being read, since that can hang.
  */
 export function watchProject(
   enter: (signal: AbortSignal) => Promise<{ client: Router; selection: RakazoSelection } | null>,
   publish: (state: RakazoState) => void,
   withdraw: (taskId: string) => void,
+  showProject?: (data: ProjectRead) => void,
 ) {
   const stopped = new AbortController();
   const failed = new AbortController();
@@ -1142,6 +1161,7 @@ export function watchProject(
             authorized,
             connections,
             withdraw,
+            showProject,
           );
           if (signal.aborted) return;
           if (selection.projectId === undefined && data.project)
