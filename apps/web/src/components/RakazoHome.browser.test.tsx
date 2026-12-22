@@ -4,9 +4,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
-import { forgetAsks } from "./RakazoAsk";
 import { liveT3Models } from "./RakazoAsk.logic";
 import { RakazoHome } from "./RakazoHome";
+import { forgetVisit } from "./RakazoVisit";
 
 const origin = "http://127.0.0.1:5173";
 const opus = "claudeAgent/claude-opus-5-5";
@@ -75,6 +75,7 @@ const t3CodeConnection = {
 };
 
 type Write = { path: string; spaceId: string | null; input: Record<string, unknown> };
+type ServedProject = { id: string; spaceId: string; repositoryKey: string };
 type ServedTask = {
   id: string;
   title: string;
@@ -167,17 +168,24 @@ function serveRakazo({
   askedPhase = "plan_ready",
   savedTasks = [] as ServedTask[],
   botModel = { provider: "openai-compatible", modelId: opus },
+  extraBot = false,
 } = {}) {
   // Drafts and picks outlive the page on purpose, so each case starts as a fresh sign-in does.
-  forgetAsks();
-  const projects: Array<{ id: string; spaceId: string; repositoryKey: string }> = projectIn.map(
-    (spaceId) => ({ id: spaceId + "-rakazo", spaceId, repositoryKey: "rakazo" }),
-  );
+  forgetVisit();
+  const projects = projectIn.map((spaceId): ServedProject => ({
+    id: spaceId + "-rakazo",
+    spaceId,
+    repositoryKey: "rakazo",
+  }));
+  const bots = ["Chief", "Builder"];
+  // Whose cookies the browser holds. A Rakazo without `me` can't say.
+  const signedIn = { as: "first", names: true, next: null as string | null };
   const creates: Array<string | null> = [];
   const createReply = Promise.withResolvers<void>();
   const taskReply = Promise.withResolvers<void>();
   const updates = { hold: null as Promise<void> | null, lose: false };
   const writes: Write[] = [];
+  const requests: Array<{ path: string; expected: string | null; as: string }> = [];
   const chatReads: Write[] = [];
   let task: ServedTask | null = null;
   const findTask = (id: string | undefined) =>
@@ -196,25 +204,38 @@ function serveRakazo({
     const spaceId = requested ?? "home";
     const body = (await request.json().catch(() => ({}))) as { json?: Record<string, string> };
     const sent = body.json ?? {};
+    const path = new URL(request.url).pathname;
+    const expected = request.headers.get("x-rakazo-expected-user-id");
+    requests.push({ path, expected, as: signedIn.as });
+    if (expected !== null && expected !== signedIn.as)
+      return Response.json(
+        { json: { defined: false, code: "UNAUTHORIZED", status: 401, message: "Unauthorized" } },
+        { status: 401 },
+      );
     if (/create|update|approve|send|accept/.test(request.url))
-      writes.push({ path: new URL(request.url).pathname, spaceId: requested, input: sent });
-    switch (new URL(request.url).pathname) {
+      writes.push({ path, spaceId: requested, input: sent });
+    switch (path) {
+      case "/rpc/me": {
+        if (!signedIn.names) return new Response("404 Not Found", { status: 404 });
+        const reply = Response.json({ json: { userId: signedIn.as } });
+        signedIn.as = signedIn.next ?? signedIn.as;
+        signedIn.next = null;
+        return reply;
+      }
       case "/rpc/spaces/list":
         return Response.json({
           json: {
             current: {
               id: spaceId,
               name: "Personal",
-              bots: [
-                {
-                  id: spaceId + "-chief",
-                  name: "Chief",
-                  status: "idle",
-                  runErrorId: null,
-                  modelProvider: botModel.provider,
-                  modelId: botModel.modelId,
-                },
-              ],
+              bots: bots.slice(0, extraBot ? 2 : 1).map((name) => ({
+                id: spaceId + "-" + name.toLowerCase(),
+                name,
+                status: "idle",
+                runErrorId: null,
+                modelProvider: botModel.provider,
+                modelId: botModel.modelId,
+              })),
             },
             spaces: [
               { id: "home", name: "Personal" },
@@ -349,6 +370,10 @@ function serveRakazo({
     }
   });
   return {
+    projects,
+    bots,
+    signedIn,
+    requests,
     creates,
     writes,
     chatReads,
@@ -800,4 +825,126 @@ it("keeps each project's draft to itself and says why no T3 model is offered", a
   await page.getByRole("menuitemradio", { name: "Personal" }).nth(0).click();
   await expect.element(prompt).toHaveValue("Only for home");
   expect(rakazo.writes).toEqual([]);
+});
+
+it("keeps the project it opened by default, and opens no other once that one is archived", async () => {
+  const rakazo = serveRakazo({ projectIn: ["home"] });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  const project = screen.getByRole("combobox", { name: "Project" });
+  await prompt.fill("Only for rakazo");
+
+  window.dispatchEvent(new Event("offline"));
+  await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
+  // Rakazo lists the latest change first, so work elsewhere moves the open project down.
+  rakazo.projects.unshift({ id: "home-t3code", spaceId: "home", repositoryKey: "t3code" });
+  window.dispatchEvent(new Event("online"));
+  await expect.element(project).toMatchTextContent("rakazo");
+  await expect.element(prompt).toHaveValue("Only for rakazo");
+
+  const [archived] = rakazo.projects.splice(1, 1);
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  await expect.element(prompt).not.toBeInTheDocument();
+  window.dispatchEvent(new Event("offline"));
+  await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(project).not.toMatchTextContent("t3code");
+  await expect.element(prompt).not.toBeInTheDocument();
+  rakazo.projects.push(archived!);
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(prompt).toHaveValue("Only for rakazo");
+  expect(rakazo.writes).toEqual([]);
+});
+
+it.each([
+  { when: "comes back to the page", leaves: true, race: false },
+  { when: "focuses the page", leaves: false, race: false },
+  { when: "comes back as Rakazo names the first", leaves: true, race: true },
+])(
+  "shows a second account none of the first one's words when it $when",
+  async ({ leaves, race }) => {
+    const rakazo = serveRakazo({ projectIn: ["home"] });
+    await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+    const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+    await prompt.fill("Private words");
+    const unguarded = () =>
+      rakazo.requests.filter(({ path, expected }) => path !== "/rpc/me" && expected === null);
+    expect(unguarded()).toEqual([]);
+
+    if (race) rakazo.signedIn.next = "second";
+    else rakazo.signedIn.as = "second";
+    if (leaves) {
+      await screen.rerender(<></>);
+      await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
+    } else window.dispatchEvent(new Event("focus"));
+    await expect
+      .poll(() => rakazo.requests.some(({ expected }) => expected === "second"))
+      .toBe(true);
+    await expect.element(prompt).toHaveValue("");
+    expect(unguarded()).toEqual([]);
+    expect(rakazo.writes).toEqual([]);
+  },
+);
+
+it("sends nothing as an account that replaced the one on screen, and forgets the first one's words", async () => {
+  const rakazo = serveRakazo({ projectIn: ["home"], connections: [t3CodeConnection] });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  await prompt.fill("Private words");
+  rakazo.signedIn.as = "second";
+  await screen.getByRole("button", { name: "Ask Chief" }).click();
+  await expect.element(prompt).toHaveValue("");
+  expect(rakazo.writes).toEqual([]);
+
+  rakazo.signedIn.as = "first";
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(prompt).toHaveValue("");
+});
+
+it("keeps words only while the page is open when Rakazo can't name the account", async () => {
+  const rakazo = serveRakazo({ projectIn: ["home"] });
+  rakazo.signedIn.names = false;
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  await prompt.fill("Whose words");
+  window.dispatchEvent(new Event("offline"));
+  await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
+  window.dispatchEvent(new Event("online"));
+  await expect.element(prompt).toHaveValue("Whose words");
+  await screen.rerender(<></>);
+  await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await expect.element(prompt).toHaveValue("");
+});
+
+it("keeps a draft and its unanswered ask on the picked bot, and offers no other in its place", async () => {
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    connections: [t3CodeConnection],
+    extraBot: true,
+  });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const bot = screen.getByRole("combobox", { name: "Bot" });
+  await bot.click();
+  await page.getByRole("option", { name: "Builder" }).click();
+  const prompt = screen.getByRole("textbox", { name: "Ask Builder" });
+  await prompt.fill("Fix the clock");
+  await screen.getByRole("button", { name: "Ask Builder" }).click();
+  await expect.poll(() => rakazo.writes).toHaveLength(1);
+
+  await screen.rerender(<></>);
+  rakazo.bots.pop();
+  await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await expect.element(prompt).toHaveValue("Fix the clock");
+  await expect.element(bot).toMatchTextContent("Builder (Unavailable)");
+  await screen.getByRole("button", { name: "Ask Builder" }).click({ force: true });
+
+  rakazo.bots.push("Builder");
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  await expect.element(bot).not.toMatchTextContent("Unavailable");
+  expect(rakazo.writes).toHaveLength(1);
+  rakazo.releaseTask();
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(prompt).toHaveValue("");
+  expect(rakazo.writes).toHaveLength(2);
+  expect(rakazo.writes[1]).toEqual(rakazo.writes[0]);
 });

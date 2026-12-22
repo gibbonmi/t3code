@@ -279,10 +279,13 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
   async function watch(selection: { spaceId?: string }) {
     const ready = Promise.withResolvers<Extract<RakazoState, { kind: "ready" }>>();
     const published: RakazoState[] = [];
-    const stop = watchProject(client, selection, (state) => {
-      published.push(state);
-      if (state.kind === "ready") ready.resolve(state);
-    });
+    const stop = watchProject(
+      async () => ({ client, selection }),
+      (state) => {
+        published.push(state);
+        if (state.kind === "ready") ready.resolve(state);
+      },
+    );
     return { stop, published, data: (await ready.promise).data };
   }
 

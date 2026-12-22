@@ -202,6 +202,7 @@ const decodeNavigation = Schema.decodeUnknownSync(
     spaces: Schema.Array(Workspace),
   }),
 );
+const isAccount = Schema.is(Schema.Struct({ userId: Schema.NonEmptyString }));
 const isSignIn = Schema.is(
   Schema.Struct({
     token: Schema.NonEmptyString,
@@ -227,6 +228,7 @@ export type AvailableRepository = {
 type WorkspaceContext = { spaceId: string | null };
 type Call<Input, Output = unknown> = Client<WorkspaceContext, Input, Output, unknown>;
 type Router = {
+  me: Call<undefined>;
   spaces: { list: Call<undefined> };
   devWorkspace: {
     capabilities: Call<undefined>;
@@ -288,11 +290,13 @@ function checkedOrigin(origin: string) {
   return url;
 }
 
+/** With a `userId`, Rakazo refuses every call once the browser's cookies belong to someone else. */
 export function rakazoClient(
   origin: string,
   requestFromBrowser: typeof fetch,
   apiOrigin?: string,
   desktop?: { url: string; token: string },
+  userId?: string,
 ) {
   const web = checkedOrigin(origin);
   const url = apiOrigin ? checkedOrigin(apiOrigin) : web;
@@ -311,6 +315,7 @@ export function rakazoClient(
       headers: ({ context }) => ({
         ...(desktop ? { Authorization: `Bearer ${desktop.token}` } : {}),
         ...(context.spaceId === null ? {} : { "x-rakazo-space-id": context.spaceId }),
+        ...(userId === undefined ? {} : { "x-rakazo-expected-user-id": userId }),
       }),
       fetch: (request, init, options) =>
         requestFromBrowser(request, {
@@ -1022,26 +1027,60 @@ export async function acceptChange(
   } as const;
 }
 
+/**
+ * The account the browser's cookies act as. Null when Rakazo has no such call, or withholds it
+ * because the account's own workspace is paused.
+ */
+export async function readAccount(client: Router, signal: AbortSignal) {
+  try {
+    const reply = await client.me(undefined, { signal, context: { spaceId: null } });
+    return isAccount(reply) ? reply.userId : null;
+  } catch (error) {
+    if (error instanceof ORPCError && (error.status === 403 || error.status === 404)) return null;
+    throw error;
+  }
+}
+
 export type RakazoState =
   | { kind: "loading" | "offline" | "denied" }
   | { kind: "ready"; data: Awaited<ReturnType<typeof readProject>> };
 
+function accessDenied(error: unknown) {
+  return error instanceof ORPCError && [401, 403].includes(error.status);
+}
+
+/**
+ * Follows a project. `enter` settles whose it is before anything is read, and again when Rakazo
+ * refuses a read, since another account may have signed in. It returns null to give up this watch.
+ */
 export function watchProject(
-  client: Router,
-  chosen: RakazoSelection,
+  enter: (signal: AbortSignal) => Promise<{ client: Router; selection: RakazoSelection } | null>,
   publish: (state: RakazoState) => void,
 ) {
-  const controller = new AbortController();
-  const { signal } = controller;
-  function fail(error: unknown) {
+  const stopped = new AbortController();
+  const failed = new AbortController();
+  const signal = AbortSignal.any([stopped.signal, failed.signal]);
+  function end(error: unknown) {
+    if (!stopped.signal.aborted) publish({ kind: accessDenied(error) ? "denied" : "offline" });
+  }
+  async function fail(error: unknown) {
     if (signal.aborted) return;
-    controller.abort();
-    publish({
-      kind: error instanceof ORPCError && [401, 403].includes(error.status) ? "denied" : "offline",
-    });
+    failed.abort();
+    if (!accessDenied(error)) return end(error);
+    try {
+      if (await enter(stopped.signal)) end(error);
+    } catch (enterError) {
+      end(enterError);
+    }
   }
   // Settle the workspace before any other call, so every read and the stream act in the same one.
-  async function start() {
+  async function start({
+    client,
+    selection: chosen,
+  }: {
+    client: Router;
+    selection: RakazoSelection;
+  }) {
     const spaceId =
       chosen.spaceId ??
       decodeNavigation(await client.spaces.list(undefined, { signal, context: { spaceId: null } }))
@@ -1068,7 +1107,7 @@ export function watchProject(
           if (!dirty) publish({ kind: "ready", data });
         }
       } catch (error) {
-        fail(error);
+        void fail(error);
       } finally {
         reading = false;
       }
@@ -1087,11 +1126,11 @@ export function watchProject(
         if (frame.type === "projects" || frame.type === "runs" || frame.type === "roster")
           void refresh();
       }
-      fail(null);
+      void fail(null);
     }
     void follow().catch(fail);
     void refresh();
   }
-  void start().catch(fail);
-  return () => controller.abort();
+  void enter(stopped.signal).then((entered) => entered && start(entered).catch(fail), end);
+  return () => stopped.abort();
 }

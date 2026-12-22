@@ -5,6 +5,7 @@ import {
   importRepository,
   nextTurnShown,
   rakazoClient,
+  readAccount,
   sameModel,
   savesPick,
   setTaskModel,
@@ -34,9 +35,10 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } fr
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { randomUUID } from "../lib/utils";
-import { forgetAsks, RakazoAsk, useLiveT3Models } from "./RakazoAsk";
+import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -265,8 +267,9 @@ function ImportReview({
   );
 }
 
-// Retain the native session across route changes, never across renderer reloads.
-let signedInSession: DesktopSession | undefined;
+// Retain the native session across route changes, never across renderer reloads. The relay can't
+// name the account, so each login is its own.
+let signedInSession: (DesktopSession & { loginId: string }) | undefined;
 
 function DesktopSignIn({
   url,
@@ -335,7 +338,7 @@ function DesktopSignIn({
   );
 }
 
-function makeClient(origin: string, token?: string) {
+function makeClient(origin: string, token?: string, userId?: string) {
   if (rakazoDesktopUrl && !token) return null;
   try {
     return rakazoClient(
@@ -343,6 +346,7 @@ function makeClient(origin: string, token?: string) {
       window.fetch.bind(window),
       import.meta.env.VITE_RAKAZO_API_ORIGIN?.trim(),
       rakazoDesktopUrl && token ? { url: rakazoDesktopUrl, token } : undefined,
+      userId,
     );
   } catch {
     return null;
@@ -358,9 +362,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const labels = useLabels();
   const [state, setState] = useState<RakazoState>({ kind: "loading" });
   const [selection, select] = useState<RakazoSelection>({});
+  // What the selection opened, so a reread keeps a default project when Rakazo's order changes.
+  const opened = useRef(selection);
   const [query, setQuery] = useState("");
   const [session, setSession] = useState(signedInSession);
-  const [client, setClient] = useState(() => makeClient(origin, signedInSession?.token));
+  // Only asks whose the session is. The visit's client does the rest.
+  const [connection, setConnection] = useState(() => makeClient(origin, signedInSession?.token));
+  const [visit, setVisit] = useState<RakazoVisit | null>(null);
+  const client = visit?.rakazo;
   // One import at a time, bound to the workspace it was reviewed in.
   const [review, setReview] = useState<{
     spaceId: string;
@@ -394,7 +403,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     { repositoryKey: string } | { projectId: string } | null
   >(null);
   const reviewLabelId = useId();
-  const signedIn = Boolean(rakazoDesktopUrl && client);
+  const signedIn = Boolean(rakazoDesktopUrl && connection);
   function dropPending() {
     pendingImport.current?.abort();
     pendingImport.current = null;
@@ -407,14 +416,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     queuedPick.current = null;
     setSwitching(null);
   }
-  const dropStalePending = useEffectEvent(dropPending);
   function connect(next?: DesktopSession) {
     dropPending();
-    forgetAsks();
-    signedInSession = next;
-    setSession(next);
+    forgetVisit();
+    setVisit(null);
+    signedInSession = next && { ...next, loginId: randomUUID() };
+    setSession(signedInSession);
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
-    setClient(() => makeClient(origin, next?.token));
+    setConnection(() => makeClient(origin, next?.token));
     setState({ kind: "loading" });
     setQuery("");
     select({});
@@ -446,7 +455,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       if (!response.ok) failed();
     }, failed);
   }
-  const retry = () => select((previous) => ({ ...previous }));
+  const retry = () => select({ ...opened.current });
   function confirmImport(spaceId: string, repository: AvailableRepository) {
     if (!client || pendingImport.current) return;
     const run = new AbortController();
@@ -591,26 +600,62 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     retry();
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
-  useEffect(() => {
-    if (!client) return;
-    const stop = watchProject(client, selection, (next) => {
+  const enter = useEffectEvent((owner: string | null, entered: RakazoVisit | null) => {
+    const current = entered ?? visit;
+    const next = openVisit(origin, owner, current, () => {
+      const bound = session || owner === null ? connection : makeClient(origin, undefined, owner);
+      if (!bound) throw new Error("No Rakazo client");
+      return bound;
+    });
+    setVisit(next);
+    if (!current || next === current) return next;
+    // Another account signed in, so nothing the last one opened or began carries over.
+    dropPending();
+    setState({ kind: "loading" });
+    setQuery("");
+    select({});
+    return null;
+  });
+  const receive = useEffectEvent((next: RakazoState, chosen: RakazoSelection) => {
+    if (next.kind === "denied") {
       // A late reply belongs to access that has just ended.
-      if (next.kind === "denied") dropStalePending();
-      if (next.kind === "denied" && selection.spaceId !== undefined) {
+      dropPending();
+      setVisit(null);
+      if (chosen.spaceId !== undefined) {
         // Membership of a chosen workspace can end while the session lives on.
         setState({ kind: "loading" });
         select({});
         return;
       }
-      if (next.kind === "denied" && rakazoDesktopUrl) {
+      if (rakazoDesktopUrl) {
+        forgetVisit();
         signedInSession = undefined;
         setSession(undefined);
-        setClient(null);
+        setConnection(null);
       }
-      setState(next);
-    });
-    const reconnect = () => select((previous) => ({ ...previous }));
+    }
+    if (next.kind === "ready" && next.data.project) {
+      const { workspace, project } = next.data;
+      opened.current = { ...chosen, spaceId: workspace.id, projectId: project.id };
+    }
+    setState(next);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
+  useEffect(() => {
+    opened.current = selection;
+    if (!connection) return;
+    let entered: RakazoVisit | null = null;
+    const stop = watchProject(
+      async (signal) => {
+        const owner = session ? session.loginId : await readAccount(connection, signal);
+        signal.throwIfAborted();
+        entered = enter(owner, entered);
+        return entered && { client: entered.rakazo, selection };
+      },
+      (next) => receive(next, selection),
+    );
+    const reconnect = () => select({ ...opened.current });
     const disconnect = () => {
       stop();
       setState({ kind: "offline" });
@@ -624,7 +669,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       window.removeEventListener("offline", disconnect);
       stop();
     };
-  }, [client, selection]);
+  }, [connection, session, selection]);
 
   const data = state.kind === "ready" ? state.data : null;
   const project = data?.project;
@@ -742,7 +787,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           </div>
         ) : !data ? (
           <div className="m-auto grid max-w-lg justify-items-start gap-4 py-12" role="status">
-            {client && state.kind === "loading" ? (
+            {connection && state.kind === "loading" ? (
               <T>Loading…</T>
             ) : state.kind === "denied" ? (
               <Button
@@ -814,10 +859,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 />
               </div>
             </div>
-            {project && client && (
+            {project && visit && (
               <RakazoAsk
                 key={data.workspace.id + "\n" + project.id}
-                client={client}
+                visit={visit}
                 origin={origin}
                 workspace={data.workspace}
                 project={project}
