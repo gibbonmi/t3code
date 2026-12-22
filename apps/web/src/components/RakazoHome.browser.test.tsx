@@ -184,6 +184,10 @@ function serveRakazo({
   const createReply = Promise.withResolvers<void>();
   const taskReply = Promise.withResolvers<void>();
   const updates = { hold: null as Promise<void> | null, lose: false };
+  // How each ask ends once Rakazo has saved its task.
+  const asks = {
+    end: "created" as "created" | "lost" | { code: string; status: number; message: string },
+  };
   const writes: Write[] = [];
   const requests: Array<{
     path: string;
@@ -320,6 +324,12 @@ function serveRakazo({
             thinkingLevel: sent.thinkingLevel,
           },
         };
+        if (asks.end === "lost") throw new TypeError("Failed to fetch");
+        if (asks.end !== "created")
+          return Response.json(
+            { json: { defined: false, ...asks.end } },
+            { status: asks.end.status },
+          );
         return Response.json({ json: taskDetail(task) });
       case "/rpc/devWorkspace/tasks/update":
         await updates.hold;
@@ -383,6 +393,7 @@ function serveRakazo({
     creates,
     writes,
     chatReads,
+    asks,
     updates,
     releaseCreate: () => createReply.resolve(),
     releaseTask: () => taskReply.resolve(),
@@ -967,4 +978,71 @@ it("keeps a draft and its unanswered ask on the picked bot, and offers no other 
   await expect.element(prompt).toHaveValue("");
   expect(rakazo.writes).toHaveLength(2);
   expect(rakazo.writes[1]).toEqual(rakazo.writes[0]);
+});
+
+it("retries a lost ask on the model it was sent on after the bot's default changes", async () => {
+  const botModel = { provider: "openai-compatible", modelId: opus };
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    connections: [t3CodeConnection],
+    botModel,
+    extraBot: true,
+  });
+  rakazo.bots.pop();
+  rakazo.releaseTask();
+  rakazo.asks.end = "lost";
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  await prompt.fill("Fix the clock");
+  await screen.getByRole("button", { name: "Ask Chief" }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Rakazo didn't answer. A retry won't add a second task.");
+
+  botModel.modelId = gpt;
+  // Builder arrives in the same read as Chief's new default.
+  rakazo.bots.push("Builder");
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  await expect.element(screen.getByRole("combobox", { name: "Bot" })).toBeVisible();
+  const askModel = screen.getByRole("button", { name: /^Model for Chief/ });
+  await expect.element(askModel).toHaveAccessibleName(/Claude Opus 5.5 · Claude, Extra High$/);
+  rakazo.asks.end = "created";
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(prompt).toHaveValue("");
+  expect(rakazo.writes).toHaveLength(2);
+  expect(rakazo.writes[1]).toEqual(rakazo.writes[0]);
+  await expect.element(askModel).toHaveAccessibleName(/GPT-5.5 · Codex, Medium$/);
+});
+
+it("says why Rakazo refused an ask, never that it didn't answer, and keeps its key", async () => {
+  const rakazo = serveRakazo({ projectIn: ["home"], connections: [t3CodeConnection] });
+  rakazo.releaseTask();
+  rakazo.asks.end = { code: "FORBIDDEN", status: 403, message: "Forbidden" };
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  const ask = screen.getByRole("button", { name: "Ask Chief" });
+  const alert = screen.getByRole("alert");
+  await prompt.fill("Fix the clock");
+  await ask.click();
+  await expect.element(alert).toHaveTextContent("Rakazo denied access to rakazo");
+
+  await screen.rerender(<></>);
+  await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await expect.element(prompt).toHaveValue("Fix the clock");
+  await expect.element(ask).toBeVisible();
+  await expect.element(alert).not.toBeInTheDocument();
+
+  rakazo.asks.end = { code: "CONFLICT", status: 409, message: "Stop teaching first" };
+  await ask.click();
+  await expect.element(alert).toHaveTextContent("Stop teaching first");
+  await prompt.fill("Fix the clock now");
+  await prompt.fill("Fix the clock");
+  await expect.element(ask).toBeVisible();
+  await expect.element(alert).not.toBeInTheDocument();
+
+  rakazo.asks.end = "created";
+  await ask.click();
+  await expect.element(prompt).toHaveValue("");
+  expect(rakazo.writes).toHaveLength(3);
+  expect(rakazo.writes[2]).toEqual(rakazo.writes[0]);
 });
