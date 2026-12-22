@@ -287,7 +287,7 @@ export function RakazoAsk({
               <SelectTrigger size="sm" aria-label={gt`Bot`}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectPopup>
+              <SelectPopup className="max-w-[calc(100vw-1rem)] wrap-anywhere">
                 {bots.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
                     {item.name}
