@@ -2,12 +2,14 @@ import {
   type askBot,
   type AskRequest,
   COMPATIBLE_PROVIDER,
+  effortFor,
   EFFORTS,
   type LiveT3,
   type ModelChoice,
   sameModel,
   t3ModelId,
   type TaskModel,
+  type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
 import {
   isReasoningSelect,
@@ -163,6 +165,24 @@ export function modelName(catalog: T3Catalog, model: TaskModel) {
   const slug = model.modelId.slice(entry.instanceId.length + 1);
   const name = entry.models.find((item) => item.slug === slug)?.name ?? slug;
   return `${name} · ${entry.displayName}`;
+}
+
+/** The offered model as Rakazo would run it, or null when nothing on offer matches. */
+export function offeredModel(
+  offer: { models: ReadonlyArray<ModelChoice>; botDefault: TaskModel | null },
+  wanted: TaskModel | null,
+): TaskModelPick | null {
+  if (!wanted) return null;
+  const { botDefault } = offer;
+  if (botDefault && sameModel(botDefault, wanted)) return { ...botDefault, followBot: true };
+  const choice = offer.models.find((model) => sameModel(model, wanted));
+  if (!choice) return null;
+  return {
+    provider: choice.provider,
+    modelId: choice.modelId,
+    thinkingLevel: effortFor(choice, wanted.thinkingLevel),
+    followBot: false,
+  };
 }
 
 type UnsettledAsk = NonNullable<SavedAsk["unsettled"]>[number];

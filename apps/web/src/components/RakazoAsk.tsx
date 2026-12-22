@@ -15,12 +15,13 @@ import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/envir
 import {
   liveT3Models,
   modelName,
+  offeredModel,
   replayOf,
   sentModel,
   settleAsk,
   type T3Catalog,
 } from "./RakazoAsk.logic";
-import { offeredModel, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import { RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import type { RakazoVisit, SavedAsk } from "./RakazoVisit";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
