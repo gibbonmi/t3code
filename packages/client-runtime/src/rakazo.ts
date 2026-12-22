@@ -67,6 +67,8 @@ const Task = Schema.Struct({
   title: Schema.String,
   bot: Schema.Struct({ id: Schema.String, name: Schema.String }),
   phase: Schema.String,
+  // Absent on an older Rakazo server, where only the task's own chat can tell.
+  hasAnswer: Schema.optional(Schema.Boolean),
   workspaceGeneration: Schema.Number,
   activeCandidateId: Schema.NullOr(Schema.String),
   activePlanVersion: Schema.Number,
@@ -322,8 +324,8 @@ export function rakazoClient(
   );
 }
 
-export function taskGroup(task: RakazoTask, phase = task.phase) {
-  switch (phase) {
+export function taskGroup(status: string) {
+  switch (status) {
     case "new":
     case "answered":
       return "tasks";
@@ -430,7 +432,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
   ) {
     return { kind: "changed" } as const;
   }
-  const { interruptionReason } = detail;
+  const { interruptionReason, hasAnswer } = detail;
   const nextTurn = nextTurnModel(detail);
   if (!candidate) {
     const plan = detail.plans.find(
@@ -446,9 +448,16 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         plan,
         approval: planApproval(detail, plan),
         interruptionReason,
+        hasAnswer,
         nextTurn,
       } as const;
-    return { kind: "empty", interruptionReason, threadId: detail.threadId, nextTurn } as const;
+    return {
+      kind: "empty",
+      interruptionReason,
+      hasAnswer,
+      threadId: detail.threadId,
+      nextTurn,
+    } as const;
   }
   const checks = new Map<string, (typeof detail.checks)[number]>();
   for (const check of detail.checks) {
@@ -469,6 +478,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
     patch: candidate.patchText,
     checks: [...checks.values()],
     interruptionReason,
+    hasAnswer,
     nextTurn,
     accept:
       acceptedAt === null &&
@@ -518,6 +528,18 @@ export function taskReply(
         ? "answered"
         : null;
   return { text: reply ? textOf(reply) : null, state } as const;
+}
+
+// Rakazo keeps a task it only answered "new", so no other phase can read as answered.
+function taskStatus(
+  row: RakazoTask,
+  evidence: ReturnType<typeof currentEvidence> | null,
+  chatState: NonNullable<ReturnType<typeof taskReply>>["state"],
+) {
+  if (row.phase !== "new" || evidence?.kind === "changed") return row.phase;
+  if (chatState === "working" || chatState === "asking") return chatState;
+  const hasAnswer = evidence?.hasAnswer ?? row.hasAnswer ?? chatState === "answered";
+  return hasAnswer ? "answered" : "new";
 }
 
 export type RakazoSelection = { spaceId?: string; projectId?: string; taskId?: string };
@@ -588,27 +610,34 @@ export async function readProject(
     selection.projectId === undefined
       ? projects[0]
       : projects.find((p) => p.id === selection.projectId);
-  const tasks = project
+  const rows = project
     ? decodeTasks(await api.tasks.list({ projectId: project.id }, options)).filter(
         (t) => t.projectId === project.id,
       )
     : [];
-  const task = tasks.find((t) => t.id === selection.taskId);
-  const [detail, thread] = task
+  const selected = rows.find((t) => t.id === selection.taskId);
+  const [detail, thread] = selected
     ? await Promise.all([
-        api.tasks.get({ taskId: task.id }, options),
+        api.tasks.get({ taskId: selected.id }, options),
         // The reply only adds to the task, so a failed read leaves the rest in place.
-        client.threads.get({ devTaskId: task.id }, options).catch(() => null),
+        client.threads.get({ devTaskId: selected.id }, options).catch(() => null),
       ])
     : [null, null];
-  const evidence = task ? currentEvidence(task, detail) : null;
+  const evidence = selected ? currentEvidence(selected, detail) : null;
   const reply =
-    task && evidence?.kind === "empty"
+    selected && evidence?.kind === "empty"
       ? taskReply(
-          { spaceId: selection.spaceId, threadId: evidence.threadId, botId: task.bot.id },
+          { spaceId: selection.spaceId, threadId: evidence.threadId, botId: selected.bot.id },
           thread,
         )
       : null;
+  const tasks = rows.map((row) => ({
+    ...row,
+    status:
+      row === selected
+        ? taskStatus(row, evidence, reply?.state ?? null)
+        : taskStatus(row, null, null),
+  }));
   return {
     workspace: { id: navigation.current.id, name: navigation.current.name },
     workspaces: navigation.spaces,
@@ -619,7 +648,7 @@ export async function readProject(
     modelConnections,
     project,
     tasks,
-    task,
+    task: tasks.find((t) => t.id === selected?.id),
     evidence,
     reply,
     requestedId: selection.taskId,

@@ -77,9 +77,11 @@ const t3CodeConnection = {
 type Write = { path: string; spaceId: string | null; input: Record<string, unknown> };
 type ServedTask = {
   id: string;
+  title: string;
   projectId: string;
   botId: string;
   phase: string;
+  hasAnswer?: boolean;
   version: number;
   botModel: { provider: string; modelId: string };
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
@@ -106,9 +108,10 @@ function taskDetail(task: ServedTask) {
     id: task.id,
     spaceId: "home",
     projectId: task.projectId,
-    title: "Fix the clock",
+    title: task.title,
     bot: { id: task.botId, name: "Chief" },
     phase: task.phase,
+    hasAnswer: task.hasAnswer,
     workspaceGeneration: 1,
     activeCandidateId: candidate?.id ?? null,
     activePlanVersion: 1,
@@ -162,6 +165,7 @@ function serveRakazo({
   projectIn = [] as string[],
   connections = [] as unknown[],
   askedPhase = "plan_ready",
+  savedTasks = [] as ServedTask[],
   botModel = { provider: "openai-compatible", modelId: opus },
 } = {}) {
   // Drafts and picks outlive the page on purpose, so each case starts as a fresh sign-in does.
@@ -176,6 +180,8 @@ function serveRakazo({
   const writes: Write[] = [];
   const chatReads: Write[] = [];
   let task: ServedTask | null = null;
+  const findTask = (id: string | undefined) =>
+    [...savedTasks, task].find((served) => served?.id === id) ?? null;
   const authorized = [
     {
       repositoryKey: "rakazo",
@@ -263,14 +269,19 @@ function serveRakazo({
         return Response.json({ json: connections });
       case "/rpc/devWorkspace/tasks/list":
         return Response.json({
-          json: task && task.projectId === body.json?.projectId ? [taskDetail(task)] : [],
+          json: [...savedTasks, ...(task ? [task] : [])]
+            .filter((served) => served.projectId === sent.projectId)
+            .map(taskDetail),
         });
-      case "/rpc/devWorkspace/tasks/get":
-        return Response.json({ json: task && taskDetail(task) });
+      case "/rpc/devWorkspace/tasks/get": {
+        const opened = findTask(sent.taskId);
+        return Response.json({ json: opened && taskDetail(opened) });
+      }
       case "/rpc/devWorkspace/tasks/create":
         await taskReply.promise;
         task ??= {
           id: "task",
+          title: "Fix the clock",
           projectId: sent.projectId ?? "",
           botId: sent.botId ?? "",
           phase: askedPhase,
@@ -297,14 +308,15 @@ function serveRakazo({
         return Response.json({ json: task && taskDetail(task) });
       case "/rpc/devWorkspace/plans/approve":
         return Response.json({ json: {} });
-      case "/rpc/threads/get":
+      case "/rpc/threads/get": {
+        const chatTask = findTask(sent.devTaskId);
         chatReads.push({ path: "/rpc/threads/get", spaceId: requested, input: sent });
         // Chief answers in the task's chat and leaves no plan or patch.
         return Response.json({
-          json: task && {
+          json: chatTask && {
             spaceId,
             threadId: "thread",
-            botId: task.botId,
+            botId: chatTask.botId,
             messages: [
               { seq: 1, role: "user", blocks: [{ kind: "text", text: "Why does it drift?" }] },
               {
@@ -320,6 +332,7 @@ function serveRakazo({
             activeRuns: [],
           },
         });
+      }
       case "/rpc/threads/send":
         // Chief finishes the approved plan and its check passes.
         if (task) task.phase = "verified";
@@ -702,6 +715,70 @@ it("shows Chief's answer to a question that needs no change, read from that task
     spaceId: "home",
     input: { devTaskId: "task" },
   });
+});
+
+it("keeps a known answer in every place that names it while another task is open", async () => {
+  const savedTask = (id: string, title: string, phase: string, hasAnswer: boolean) => ({
+    id,
+    title,
+    projectId: "home-rakazo",
+    botId: "home-chief",
+    phase,
+    hasAnswer,
+    version: 1,
+    botModel: { provider: "openai-compatible", modelId: opus },
+    model: { provider: null, modelId: null, thinkingLevel: null },
+  });
+  const answered = savedTask("answered", "Which file formats bytes?", "new", true);
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    savedTasks: [
+      answered,
+      savedTask("asked", "Why does the clock drift?", "new", false),
+      savedTask("planned", "Round the clock", "plan_ready", true),
+      savedTask("running", "Speed up the tests", "working", true),
+    ],
+  });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const answeredRow = screen.getByRole("button", { name: /^Which file formats bytes\?/ });
+  const askedRow = screen.getByRole("button", { name: /^Why does the clock drift\?/ });
+  const paneUnder = async (name: string) => {
+    const heading = screen.getByRole("heading", { name });
+    await expect.element(heading).toBeVisible();
+    return page.elementLocator(heading.element().parentElement!);
+  };
+
+  await expect.element(answeredRow).toMatchTextContent("Answered");
+  await expect.element(askedRow).toMatchTextContent("New");
+  await expect.element(screen.getByRole("heading", { name: "Needs you 1" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "In progress 1" })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Tasks 2" })).toBeVisible();
+  const overview = await paneUnder("Task status");
+  await expect.element(overview).toMatchTextContent(/Answered\s*1/);
+  await expect.element(overview).toMatchTextContent(/New\s*1/);
+  expect(rakazo.chatReads).toEqual([]);
+
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  await prompt.fill("An unrelated thought");
+  await answeredRow.click();
+  await expect.element(await paneUnder("Which file formats bytes?")).toMatchTextContent("Answered");
+  rakazo.chatReads.length = 0;
+  await askedRow.click();
+  const asked = await paneUnder("Why does the clock drift?");
+  await expect.element(asked).toMatchTextContent("It rounds in");
+  await expect.element(asked).toMatchTextContent("New");
+  await expect.element(askedRow).toMatchTextContent("New");
+  await expect.element(answeredRow).toMatchTextContent("Answered");
+  await expect.element(prompt).toHaveValue("An unrelated thought");
+
+  answered.hasAnswer = false;
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  await expect.element(answeredRow).toMatchTextContent("New");
+  expect(new Set(rakazo.chatReads.map(({ input }) => input.devTaskId))).toEqual(new Set(["asked"]));
+  await screen.getByRole("button", { name: "Overview" }).click();
+  const cleared = await paneUnder("Task status");
+  await expect.element(cleared).toMatchTextContent(/New\s*2/);
+  await expect.element(cleared).not.toMatchTextContent("Answered");
 });
 
 it("keeps each project's draft to itself and says why no T3 model is offered", async () => {

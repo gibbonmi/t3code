@@ -87,9 +87,9 @@ function useLabels(): Record<string, string> {
 type DesktopSession = NonNullable<ReturnType<typeof desktopSession>>;
 type WriteStatus = { kind: "sending" | "failed" } | { kind: "rejected"; message: string };
 
-const AGENT_PHASES = new Set(["planning", "working", "checking"]);
+const AGENT_STATUSES = new Set(["planning", "working", "checking"]);
 // A run is open and keeps its model, so the next turn's model waits until it ends.
-const RUN_PHASES = new Set(["planning", "working", "asking"]);
+const RUN_STATUSES = new Set(["planning", "working", "asking"]);
 
 /** What a task saves as its own once this pick is answered. */
 function ownAfter(pick: TaskModelPick) {
@@ -631,9 +631,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const task = data?.task;
   const evidence = data?.evidence;
   const reply = data?.reply;
-  // Rakazo keeps a task it only answered "new". Its chat says whether the bot answered or works on.
-  const phaseOf = (row: { id: string; phase: string }) =>
-    row.id === task?.id && row.phase === "new" && reply?.state ? reply.state : row.phase;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();
   const roster = data?.bots.filter((bot) => bot.name.toLowerCase().includes(term)) ?? [];
@@ -641,7 +638,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     (row) => row.title.toLowerCase().includes(term) || row.bot.name.toLowerCase().includes(term),
   );
   const hidden = tasks.filter(
-    (row) => taskGroup(row, phaseOf(row)) === "attention" && !matches.includes(row),
+    (row) => taskGroup(row.status) === "attention" && !matches.includes(row),
   ).length;
   const activeReview = review && review.spaceId === data?.workspace.id ? review : null;
   const writing =
@@ -966,7 +963,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                     </p>
                   )}
                   {(["attention", "active", "tasks", "closed"] as const).map((group) => {
-                    const rows = matches.filter((row) => taskGroup(row, phaseOf(row)) === group);
+                    const rows = matches.filter((row) => taskGroup(row.status) === group);
                     if (!rows.length) return null;
                     return (
                       <section key={group}>
@@ -997,12 +994,12 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                               <span className="flex min-w-0 justify-between gap-2 text-muted-foreground text-xs">
                                 <span
                                   className={
-                                    row.phase === "check_failed" || row.phase === "failed"
+                                    row.status === "check_failed" || row.status === "failed"
                                       ? "text-destructive-foreground"
                                       : undefined
                                   }
                                 >
-                                  {labels[phaseOf(row)] ?? gt`Unknown`}
+                                  {labels[row.status] ?? gt`Unknown`}
                                 </span>
                                 <span className="wrap-anywhere text-end">{row.bot.name}</span>
                               </span>
@@ -1052,18 +1049,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                       <h2 className="font-medium text-sm">
                         <T>Task status</T>
                       </h2>
-                      {Array.from(new Set(tasks.map((row) => row.phase))).map((phase) => {
-                        const count = tasks.filter((row) => row.phase === phase).length;
+                      {Array.from(new Set(tasks.map((row) => row.status))).map((status) => {
+                        const count = tasks.filter((row) => row.status === status).length;
                         return (
                           <div
-                            key={phase}
+                            key={status}
                             className="grid grid-cols-[8rem_1fr_2rem] items-center gap-2 text-xs"
                           >
-                            <span>{labels[phase] ?? gt`Unknown`}</span>
+                            <span>{labels[status] ?? gt`Unknown`}</span>
                             <div className="h-2 overflow-hidden rounded-full bg-muted">
                               <div
                                 className={
-                                  phase === "check_failed" || phase === "failed"
+                                  status === "check_failed" || status === "failed"
                                     ? "h-full rounded-full bg-destructive"
                                     : "h-full rounded-full bg-primary"
                                 }
@@ -1091,17 +1088,17 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                       <>
                         <h2 className="wrap-anywhere font-medium text-lg">{task.title}</h2>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-sm">
-                          {AGENT_PHASES.has(phaseOf(task)) && (
+                          {AGENT_STATUSES.has(task.status) && (
                             <CircleDotIcon className="size-3.5 text-primary" />
                           )}
                           <span
                             className={
-                              task.phase === "check_failed" || task.phase === "failed"
+                              task.status === "check_failed" || task.status === "failed"
                                 ? "text-destructive-foreground"
                                 : "text-foreground"
                             }
                           >
-                            {labels[phaseOf(task)] ?? gt`Unknown`}
+                            {labels[task.status] ?? gt`Unknown`}
                           </span>
                           <span className="wrap-anywhere">{task.bot.name}</span>
                           {nextModel && task.phase !== "archived" && (
@@ -1120,7 +1117,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                   botName={task.bot.name}
                                   value={nextModel}
                                   disabled={
-                                    RUN_PHASES.has(phaseOf(task)) || (writing && !switchSending)
+                                    RUN_STATUSES.has(task.status) || (writing && !switchSending)
                                   }
                                   size="xs"
                                   popupAlign="end"
@@ -1145,7 +1142,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             failure={gt`Rakazo didn't answer. The next turn may not run on ${{ model: modelName(t3Models, switchFailure.pick) }}.`}
                             offered={
                               switchFailure.status.kind === "failed" &&
-                              !RUN_PHASES.has(phaseOf(task))
+                              !RUN_STATUSES.has(task.status)
                             }
                             writing={writing}
                             idle={null}
