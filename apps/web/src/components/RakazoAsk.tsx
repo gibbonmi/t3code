@@ -76,6 +76,18 @@ export function RakazoAsk({
     visit.asks.set(askKey, next);
     setSaved(next);
   }
+  // One function for the box's whole life. A new one each render would set the cursor again.
+  const [keepCaret] = useState(() => (box: HTMLTextAreaElement) => {
+    const caret = visit.asks.get(askKey)?.caret;
+    if (caret) box.setSelectionRange(...caret);
+    return () => {
+      const { selectionStart, selectionEnd, selectionDirection } = box;
+      visit.asks.set(askKey, {
+        ...visit.asks.get(askKey),
+        caret: [selectionStart, selectionEnd, selectionDirection],
+      });
+    };
+  });
   const text = saved.text ?? "";
   // Rakazo trims the prompt too, so a stray newline doesn't make another ask.
   const prompt = text.trim();
@@ -189,6 +201,7 @@ export function RakazoAsk({
       }}
     >
       <Textarea
+        ref={keepCaret}
         aria-label={gt`Ask ${{ bot: botName }}`}
         placeholder={gt`What should ${{ bot: botName }} change in ${{ project: project.name }}?`}
         rows={2}

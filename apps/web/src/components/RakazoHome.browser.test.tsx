@@ -98,6 +98,20 @@ type ServedTask = {
   change?: { id: string; sequence: number };
 };
 
+function savedTask(id: string, title: string, phase: string, hasAnswer: boolean): ServedTask {
+  return {
+    id,
+    title,
+    projectId: "home-rakazo",
+    botId: "home-chief",
+    phase,
+    hasAnswer,
+    version: 1,
+    botModel: { provider: "openai-compatible", modelId: opus },
+    model: { provider: null, modelId: null, thinkingLevel: null },
+  };
+}
+
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
 function taskDetail(task: ServedTask) {
   const accepted = task.phase === "accepted";
@@ -208,7 +222,7 @@ function serveRakazo({
   const taskReply = Promise.withResolvers<void>();
   const updates = { hold: null as Promise<void> | null, lose: false };
   const approvals = { lose: false };
-  const access = { readOnly: false };
+  const access = { readOnly: false, refusedSpaces: [] as string[] };
   const imports = {
     end: "saved" as "saved" | "lost" | { code: string; status: number; message: string },
   };
@@ -252,6 +266,11 @@ function serveRakazo({
       return Response.json(
         { json: { defined: false, code: "UNAUTHORIZED", status: 401, message: "Unauthorized" } },
         { status: 401 },
+      );
+    if (access.refusedSpaces.includes(spaceId))
+      return Response.json(
+        { json: { defined: false, code: "FORBIDDEN", status: 403, message: "Not a member" } },
+        { status: 403 },
       );
     if (/create|update|approve|send|accept/.test(request.url)) {
       writes.push({ path, spaceId: requested, input: sent });
@@ -1010,17 +1029,6 @@ it("shows Chief's answer to a question that needs no change, read from that task
 });
 
 it("keeps a known answer in every place that names it while another task is open", async () => {
-  const savedTask = (id: string, title: string, phase: string, hasAnswer: boolean) => ({
-    id,
-    title,
-    projectId: "home-rakazo",
-    botId: "home-chief",
-    phase,
-    hasAnswer,
-    version: 1,
-    botModel: { provider: "openai-compatible", modelId: opus },
-    model: { provider: null, modelId: null, thinkingLevel: null },
-  });
   const answered = savedTask("answered", "Which file formats bytes?", "new", true);
   const rakazo = serveRakazo({
     projectIn: ["home"],
@@ -1072,6 +1080,100 @@ it("keeps a known answer in every place that names it while another task is open
   await expect.element(cleared).toMatchTextContent(/New\s*2/);
   await expect.element(cleared).not.toMatchTextContent("Answered");
 });
+
+it("returns to the open task and the unsent prompt's caret after a visit to another page", async () => {
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    savedTasks: [
+      savedTask("drift", "Why does the clock drift?", "new", true),
+      savedTask("zones", "How are time zones stored?", "new", false),
+    ],
+  });
+  // The sidebar outlives the page, so its entry holds focus when the person comes back.
+  const app = (onRakazo: boolean) => (
+    <>
+      <button type="button">Rakazo projects</button>
+      {onRakazo && <RakazoHome origin={origin} t3Models={t3Models} />}
+    </>
+  );
+  await using screen = await render(app(true));
+  const sidebarEntry = screen.getByRole("button", { name: "Rakazo projects" });
+  const openTask = screen.getByRole("heading", { name: "Why does the clock drift?" });
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  const place = () => {
+    const field = prompt.query() as HTMLTextAreaElement | null;
+    return {
+      openTask: openTask.query()?.textContent,
+      draft: field?.value,
+      selection: [field?.selectionStart, field?.selectionEnd],
+    };
+  };
+
+  await screen.getByRole("button", { name: /^Why does the clock drift\?/ }).click();
+  await expect.element(openTask).toBeVisible();
+  await prompt.fill("Check clock skew before rerunning");
+  await userEvent.keyboard("{ArrowLeft>27/}");
+  const left = {
+    openTask: "Why does the clock drift?",
+    draft: "Check clock skew before rerunning",
+    selection: [6, 6],
+  };
+  expect(place()).toEqual(left);
+
+  await screen.rerender(app(false));
+  await expect.element(prompt).not.toBeInTheDocument();
+  await sidebarEntry.click();
+  rakazo.chatReads.length = 0;
+  await screen.rerender(app(true));
+  await expect.element(prompt).toBeVisible();
+
+  await expect.poll(place).toEqual(left);
+  await expect.element(sidebarEntry).toHaveFocus();
+  await expect
+    .poll(() => new Set(rakazo.chatReads.map(({ input }) => input.devTaskId)))
+    .toEqual(new Set(["drift"]));
+  expect(rakazo.writes).toEqual([]);
+});
+
+it.each(["workspace", "task"])(
+  "opens what is left when the %s left open is gone, and reads no chat",
+  async (gone) => {
+    const drift = {
+      ...savedTask("drift", "Why does the clock drift?", "new", true),
+      projectId: "work-rakazo",
+    };
+    const savedTasks = [
+      drift,
+      {
+        ...savedTask("zones", "How are time zones stored?", "new", true),
+        projectId: "home-rakazo",
+      },
+      { ...savedTask("bytes", "Which file formats bytes?", "new", true), projectId: "work-rakazo" },
+    ];
+    const rakazo = serveRakazo({ projectIn: ["home", "work"], savedTasks });
+    await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+    await screen.getByRole("button", { name: /Workspace/ }).click();
+    await page.getByRole("menuitemradio", { name: "Personal" }).nth(1).click();
+    await screen.getByRole("button", { name: /^Why does the clock drift\?/ }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "Why does the clock drift?" }))
+      .toBeVisible();
+    await screen.rerender(<></>);
+
+    if (gone === "workspace") rakazo.access.refusedSpaces.push("work");
+    if (gone === "task") savedTasks.splice(0, 1);
+    rakazo.chatReads.length = 0;
+    await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
+    const left = {
+      workspace: screen.getByRole("button", { name: /^How are time zones stored\?/ }),
+      task: screen.getByText("Task unavailable"),
+    }[gone]!;
+    await expect.element(left).toBeVisible();
+    await expect.element(screen.getByText("Why does the clock drift?")).not.toBeInTheDocument();
+    expect(rakazo.chatReads).toEqual([]);
+    expect(rakazo.writes).toEqual([]);
+  },
+);
 
 it("keeps each project's draft to itself and says why no T3 model is offered", async () => {
   const rakazo = serveRakazo({ projectIn: ["home", "work"] });

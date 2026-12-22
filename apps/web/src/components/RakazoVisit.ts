@@ -1,8 +1,15 @@
-import type { AskRequest, rakazoClient, TaskModelPick } from "@t3tools/client-runtime/rakazo";
+import type {
+  AskRequest,
+  rakazoClient,
+  RakazoSelection,
+  TaskModelPick,
+} from "@t3tools/client-runtime/rakazo";
 
 /** The unsent words for one project, with the bot they are for. */
 export type SavedAsk = {
   text?: string;
+  /** The cursor or selected words when the prompt last left the page. */
+  caret?: Parameters<HTMLTextAreaElement["setSelectionRange"]>;
   bot?: { id: string; name: string };
   models?: Readonly<Record<string, TaskModelPick>>;
   /** Asks no created task has settled. Each may have saved one, so the same ask replays its key. */
@@ -16,8 +23,8 @@ export type RakazoVisit = {
   readonly owner: string;
   readonly rakazo: NonNullable<ReturnType<typeof rakazoClient>>;
   readonly asks: Map<string, SavedAsk>;
-  /** The project this account last had open, for when it comes back to the page. */
-  project?: { spaceId: string; projectId: string };
+  /** What this account last opened, as ids only, so Rakazo decides again what they show. */
+  place?: RakazoSelection;
 };
 
 let kept: RakazoVisit | null = null;
@@ -31,6 +38,10 @@ export function openVisit(
   if (kept?.owner !== owner || kept.origin !== origin)
     kept = { origin, owner, rakazo: makeClient(), asks: new Map() };
   return kept;
+}
+
+export function keepPlace(visit: RakazoVisit | null, place: RakazoSelection) {
+  if (visit) visit.place = place;
 }
 
 export function forgetVisit() {
