@@ -126,6 +126,13 @@ Prefer existing upstream capabilities. Preserve native T3 behavior.
 Update the roadmap when evidence changes a product or architectural
 decision. Keep routine implementation progress in its originating task.
 
+Both forks are trunk-based. In `gibbonmi/rakazo`, branch from `main`,
+merge back within one task, then delete the branch and its worktree.
+In `gibbonmi/t3code`, docs go to `main`. Integration code branches from
+the newest `rakazo/desktop-<version>` and merges back there. Do not
+start another long-lived branch, and do not keep an experiment as a
+branch. Archive its tip under `refs/archive/<date>/` instead.
+
 ## Where code lives
 
 - `apps/server` - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing. Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md`.

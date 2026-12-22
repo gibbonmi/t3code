@@ -15,7 +15,7 @@ Keep Rakazo Projects responsible for a Projects change from request through bran
 | [Dogfooding](rakazo/dogfooding.md)                                                                             | How to work today, record interruptions and decide whether a return feature helps                              |
 | [Integration runbook](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md) | Setup, fallback, recovering a saved Ask and the manual overlap check                                           |
 
-This roadmap lives on T3 fork main. The integration lives on `rakazo/desktop-0.1.16`, and most Rakazo Projects work lives on `projects/overview-at-scale`, not Rakazo main. Read both checkouts' instructions and verify the refs before acting. Keep daily evidence and decisions on the originating task.
+This roadmap lives on T3 fork main. The integration lives on `rakazo/desktop-0.1.16`. All Rakazo Projects work is on Rakazo main since [PR 52](https://github.com/gibbonmi/rakazo/pull/52). Read both checkouts' instructions and verify the refs before acting. Keep daily evidence and decisions on the originating task.
 
 ## Two equal product tests
 
@@ -46,9 +46,10 @@ Use Rakazo bots for real bounded work, and check that each task [loaded `poteto-
 
 ### 2. Run the merged builds
 
-- **Problem and evidence.** On 22 December the engineer's local Rakazo ran a checkout more than 50 commits behind the published overview branch, so it lacked R1 and every later fix. The local T3 launcher starts only from `rakazo/desktop-0.1.16`.
-- **Scope and dependency.** Update the local Rakazo and T3 checkouts to the published branches. T3's Rakazo page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work. The Rakazo checkout holds uncommitted edits that add search and grouping to the Projects rail. They are saved and merged with the newer code on the local branch `projects/rail-search`, which the maintainer has yet to accept or drop.
-- **Proof and recovery.** Back up the database before any migration runs. Repeat the [two-task case](rakazo/engineering-baseline.md#r1-reproduction) against the running pair, then one real Ask, approval and acceptance, and a desktop restart while signed in. Restore the previous checkout and its backup together. Never point the old build at a migrated database.
+- **Done on 22 December.** The engineer's local Rakazo was 67 commits behind. It now runs Rakazo main, after a backup and with no database change. The Projects rail search and grouping are [merged](https://github.com/gibbonmi/rakazo/pull/51).
+- **Still open.** The saved Projects still start new tasks from pinned commits on the old overview branch. The clones the bots use must fetch main, and each project's base must then change to `main`. Existing tasks keep their own base. The local T3 launcher starts only from `rakazo/desktop-0.1.16`.
+- **Scope and dependency.** Update the T3 build to the published branch. T3's Rakazo page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work.
+- **Proof and recovery.** Repeat the [two-task case](rakazo/engineering-baseline.md#r1-reproduction) against the running pair, then one real Ask, approval and acceptance, and a desktop restart while signed in. Restore the previous checkout and its backup together. Never point the old build at a migrated database.
 
 ### 3. Bring both forks up to date
 
@@ -67,8 +68,8 @@ Use Rakazo bots for real bounded work, and check that each task [loaded `poteto-
 
 These belong to the maintainer. Nothing here is approved yet.
 
-1. Choose when `projects/overview-at-scale` merges into Rakazo main. The branches have diverged, and each sync or backport has to account for both until they meet.
-2. Turn off the inherited Rakazo workflows that cannot pass on the fork, or leave them failing.
+1. Turn off the inherited Rakazo workflows that cannot pass on the fork, or leave them failing.
+2. Choose whether the v0.1.17 sync moves the T3 integration onto T3 fork main, so that both forks have one long-lived branch.
 
 ## Decisions beyond the next changes
 
@@ -87,4 +88,4 @@ These belong to the maintainer. Nothing here is approved yet.
 
 ## What keeps this from being the daily workspace?
 
-Use it for scoped engineering once the merged builds are running. Do not depend on it yet as the sole place to discover outstanding work. A decision can sit outside the current project, and a successful named check can cover only whitespace. The biggest maintenance risk is repeatedly reconciling changes across Rakazo internals, on two long-lived branches. The highest-value investment after the sync is reaching the right evidence and original decision in one action, even after a failed run. A new orchestration protocol would leave all of these problems intact.
+Use it for scoped engineering once the merged builds are running. Do not depend on it yet as the sole place to discover outstanding work. A decision can sit outside the current project, and a successful named check can cover only whitespace. The biggest maintenance risk is repeatedly reconciling changes across Rakazo internals. The highest-value investment after the sync is reaching the right evidence and original decision in one action, even after a failed run. A new orchestration protocol would leave all of these problems intact.
