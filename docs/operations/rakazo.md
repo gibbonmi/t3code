@@ -110,7 +110,16 @@ The bot's own model is picked first when it is on the list. A bot default that T
 
 The picker shows a model's effort levels only when the **T3 Code** connection has reasoning on for that model in Rakazo. It offers the levels that both T3's model and the connection support. A model left alone starts on the level saved for it on the connection, or **Medium** when none is saved. An effort you picked carries to the next model you pick if that model has it. Otherwise the next model starts on its own level.
 
-**Ask** creates one task in that project with the picked provider, model id and effort, then opens it. Nothing else starts. **Try again** after an unanswered request returns the task the first request created. If you change the prompt, bot or model instead, **Ask** creates a new task. Each project keeps its own draft, the bot it is for, and its own model for each bot. T3 holds them and the last open project in memory for one account on one Rakazo. A reload, another account or the end of the Rakazo session clears them. In a browser, the panel notices a sign-out or another account at its next [account check](#verify-the-connection). If Rakazo no longer lists the bot, it stays named and reads **(Unavailable)**, and **Ask** stays off until you pick another.
+**Ask** creates one task in that project with the picked provider, model id and effort, then opens it. Nothing else starts. **Try again** after an unanswered request returns the task the first request created. If you change the prompt, bot or model instead, **Ask** creates a new task. Each project keeps its own draft, the bot it is for, and its own model for each bot. T3 holds them and the last open project in memory for one account on one Rakazo. A reload, another account or the end of the Rakazo session clears them and removes **Try again**. In a browser, the panel notices a sign-out or another account at its next [account check](#verify-the-connection). If Rakazo no longer lists the bot, it stays named and reads **(Unavailable)**, and **Ask** stays off until you pick another.
+
+If a reload, another account or the end of the session removes **Try again** before Rakazo answers, the task may still have been saved. Another ask, here or in Rakazo, could then create a second one. Look for the first task before you ask again.
+
+1. Go back to the same account, workspace and project, then choose **Refresh**.
+2. Look for a task with the same bot and the first line of your prompt as its title. A long title is shortened near 80 characters.
+3. Select the task and choose **Open in Rakazo**. The browser must use the same account and workspace there.
+4. Compare the first message in the chat with your whole prompt, because an older task can have the same title. If they match, continue in that task, unless it could be an earlier ask with the same prompt.
+
+A missing task or an empty chat doesn't prove that the ask failed. Rakazo saves the task before the prompt, so the prompt may still arrive. An empty task may also be an older one. Don't send the prompt to it. Check the list and the chat again later. Neither app can confirm that a lost ask failed, so ask again only if you can accept a second task.
 
 The panel stays on the open project when T3 regains focus, reconnects or refreshes, even if Rakazo now lists another project first. The same account returns to that project after leaving the panel. If the project is archived, the panel opens no other in its place. Another account starts on its own default project.
 
