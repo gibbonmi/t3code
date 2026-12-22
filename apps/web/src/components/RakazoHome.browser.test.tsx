@@ -86,8 +86,8 @@ type ServedTask = {
   version: number;
   botModel: { provider: string; modelId: string };
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
-  /** Rakazo lists it and answers this when it is opened. */
-  failure?: { code: string; status: number; message: string };
+  /** Rakazo lists it and answers this when it is opened. Null leaves that read unanswered. */
+  failure?: { code: string; status: number; message: string } | null;
 };
 
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
@@ -161,6 +161,13 @@ function taskDetail(task: ServedTask) {
         ]
       : [],
   };
+}
+
+/** A request Rakazo never answers. It ends when the page gives up on it. */
+function unanswered(request: Request) {
+  return new Promise<Response>((_, reject) => {
+    request.signal.addEventListener("abort", () => reject(request.signal.reason));
+  });
 }
 
 /** Rakazo's API for two workspaces both named Personal, each with an idle Chief. */
@@ -308,6 +315,7 @@ function serveRakazo({
         });
       case "/rpc/devWorkspace/tasks/get": {
         const opened = findTask(sent.taskId);
+        if (opened?.failure === null) return unanswered(request);
         if (opened?.failure)
           return Response.json(
             { json: { defined: false, ...opened.failure } },
@@ -385,9 +393,7 @@ function serveRakazo({
         if (task) task.phase = "accepted";
         return Response.json({ json: task && taskDetail(task) });
       case "/rpc/notifications/subscribe":
-        return new Promise<Response>((_, reject) => {
-          request.signal.addEventListener("abort", () => reject(request.signal.reason));
-        });
+        return unanswered(request);
       default:
         throw new Error("Unexpected request " + request.url);
     }
@@ -895,6 +901,7 @@ it.each([
     failure: { code: "SERVICE_UNAVAILABLE", status: 503, message: "Service Unavailable" },
     pane: "Task unavailable",
   },
+  { answer: "never answers for", failure: null, pane: "Loading…" },
 ])("keeps the project, draft and retry when Rakazo $answer a task", async ({ failure, pane }) => {
   const rakazo = serveRakazo({
     projectIn: ["home"],
@@ -931,6 +938,13 @@ it.each([
   await expect
     .element(screen.getByRole("alert"))
     .toMatchTextContent("A retry won't add a second task.");
+  if (failure === null) {
+    // Going offline empties the page, so only the new read can bring the project back.
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
+    window.dispatchEvent(new Event("online"));
+    await expect.element(screen.getByText(pane)).toBeVisible();
+  }
   await expect.element(project).toMatchTextContent("t3code");
   await expect.element(prompt).toHaveValue("Fix the clock");
   rakazo.asks.end = "created";
