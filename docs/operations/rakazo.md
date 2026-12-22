@@ -85,7 +85,7 @@ Rakazo keeps one project per repository in a workspace, so **Try again** after a
 
 ## Check for overlapping work
 
-Before you choose **Approve plan** or start a T3 thread that will change files, look for the same work in both apps. This manual check can show an overlap but can't rule one out. Neither app stops the other from writing.
+Before you choose **Approve plan** or let a T3 thread change files, look for the same work in both apps. This manual check can show an overlap but can't rule one out. Neither app stops the other from writing.
 
 1. Open the issue or pull request on its host. Check its repository and state, then copy the full link, such as `https://github.com/pingdotgg/t3code/pull/22889`. Its short form is `pingdotgg/t3code#22889`. An issue and its pull request have separate references.
 2. T3's command palette sends what you type to every connected environment. If any of them shouldn't see the reference, skip this step and count T3 as unchecked. Otherwise press `Cmd/Ctrl+K` and search for the link, then the short form.
@@ -96,11 +96,11 @@ Don't rely on a title alone. Ask titles are shortened near 80 characters, which 
 
 Both searches leave work out. For example, the palette omits subagents, and the Rakazo panel lists only your own tasks. An empty search or an old result is no reason to approve or start.
 
-If work overlaps, hold your plan or thread until the other work's owner agrees who continues. Leave other people's work running. An inactive writer can still have edits waiting for review, even when both tasks are yours. Settle those edits first. A stopped writer doesn't give you permission to write.
+If work overlaps, hold your plan or thread until the other work's owner agrees who continues. Leave other people's work running. An inactive writer can still have edits waiting for review, even when both tasks are yours. Review those edits and decide what to keep first. A stopped writer doesn't give you permission to write.
 
-Only a Rakazo task's owner can approve its plan. A T3 approval belongs to the thread that asked. Being assigned the issue grants neither.
+Only a Rakazo task's owner can approve its plan. A T3 approval belongs to the thread that asked. Being the author or assignee of the issue or pull request grants neither.
 
-An Ask's title also becomes the commit subject and part of the branch name when you accept. Keep private references out of its first line, and don't create an Ask only to record a link.
+The first line of an Ask becomes the task title. When you accept, the title also becomes the commit subject and part of the branch name. Keep private references out of that line, and don't create an Ask only to record a link.
 
 ## Ask Chief
 
