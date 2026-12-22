@@ -46,7 +46,7 @@ Use Rakazo bots for real bounded work. Use standard T3 with Devstack for indepen
 ### 2. Bring both forks up to date
 
 - **Problem and evidence.** Rakazo is based on v0.32.0 with v0.40.0 due. T3 is based on v0.1.16 with v0.1.17 due. The 22 December report found 53 conflicting files for Rakazo, 31 of them touched only by the fork's own backports, and 13 for T3, 11 of them translation catalogs.
-- **Scope and dependency.** Follow the `upstream-sync` skill. The two forks can go separately. T3's unpublished sign-in commits have [landed](https://github.com/gibbonmi/t3code/pull/13), which clears its blocker. Rakazo waits on the first two [open decisions](#open-decisions).
+- **Scope and dependency.** Follow the `upstream-sync` skill. The two forks can go separately. T3's unpublished sign-in commits have [landed](https://github.com/gibbonmi/t3code/pull/13), which clears its blocker. Publishing the [pstack command](https://github.com/gibbonmi/rakazo/pull/46) cleared Rakazo's unpushed commit, so Rakazo now waits only on the first [open decision](#open-decisions).
 - **Known trap.** Upstream's side chats migration redefines two `threads` constraints that the Projects migrations also changed. Git merges this cleanly, but the database would then reject new Projects tasks. The proposed fix is a fork migration that sorts last and allows both.
 - **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. Record active human time, because the upkeep limit in R6 cannot be judged without it.
 
@@ -60,10 +60,9 @@ Use Rakazo bots for real bounded work. Use standard T3 with Devstack for indepen
 
 These belong to the maintainer. Nothing here is approved yet.
 
-1. Publish or drop the unpushed Rakazo commit that adds a pstack command and enables a third-party plugin for everyone using that repository. It blocks the Rakazo sync.
-2. Approve the extra Rakazo migration described above.
-3. Choose when `projects/overview-at-scale` merges into Rakazo main. The branches have diverged, and each sync or backport has to account for both until they meet.
-4. Turn off the inherited Rakazo workflows that cannot pass on the fork, or leave them failing.
+1. Approve the extra Rakazo migration described above.
+2. Choose when `projects/overview-at-scale` merges into Rakazo main. The branches have diverged, and each sync or backport has to account for both until they meet.
+3. Turn off the inherited Rakazo workflows that cannot pass on the fork, or leave them failing.
 
 ## Decisions beyond the next three changes
 
