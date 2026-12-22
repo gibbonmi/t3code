@@ -549,7 +549,13 @@ function taskStatus(
   return hasAnswer ? "answered" : "new";
 }
 
-export type RakazoSelection = { spaceId?: string; projectId?: string; taskId?: string };
+export type RakazoSelection = {
+  spaceId?: string;
+  projectId?: string;
+  taskId?: string;
+  /** The task's last reply was lost. It stays chosen but unread until the page asks again. */
+  taskDropped?: boolean;
+};
 
 // Projects is an optional lab. A viewer can still have access to the bot roster.
 function projectsRefused(error: unknown): null {
@@ -557,10 +563,16 @@ function projectsRefused(error: unknown): null {
   throw error;
 }
 
+/** Rakazo's reply about one task had no readable status. It may have been a refusal. */
+// oxlint-disable-next-line effecttsgo/extends-native-error -- this reader is plain promises; TaskDropped is a local sentinel.
+class TaskDropped extends Error {}
+
 // A 5xx on a listed task leaves its project in place. Lost access, a stopped read and a failure
 // without a readable status still end the whole read, since they can mean more than this task.
 function taskUnavailable(error: unknown): null {
-  if (error instanceof ORPCError && error.status >= 500) return null;
+  if (!(error instanceof ORPCError))
+    throw new TaskDropped("Rakazo's reply about a task was lost", { cause: error });
+  if (error.status >= 500) return null;
   throw error;
 }
 
@@ -633,7 +645,7 @@ export async function readProject(
         (t) => t.projectId === project.id,
       )
     : [];
-  const selected = rows.find((t) => t.id === selection.taskId);
+  const selected = selection.taskDropped ? undefined : rows.find((t) => t.id === selection.taskId);
   const listed = {
     workspace: { id: navigation.current.id, name: navigation.current.name },
     workspaces: navigation.spaces,
@@ -1086,7 +1098,7 @@ export async function readAccount(client: Router, signal: AbortSignal) {
 }
 
 export type RakazoState =
-  | { kind: "loading" | "offline" | "denied" }
+  | { kind: "loading" | "offline" | "denied" | "dropped" }
   | { kind: "ready"; data: ProjectRead };
 
 /** Takes a task Rakazo couldn't read off the page, with everything that could act on it. */
@@ -1115,7 +1127,9 @@ export function watchProject(
   const failed = new AbortController();
   const signal = AbortSignal.any([stopped.signal, failed.signal]);
   function end(error: unknown) {
-    if (!stopped.signal.aborted) publish({ kind: accessDenied(error) ? "denied" : "offline" });
+    if (stopped.signal.aborted) return;
+    if (error instanceof TaskDropped) publish({ kind: "dropped" });
+    else publish({ kind: accessDenied(error) ? "denied" : "offline" });
   }
   async function fail(error: unknown) {
     if (signal.aborted) return;
