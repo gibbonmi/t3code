@@ -445,10 +445,18 @@ it("imports a repository only after one confirmation and keeps the other on offe
   // A second press while the first is in flight sends nothing.
   await screen.getByRole("button", { name: /Importing/ }).click({ force: true });
   rakazo.releaseCreate();
-  await expect.element(screen.getByRole("combobox", { name: "Project" })).toHaveFocus();
+  const project = screen.getByRole("combobox", { name: "Project" });
+  await expect.element(project).toHaveFocus();
   await expect.element(screen.getByText("1234567")).toBeVisible();
   await expect.element(importRakazo).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Import… t3code" })).toBeVisible();
+
+  // A page that comes back must not repeat that focus. The next letter would switch the project.
+  window.dispatchEvent(new Event("offline"));
+  await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
+  window.dispatchEvent(new Event("online"));
+  await expect.element(project).toMatchTextContent("rakazo");
+  await expect.element(project).not.toHaveFocus();
   expect(rakazo.creates).toEqual(["home"]);
 });
 
