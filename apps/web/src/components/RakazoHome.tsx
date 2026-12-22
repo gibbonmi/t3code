@@ -624,9 +624,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const receive = useEffectEvent(
     (next: RakazoState, chosen: RakazoSelection, entered: RakazoVisit | null) => {
       if (next.kind === "denied") {
-        // Membership of a chosen workspace can end while the session lives on.
+        // Rakazo can refuse a task it lists and still allow its project. Membership of a chosen
+        // workspace can also end while the session lives on.
         if (chosen.spaceId !== undefined) {
-          openAt({});
+          const { taskId, ...project } = chosen;
+          openAt(taskId === undefined ? {} : project);
           return;
         }
         // A desktop session shows its end only here. A browser's account has just named itself.

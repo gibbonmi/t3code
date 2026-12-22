@@ -86,6 +86,8 @@ type ServedTask = {
   version: number;
   botModel: { provider: string; modelId: string };
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
+  /** Rakazo lists it and refuses to open it. */
+  refused?: boolean;
 };
 
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
@@ -306,6 +308,11 @@ function serveRakazo({
         });
       case "/rpc/devWorkspace/tasks/get": {
         const opened = findTask(sent.taskId);
+        if (opened?.refused)
+          return Response.json(
+            { json: { defined: false, code: "FORBIDDEN", status: 403, message: "Forbidden" } },
+            { status: 403 },
+          );
         return Response.json({ json: opened && taskDetail(opened) });
       }
       case "/rpc/devWorkspace/tasks/create":
@@ -875,6 +882,48 @@ it("keeps the project it opened by default, and opens no other once that one is 
   window.dispatchEvent(new Event("focus"));
   await expect.element(prompt).toHaveValue("Only for rakazo");
   expect(rakazo.writes).toEqual([]);
+});
+
+it("keeps the open project, its draft and the ask's retry when Rakazo refuses a listed task", async () => {
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    connections: [t3CodeConnection],
+    savedTasks: [
+      {
+        id: "refused",
+        title: "Format byte counts",
+        projectId: "home-t3code",
+        botId: "home-chief",
+        phase: "new",
+        version: 1,
+        botModel: { provider: "openai-compatible", modelId: opus },
+        model: { provider: null, modelId: null, thinkingLevel: null },
+        refused: true,
+      },
+    ],
+  });
+  rakazo.projects.push({ id: "home-t3code", spaceId: "home", repositoryKey: "t3code" });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const project = screen.getByRole("combobox", { name: "Project" });
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  await project.click();
+  await page.getByRole("option", { name: "t3code" }).click();
+  await expect.element(project).toMatchTextContent("t3code");
+  await prompt.fill("Fix the clock");
+  await screen.getByRole("button", { name: "Ask Chief" }).click();
+  await expect.poll(() => rakazo.writes).toHaveLength(1);
+  await screen.getByRole("button", { name: /^Format byte counts/ }).click();
+
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent("A retry won't add a second task.");
+  await expect.element(project).toMatchTextContent("t3code");
+  await expect.element(prompt).toHaveValue("Fix the clock");
+  rakazo.releaseTask();
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(screen.getByRole("heading", { name: "Fix the clock" })).toBeVisible();
+  expect(rakazo.writes).toHaveLength(2);
+  expect(rakazo.writes[1]).toEqual(rakazo.writes[0]);
 });
 
 it.each([

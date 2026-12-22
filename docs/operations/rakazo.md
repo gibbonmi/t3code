@@ -95,6 +95,8 @@ The picker shows a model's effort levels only when the **T3 Code** connection ha
 
 The panel stays on the open project when T3 regains focus, reconnects or refreshes, even if Rakazo now lists another project first. The same account returns to that project after leaving the panel. If the project is archived, the panel opens no other in its place. Another account starts on its own default project.
 
+If Rakazo refuses to open a listed task, the panel returns to that task's project. If the account loses access to Projects in that workspace, the panel shows a message there. If the account loses access to the workspace itself, the panel opens the account's default workspace.
+
 If Rakazo runs a different model than the one picked, a warning says so.
 
 ### Change the model of a task's next turn
