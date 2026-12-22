@@ -47,7 +47,7 @@ import { cn, randomUUID } from "../lib/utils";
 import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
-import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
+import { forgetVisit, keepPlace, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -496,6 +496,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setSwitching(null);
     setBroken(null);
   }
+  /** Opens a choice inside the project on screen, kept at once so leaving early can't undo it. */
+  function selectHere(next: RakazoSelection) {
+    keepPlace(visit, next);
+    select(next);
+  }
   /** Opens a selection with nothing on screen left from the last one. */
   function openAt(next: RakazoSelection) {
     dropPending();
@@ -727,9 +732,9 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       return bound;
     });
     setVisit(next);
-    if (next === current || (!current && !next.project)) return next;
-    // An account that comes back opens the project it left. Another one starts on its own default.
-    openAt({ ...next.project });
+    if (next === current || (!current && !next.place)) return next;
+    // An account that comes back opens what it left. Another one starts on its own default.
+    openAt({ ...next.place });
     return null;
   });
   const receive = useEffectEvent(
@@ -741,12 +746,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         return;
       }
       if (next.kind === "offline") opened.current = { selection: opened.current.selection };
+      const { taskId, ...taskProject } = chosen;
       if (next.kind === "denied") {
         // Rakazo can refuse a task it lists and still allow its project. Membership of a chosen
         // workspace can also end while the session lives on.
         if (chosen.spaceId !== undefined) {
-          const { taskId, ...project } = chosen;
-          openAt(taskId === undefined ? {} : project);
+          if (taskId !== undefined) keepPlace(entered, taskProject);
+          openAt(taskId === undefined ? {} : taskProject);
           return;
         }
         // A desktop session shows its end only here. A browser's account has just named itself.
@@ -764,7 +770,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       if (next.kind === "ready" && next.data.project) {
         const project = { spaceId: next.data.workspace.id, projectId: next.data.project.id };
         opened.current = { ...opened.current, selection: { ...chosen, ...project } };
-        if (entered) entered.project = project;
         const { task, evidence } = next.data;
         if (
           accepting &&
@@ -776,6 +781,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           setAccepting(null);
         }
       }
+      // Another project or workspace is kept only once loaded, so a dead one can't lock the page.
+      if (next.kind === "ready") keepPlace(entered, opened.current.selection);
+      const neverLoaded =
+        state.kind === "loading" || (state.kind === "ready" && state.data.requestedId !== taskId);
+      // Nor will a task that fails before it loads. The next return opens its project.
+      if (next.kind === "offline" && taskId !== undefined && neverLoaded)
+        keepPlace(entered, taskProject);
       setState(next);
     },
   );
@@ -1089,7 +1101,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 t3Models={t3Models}
                 onCreated={(taskId) => {
                   setQuery("");
-                  select({ spaceId: data.workspace.id, projectId: project.id, taskId });
+                  selectHere({ spaceId: data.workspace.id, projectId: project.id, taskId });
                 }}
                 onDenied={retry}
                 onUnavailable={retry}
@@ -1245,7 +1257,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                               type="button"
                               aria-pressed={selection.taskId === row.id}
                               onClick={() =>
-                                select({
+                                selectHere({
                                   spaceId: data.workspace.id,
                                   projectId: project.id,
                                   taskId: row.id,
@@ -1287,7 +1299,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                         size="sm"
                         variant="outline"
                         onClick={() =>
-                          select({ spaceId: data.workspace.id, projectId: project.id })
+                          selectHere({ spaceId: data.workspace.id, projectId: project.id })
                         }
                       >
                         <T>Overview</T>
