@@ -13,6 +13,7 @@ import {
   readProject as readRakazoProject,
   savesPick,
   setTaskModel,
+  showList,
   t3CodeModels,
   taskGroup,
   taskReply,
@@ -1085,8 +1086,11 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   const reread = Promise.withResolvers<void>();
   const restored = Promise.withResolvers<void>();
   const settled = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  const moved = Promise.withResolvers<void>();
+  const current: Fields = { ...known };
   let taskReads = 0;
-  const served = read(answerChat, known, known, async () => {
+  const served = read(answerChat, current, current, async () => {
     taskReads += 1;
     if (taskReads === 2) {
       await signalled.promise;
@@ -1095,6 +1099,10 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     if (taskReads === 3) {
       reread.resolve();
       await restored.promise;
+    }
+    if (taskReads === 4) {
+      held.resolve();
+      await new Promise<never>(() => {});
     }
     return null;
   });
@@ -1105,6 +1113,11 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     yield { type: "projects" };
     // The watch has acted on that signal once it asks for the next one.
     signalled.resolve();
+    await settled.promise;
+    yield { type: "runs" };
+    await held.promise;
+    current.phase = "working";
+    yield { type: "runs" };
     await new Promise<never>(() => {});
   }
   const { me, spaces, devWorkspace, threads, models } = served.client;
@@ -1120,6 +1133,11 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     (taskId) => {
       shown = withdrawTask(shown, taskId);
     },
+    (list) => {
+      if (list.tasks[0]?.phase !== "working") return;
+      shown = showList(shown, list);
+      moved.resolve();
+    },
   );
   await reread.promise;
   // Only the task goes. The new name came from the read the signal outdated.
@@ -1129,11 +1147,22 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   });
   restored.resolve();
   await settled.promise;
-  stop();
   expect(shown).toMatchObject({
     data: { project: { name: "Renamed" }, task: { id: "task" }, evidence: { kind: "empty" } },
   });
   expect(taskReads).toBe(3);
+
+  // The task moves on while a read of it hangs. The list says so, and the task stays as it was read.
+  await moved.promise;
+  stop();
+  expect(shown).toMatchObject({
+    data: {
+      tasks: [{ status: "working" }],
+      task: { status: "answered" },
+      reply: { text: "It drifts." },
+      outdated: true,
+    },
+  });
 
   const cases: Array<[string, unknown, Fields, Fields | null, string]> = [
     ["unselected", chat, known, null, "answered"],

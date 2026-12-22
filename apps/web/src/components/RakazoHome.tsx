@@ -9,6 +9,7 @@ import {
   sameModel,
   savesPick,
   setTaskModel,
+  showList,
   t3CodeModels,
   taskGroup,
   watchProject,
@@ -37,6 +38,7 @@ import {
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { type DesktopSession, rakazoSessions } from "../connection/rakazoSession";
 import { isElectron, rakazoDesktopUrl } from "../env";
+import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { cn, randomUUID } from "../lib/utils";
 import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
@@ -111,6 +113,8 @@ function WriteAction({
   failure,
   offered,
   writing,
+  outdated = false,
+  repeatable = true,
   idle,
   busy,
   onPress,
@@ -119,10 +123,15 @@ function WriteAction({
   failure?: ReactNode;
   offered: boolean;
   writing: boolean;
+  /** This was offered for something that has changed. Only a lost write may still be repeated. */
+  outdated?: boolean;
+  /** False once work went on without the lost write. */
+  repeatable?: boolean;
   idle: ReactNode;
   busy: ReactNode;
   onPress: () => void;
 }) {
+  const waiting = writing || (outdated && !(status?.kind === "failed" && repeatable));
   return (
     <>
       {status && status.kind !== "sending" && (
@@ -146,9 +155,9 @@ function WriteAction({
         <div className="flex justify-end">
           <Button
             size="sm"
-            aria-disabled={writing || undefined}
+            aria-disabled={waiting || undefined}
             onClick={() => {
-              if (!writing) onPress();
+              if (!waiting) onPress();
             }}
           >
             {status?.kind === "sending" ? (
@@ -753,13 +762,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       },
       (next) => receive(next, selection, entered),
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
-      // A page that already has an answer for a task keeps it until this whole read arrives.
-      (data) =>
-        setState((shown) =>
-          shown.kind === "ready" && shown.data.requestedId !== undefined
-            ? shown
-            : { kind: "ready", data },
-        ),
+      (list) => setState((shown) => showList(shown, list)),
     );
     const refocus = () => select({ ...opened.current });
     // A project read can start after "offline" and set the flag again, so this clears it too.
@@ -793,6 +796,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const hidden = tasks.filter(
     (row) => taskGroup(row.status) === "attention" && !matches.includes(row),
   ).length;
+  // An agent changes the task with every file it saves. Most reads are over before this shows.
+  const updating = useDelayedStatus(
+    selection.taskId ?? "",
+    data?.outdated && task?.id === selection.taskId ? "outdated" : null,
+    1_000,
+  );
+  // The list is newer than an outdated task.
+  const running = tasks.some((row) => row.id === task?.id && RUN_STATUSES.has(row.status));
   const activeReview = review && review.spaceId === data?.workspace.id ? review : null;
   // An import is settled once its repository isn't offered as it was. A kept retry would restore a
   // project that someone archived in the meantime.
@@ -1244,6 +1255,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                       >
                         <T>Overview</T>
                       </Button>
+                      {updating && (
+                        <span className="text-muted-foreground text-sm">
+                          <T>Updating…</T>
+                        </span>
+                      )}
                       {selection.taskId === task?.id && (
                         <a
                           className="inline-flex items-center gap-1 text-sm underline"
@@ -1335,9 +1351,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                   offer={taskOffer}
                                   botName={task.bot.name}
                                   value={nextModel}
-                                  disabled={
-                                    RUN_STATUSES.has(task.status) || (writing && !switchSending)
-                                  }
+                                  disabled={running || (writing && !switchSending)}
                                   size="xs"
                                   popupAlign="end"
                                   popupSide="top"
@@ -1359,10 +1373,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                           <WriteAction
                             status={switchFailure.status}
                             failure={gt`Rakazo didn't answer. The next turn may not run on ${{ model: modelName(t3Models, switchFailure.pick) }}.`}
-                            offered={
-                              switchFailure.status.kind === "failed" &&
-                              !RUN_STATUSES.has(task.status)
-                            }
+                            offered={switchFailure.status.kind === "failed" && !running}
                             writing={writing}
                             idle={null}
                             busy={null}
@@ -1438,6 +1449,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                               status={heldApproval?.status}
                               offered={approval !== null}
                               writing={writing}
+                              outdated={data.outdated}
+                              repeatable={!data.wentOn}
                               idle={
                                 <>
                                   <CheckIcon />
@@ -1551,6 +1564,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                           status={heldAccept?.status}
                           offered={acceptTarget !== null}
                           writing={writing}
+                          outdated={data.outdated}
                           idle={
                             <>
                               <GitBranchIcon />

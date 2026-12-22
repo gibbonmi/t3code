@@ -103,7 +103,7 @@ type ServedTask = {
    * Rakazo lists it and answers this when it is opened. Null leaves that read unanswered, and "cut"
    * loses its reply after the headers.
    */
-  failure?: { code: string; status: number; message: string } | "cut" | null;
+  failure?: { code: string; status: number; message: string } | "cut" | null | undefined;
   /** The change under review, once it isn't the first. */
   change?: { id: string; sequence: number };
 };
@@ -589,7 +589,8 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
 
   const refresh = screen.getByRole("button", { name: "Refresh" });
   const tryAgain = screen.getByRole("button", { name: "Try again" });
-  const stopped = screen.getByText("Stopped").first();
+  // The list can say it before the task does, and only the task decides about a retry.
+  const stopped = screen.getByText("Stopped").nth(1);
   rakazo.approvals.lose = true;
   await screen.getByRole("button", { name: "Approve plan v1" }).click();
   await expect.element(tryAgain).toBeVisible();
@@ -600,10 +601,15 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   await tryAgain.click();
   await expect.poll(() => rakazo.writes).toHaveLength(3);
   await expect.element(tryAgain).toBeVisible();
-  // Rakazo would save a second go-ahead as the answer to the bot's question.
-  rakazo.moveTask({ phase: "asking", promptedAgain: true });
+  // Rakazo would save a second go-ahead as the answer to the bot's question. The list alone has to
+  // stop it while the task can't be read.
+  rakazo.moveTask({ phase: "asking", promptedAgain: true, failure: null });
   await refresh.click();
   await expect.element(screen.getByText("Waiting for input").first()).toBeVisible();
+  await expect.element(tryAgain).toHaveAttribute("aria-disabled", "true");
+  await tryAgain.click({ force: true });
+  rakazo.moveTask({ failure: undefined });
+  await refresh.click();
   await expect.element(tryAgain).not.toBeInTheDocument();
   // That run ended, and the approval it overtook stays gone.
   rakazo.moveTask({ phase: "stopped" });
