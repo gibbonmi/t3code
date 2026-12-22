@@ -365,8 +365,8 @@ function recovering(detail: Detail) {
 }
 
 /**
- * The grants a draft plan still needs and the one message that resumes the bot, keyed as Rakazo's
- * own client keys them, so approving here or in Rakazo replays rather than grants twice.
+ * The grants a draft plan still needs and the one message that resumes the bot. Every key comes
+ * from the plan, so a repeat replays. Rakazo's own client makes the same grant keys.
  */
 function planApproval(detail: Detail, plan: Plan) {
   if (detail.phase !== "plan_ready" || plan.status !== "draft" || recovering(detail)) return null;
@@ -397,7 +397,10 @@ function planApproval(detail: Detail, plan: Plan) {
     continueNonce: `continue:${keyOf("workspace.write")}`,
   };
 }
-export type PlanApproval = NonNullable<ReturnType<typeof planApproval>>;
+/** `promptSeq` is where the chat stood when the plan was offered. It is never sent. */
+export type PlanApproval = NonNullable<ReturnType<typeof planApproval>> & {
+  promptSeq: number | null;
+};
 
 /** What the task's next turn runs on, and the task's own choice; without one it follows its bot. */
 function nextTurnModel(detail: Detail) {
@@ -456,6 +459,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         approval: planApproval(detail, plan),
         interruptionReason,
         hasAnswer,
+        threadId: detail.threadId,
         nextTurn,
       } as const;
     return {
@@ -501,14 +505,10 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
   } as const;
 }
 
-/**
- * The bot's latest words in a task's own chat. They answer the task only while no run is open or
- * failed and nothing came after them. Null for a chat of another workspace, task or bot.
- */
-export function taskReply(
-  expected: { spaceId: string; threadId: string; botId: string },
-  thread: unknown,
-) {
+type ChatOwner = { spaceId: string; threadId: string; botId: string };
+
+/** Null for a chat that can't be read or belongs to another workspace, task or bot. */
+function taskChat(expected: ChatOwner, thread: unknown) {
   if (
     !isThread(thread) ||
     thread.spaceId !== expected.spaceId ||
@@ -516,6 +516,37 @@ export function taskReply(
     thread.botId !== expected.botId
   )
     return null;
+  return thread;
+}
+
+/**
+ * Adds what the chat shows about a plan, since the two are read apart. An open run holds the
+ * approval back. `promptSeq` places the person's newest message. It is null while a run is open or
+ * when the chat can't say. Nothing else of the chat is kept.
+ */
+function planInChat(
+  { spaceId, botId }: Omit<ChatOwner, "threadId">,
+  evidence: ReturnType<typeof currentEvidence>,
+  thread: unknown,
+) {
+  if (evidence.kind !== "plan") return evidence;
+  const chat = taskChat({ spaceId, threadId: evidence.threadId, botId }, thread);
+  const openRuns = chat?.activeRuns?.length;
+  const prompts = chat?.messages.filter((message) => message.role === "user") ?? [];
+  const promptSeq =
+    openRuns === 0 && prompts.length > 0 ? Math.max(...prompts.map(({ seq }) => seq)) : null;
+  const approval: PlanApproval | null =
+    evidence.approval && !openRuns ? { ...evidence.approval, promptSeq } : null;
+  return { ...evidence, approval, promptSeq };
+}
+
+/**
+ * The bot's latest words in a task's own chat. They answer the task only while no run is open or
+ * failed and nothing came after them. Null for a chat of another workspace, task or bot.
+ */
+export function taskReply(expected: ChatOwner, read: unknown) {
+  const thread = taskChat(expected, read);
+  if (!thread) return null;
   const messages = [...thread.messages].sort((left, right) => left.seq - right.seq);
   const textOf = (message: (typeof messages)[number]) =>
     message.blocks
@@ -667,7 +698,7 @@ export async function readProject(
       // Naming the task here would call it unavailable before Rakazo has answered.
       requestedId: undefined,
     });
-  const [evidence, thread] = selected
+  const [opened, thread] = selected
     ? await Promise.all([
         api.tasks.get({ taskId: selected.id }, options).then(
           (detail) => currentEvidence(selected, detail),
@@ -681,6 +712,10 @@ export async function readProject(
         client.threads.get({ devTaskId: selected.id }, options).catch(() => null),
       ])
     : [null, null];
+  const evidence =
+    selected && opened
+      ? planInChat({ spaceId: selection.spaceId, botId: selected.bot.id }, opened, thread)
+      : null;
   const reply =
     selected && evidence?.kind === "empty"
       ? taskReply(
@@ -1008,7 +1043,7 @@ export async function setTaskModel(
   } as const;
 }
 
-/** Grants the plan exactly as reviewed, then resumes the bot once. A retry replays both keys. */
+/** Grants the plan exactly as reviewed, then resumes the bot. A retry repeats every key. */
 export async function approvePlan(
   client: Router,
   spaceId: string,

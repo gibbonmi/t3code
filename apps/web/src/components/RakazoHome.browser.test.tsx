@@ -84,6 +84,9 @@ type ServedTask = {
   botId: string;
   phase: string;
   hasAnswer?: boolean;
+  planVersion?: number;
+  /** The person wrote in the task's chat again. */
+  promptedAgain?: boolean;
   version: number;
   botModel: { provider: string; modelId: string };
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
@@ -97,8 +100,12 @@ type ServedTask = {
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
 function taskDetail(task: ServedTask) {
   const accepted = task.phase === "accepted";
+  const planVersion = task.planVersion ?? 1;
   const candidate =
-    task.phase === "plan_ready" || task.phase === "new"
+    task.phase === "plan_ready" ||
+    task.phase === "new" ||
+    task.phase === "asking" ||
+    task.phase === "stopped"
       ? null
       : {
           id: "change",
@@ -121,7 +128,7 @@ function taskDetail(task: ServedTask) {
     hasAnswer: task.hasAnswer,
     workspaceGeneration: 1,
     activeCandidateId: candidate?.id ?? null,
-    activePlanVersion: 1,
+    activePlanVersion: planVersion,
     threadId: "thread",
     interruptionReason: null,
     version: task.version,
@@ -140,7 +147,7 @@ function taskDetail(task: ServedTask) {
         : [
             {
               taskId: task.id,
-              version: 1,
+              version: planVersion,
               workspaceGeneration: 1,
               status: task.phase === "plan_ready" ? "draft" : "approved",
               summary: "Round the clock to minutes",
@@ -197,6 +204,7 @@ function serveRakazo({
   const createReply = Promise.withResolvers<void>();
   const taskReply = Promise.withResolvers<void>();
   const updates = { hold: null as Promise<void> | null, lose: false };
+  const approvals = { lose: false };
   // How each ask ends once Rakazo has saved its task.
   const asks = {
     end: "created" as "created" | "lost" | { code: string; status: number; message: string },
@@ -369,6 +377,7 @@ function serveRakazo({
         }
         return Response.json({ json: task && taskDetail(task) });
       case "/rpc/devWorkspace/plans/approve":
+        if (approvals.lose) throw new TypeError("Failed to fetch");
         return Response.json({ json: {} });
       case "/rpc/threads/get": {
         const chatTask = findTask(sent.devTaskId);
@@ -389,6 +398,9 @@ function serveRakazo({
                   { kind: "text", text: "It rounds in <b>src/time.mjs</b>." },
                 ],
               },
+              ...(chatTask.promptedAgain
+                ? [{ seq: 3, role: "user", blocks: [{ kind: "text", text: "Carry on." }] }]
+                : []),
             ],
             run: null,
             activeRuns: [],
@@ -418,6 +430,11 @@ function serveRakazo({
     chatReads,
     asks,
     updates,
+    approvals,
+    /** What happened to the asked task in Rakazo, for the page to find on its next read. */
+    moveTask: (change: Partial<ServedTask>) => {
+      if (task) Object.assign(task, change);
+    },
     releaseCreate: () => createReply.resolve(),
     releaseTask: () => taskReply.resolve(),
   };
@@ -501,7 +518,33 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   await expect.element(prompt).toHaveValue("");
   await expect.element(screen.getByText("src/time.mjs")).toBeVisible();
 
+  const refresh = screen.getByRole("button", { name: "Refresh" });
+  const tryAgain = screen.getByRole("button", { name: "Try again" });
+  const stopped = screen.getByText("Stopped").first();
+  rakazo.approvals.lose = true;
   await screen.getByRole("button", { name: "Approve plan v1" }).click();
+  await expect.element(tryAgain).toBeVisible();
+  // The grant landed and nothing followed it, so the same approval is still needed.
+  rakazo.moveTask({ phase: "stopped" });
+  await refresh.click();
+  await expect.element(stopped).toBeVisible();
+  await tryAgain.click();
+  await expect.poll(() => rakazo.writes).toHaveLength(3);
+  await expect.element(tryAgain).toBeVisible();
+  // Rakazo would save a second go-ahead as the answer to the bot's question.
+  rakazo.moveTask({ phase: "asking", promptedAgain: true });
+  await refresh.click();
+  await expect.element(screen.getByText("Waiting for input").first()).toBeVisible();
+  await expect.element(tryAgain).not.toBeInTheDocument();
+  // That run ended, and the approval it overtook stays gone.
+  rakazo.moveTask({ phase: "stopped" });
+  await refresh.click();
+  await expect.element(stopped).toBeVisible();
+  await expect.element(tryAgain).not.toBeInTheDocument();
+  rakazo.moveTask({ phase: "plan_ready", planVersion: 2 });
+  await refresh.click();
+  rakazo.approvals.lose = false;
+  await screen.getByRole("button", { name: "Approve plan v2" }).click();
   await expect.element(screen.getByText("Remote CI unavailable")).toBeVisible();
   await expect.element(screen.getByText("1 passed")).toBeVisible();
   await screen.getByRole("button", { name: "Accept on new branch" }).click();
@@ -513,9 +556,12 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   expect(rakazo.writes.map(({ path, spaceId }) => [path, spaceId])).toEqual([
     ["/rpc/devWorkspace/tasks/create", "home"],
     ["/rpc/devWorkspace/plans/approve", "home"],
+    ["/rpc/devWorkspace/plans/approve", "home"],
+    ["/rpc/devWorkspace/plans/approve", "home"],
     ["/rpc/threads/send", "home"],
     ["/rpc/devWorkspace/candidates/accept", "home"],
   ]);
+  expect(rakazo.writes[2]).toEqual(rakazo.writes[1]);
   expect(rakazo.writes[0]?.input).toMatchObject({
     projectId: "home-rakazo",
     botId: "home-chief",
