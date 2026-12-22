@@ -47,7 +47,7 @@ Use Rakazo bots for real bounded work, and check that each task [loaded `poteto-
 ### 2. Run the merged builds
 
 - **Done on 22 December.** The engineer's local Rakazo was 67 commits behind. It now runs Rakazo main, after a backup and with no database change. The Projects rail search and grouping are [merged](https://github.com/gibbonmi/rakazo/pull/51).
-- **Still open.** The saved Projects still start new tasks from pinned commits on the old overview branch. The clones the bots use must fetch main, and each project's base must then change to `main`. Existing tasks keep their own base. The local T3 launcher starts only from `rakazo/desktop-0.1.16`.
+- **Still open.** New Rakazo tasks now start from Rakazo main, but from a pinned commit that does not follow later merges. Nothing in the app moves it, so it needs a manual step after each update. The `t3code` project is still pinned to an older commit of `rakazo/desktop-0.1.16`. Existing tasks keep their own base. The local T3 launcher starts only from `rakazo/desktop-0.1.16`.
 - **Scope and dependency.** Update the T3 build to the published branch. T3's Rakazo page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work.
 - **Proof and recovery.** Repeat the [two-task case](rakazo/engineering-baseline.md#r1-reproduction) against the running pair, then one real Ask, approval and acceptance, and a desktop restart while signed in. Restore the previous checkout and its backup together. Never point the old build at a migrated database.
 
