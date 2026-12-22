@@ -33,6 +33,8 @@ New to T3 Code? Start with the **[User Guide & Index](./user/README.md)** for ho
 
 ## Working on T3 Code
 
+The [Rakazo integration roadmap](./rakazo-roadmap.md) covers work across both forks.
+
 Start with the [development runbook](./operations/00_development.md),
 [contribution policy](../CONTRIBUTING.md), and [trademark policy](../TRADEMARK.md).
 
