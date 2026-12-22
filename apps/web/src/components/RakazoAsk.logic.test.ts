@@ -1,4 +1,4 @@
-import { type ModelChoice, t3CodeModels } from "@t3tools/client-runtime/rakazo";
+import { type AskRequest, type ModelChoice, t3CodeModels } from "@t3tools/client-runtime/rakazo";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -7,7 +7,15 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { expect, it } from "vite-plus/test";
-import { effortModel, liveT3Models, modelName, offeredCatalog } from "./RakazoAsk.logic";
+import {
+  effortModel,
+  liveT3Models,
+  modelName,
+  offeredCatalog,
+  replayOf,
+  sentModel,
+  settleAsk,
+} from "./RakazoAsk.logic";
 
 function provider(
   instanceId: string,
@@ -204,4 +212,31 @@ it("lists only what Rakazo offers, with the model's own effort words cut to the 
   expect(named(opus.modelId, "xhigh")).toBe("Claude Opus 5.5 · Claude · Extra High");
   expect(named("claudeAgent/retired")).toBe("retired · Claude");
   expect(named("gone/model")).toBe("gone/model");
+});
+
+it("replays a key only for the same ask, and calls it unanswered only when no reply came", () => {
+  const ask = (modelId: string): AskRequest => ({
+    spaceId: "home",
+    projectId: "rakazo",
+    botId: "chief",
+    prompt: "Fix the clock",
+    model: { provider: "openai-compatible", modelId, thinkingLevel: "high", followBot: false },
+  });
+  const onOpus = { request: ask("claudeAgent/opus"), clientNonce: "t3:opus" };
+  const onGpt = { request: ask("codex/gpt"), clientNonce: "t3:gpt" };
+  const lost = settleAsk([], onOpus, "failed");
+  expect(replayOf(lost, ask("claudeAgent/opus"))).toEqual({ ...onOpus, answered: false });
+  // Chief's default can change meanwhile. The person's words still go out on the model they sent.
+  expect(sentModel(lost, "chief", "Fix the clock")).toEqual(onOpus.request.model);
+  expect(sentModel(lost, "chief", "Fix the clock now")).toBeNull();
+  expect(sentModel(lost, "builder", "Fix the clock")).toBeNull();
+
+  // Trying another model doesn't forget the first ask, which may have saved a task.
+  expect(replayOf(lost, onGpt.request)).toBeNull();
+  const refused = settleAsk(lost, onGpt, "refused");
+  expect(replayOf(refused, onGpt.request)).toEqual({ ...onGpt, answered: true });
+  expect(replayOf(refused, onOpus.request)).toEqual({ ...onOpus, answered: false });
+  expect(settleAsk(refused, onGpt, "unavailable")).toEqual(refused);
+  expect(replayOf(settleAsk(refused, onGpt, "failed"), onGpt.request)?.answered).toBe(false);
+  expect(settleAsk(refused, onOpus, "created")).toEqual([{ ...onGpt, answered: true }]);
 });

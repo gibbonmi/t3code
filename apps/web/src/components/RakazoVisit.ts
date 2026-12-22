@@ -5,7 +5,8 @@ export type SavedAsk = {
   text?: string;
   bot?: { id: string; name: string };
   models?: Readonly<Record<string, TaskModel>>;
-  unanswered?: { request: AskRequest; clientNonce: string } | undefined;
+  /** Asks no created task has settled. Each may have saved one, so the same ask replays its key. */
+  unsettled?: ReadonlyArray<{ request: AskRequest; clientNonce: string; answered: boolean }>;
 };
 
 /** One account's use of one Rakazo, in memory only. Its client acts as that account or not at all. */

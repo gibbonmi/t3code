@@ -1,8 +1,11 @@
 import {
+  type askBot,
+  type AskRequest,
   COMPATIBLE_PROVIDER,
   EFFORTS,
   type LiveT3,
   type ModelChoice,
+  sameModel,
   t3ModelId,
   type TaskModel,
 } from "@t3tools/client-runtime/rakazo";
@@ -26,6 +29,7 @@ import {
   type ProviderInstanceEntry,
 } from "../providerInstances";
 import { getProviderModelCapabilities } from "../providerModels";
+import type { SavedAsk } from "./RakazoVisit";
 
 type T3Model = LiveT3["models"][number] & {
   instanceId: ProviderInstanceId;
@@ -159,4 +163,41 @@ export function modelName(catalog: T3Catalog, model: TaskModel) {
   const slug = model.modelId.slice(entry.instanceId.length + 1);
   const name = entry.models.find((item) => item.slug === slug)?.name ?? slug;
   return `${name} · ${entry.displayName}`;
+}
+
+type UnsettledAsk = NonNullable<SavedAsk["unsettled"]>[number];
+
+/** The unsettled ask this request repeats exactly. Any change to an ask makes another one. */
+export function replayOf(unsettled: ReadonlyArray<UnsettledAsk>, request: AskRequest) {
+  return (
+    unsettled.find(
+      ({ request: sent }) =>
+        sent.spaceId === request.spaceId &&
+        sent.projectId === request.projectId &&
+        sent.botId === request.botId &&
+        sent.prompt === request.prompt &&
+        sameModel(sent.model, request.model) &&
+        sent.model.thinkingLevel === request.model.thinkingLevel,
+    ) ?? null
+  );
+}
+
+/** The model these words last went to this bot on, which a new default must not replace. */
+export function sentModel(unsettled: ReadonlyArray<UnsettledAsk>, botId: string, prompt: string) {
+  const sent = unsettled.findLast(
+    ({ request }) => request.botId === botId && request.prompt === prompt,
+  );
+  return sent?.request.model ?? null;
+}
+
+/** What stays unsettled after an ask. A refusal can follow a saved task, so it keeps the key. */
+export function settleAsk(
+  unsettled: ReadonlyArray<UnsettledAsk>,
+  ask: Pick<UnsettledAsk, "request" | "clientNonce">,
+  outcome: Awaited<ReturnType<typeof askBot>>["kind"] | "failed",
+) {
+  // Rakazo dropped the model, so nothing was sent.
+  if (outcome === "unavailable") return unsettled;
+  const others = unsettled.filter(({ clientNonce }) => clientNonce !== ask.clientNonce);
+  return outcome === "created" ? others : [...others, { ...ask, answered: outcome !== "failed" }];
 }

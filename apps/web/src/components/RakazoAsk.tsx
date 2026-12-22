@@ -1,6 +1,5 @@
 import {
   askBot,
-  sameModel,
   t3CodeModels,
   T3_CODE_CONNECTION,
   type AskRequest,
@@ -13,7 +12,14 @@ import { useEffect, useRef, useState } from "react";
 import { usePrimarySettings } from "../hooks/useSettings";
 import { randomUUID } from "../lib/utils";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
-import { liveT3Models, modelName, type T3Catalog } from "./RakazoAsk.logic";
+import {
+  liveT3Models,
+  modelName,
+  replayOf,
+  sentModel,
+  settleAsk,
+  type T3Catalog,
+} from "./RakazoAsk.logic";
 import { offeredModel, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import type { RakazoVisit, SavedAsk } from "./RakazoVisit";
 import { Button } from "./ui/button";
@@ -22,17 +28,6 @@ import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
 
 type Bot = ReturnType<typeof workspaceBots>[number];
-
-function sameRequest(left: AskRequest, right: AskRequest) {
-  return (
-    left.spaceId === right.spaceId &&
-    left.projectId === right.projectId &&
-    left.botId === right.botId &&
-    left.prompt === right.prompt &&
-    sameModel(left.model, right.model) &&
-    left.model.thinkingLevel === right.model.thinkingLevel
-  );
-}
 
 /** The models this T3's own providers can run now. */
 export function useLiveT3Models() {
@@ -80,6 +75,9 @@ export function RakazoAsk({
     setSaved(next);
   }
   const text = saved.text ?? "";
+  // Rakazo trims the prompt too, so a stray newline doesn't make another ask.
+  const prompt = text.trim();
+  const unsettled = saved.unsettled ?? [];
   const [status, setStatus] = useState<
     { kind: "idle" | "sending" } | { kind: "rejected"; message: string }
   >({ kind: "idle" });
@@ -87,6 +85,10 @@ export function RakazoAsk({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a request for a project the person left must not land in the one they opened
   useEffect(() => () => sending.current?.abort(), []);
   const warnOfSubstitute = useSubstituteWarning(t3Models);
+  function edit(change: SavedAsk) {
+    save(change);
+    if (status.kind === "rejected") setStatus({ kind: "idle" });
+  }
 
   const recipient = saved.bot ?? bots.find((item) => item.name === "Chief") ?? bots[0];
   if (!recipient)
@@ -100,15 +102,19 @@ export function RakazoAsk({
   const offer = t3CodeModels(connections, t3Models, bot?.model ?? null);
   const { connected, models, notRunning, shared } = offer;
   // Each bot starts on its own model. One Rakazo can't run now stays named, never swapped.
-  const wanted = saved.models?.[recipient.id] ?? bot?.model ?? null;
+  const wanted =
+    saved.models?.[recipient.id] ??
+    sentModel(unsettled, recipient.id, prompt) ??
+    bot?.model ??
+    null;
   const choice = offeredModel(offer, wanted);
   const request: AskRequest | null =
-    bot && choice && text.trim()
+    bot && choice && prompt
       ? {
           spaceId: workspace.id,
           projectId: project.id,
           botId: bot.id,
-          prompt: text,
+          prompt,
           model: {
             provider: choice.provider,
             modelId: choice.modelId,
@@ -117,36 +123,36 @@ export function RakazoAsk({
           },
         }
       : null;
-  // The same ask replays its key. Any change to it makes another one.
-  const replay =
-    request && saved.unanswered && sameRequest(saved.unanswered.request, request)
-      ? saved.unanswered
-      : null;
+  const replay = request && replayOf(unsettled, request);
   // Say when the connection enables models the picker leaves out, so a mismatch is never silent.
   const notReadyNote = connected && (notRunning > 0 || (!models.length && !shared));
   const busy = status.kind === "sending";
-  const unanswered = replay !== null && status.kind === "idle";
+  const unanswered = replay !== null && !replay.answered && status.kind === "idle";
 
   async function ask() {
     if (!request || !choice || sending.current) return;
-    const previous = saved.unanswered;
-    const clientNonce = replay?.clientNonce ?? `t3:${randomUUID()}`;
-    save({ unanswered: { request, clientNonce } });
+    const sent = { request, clientNonce: replay?.clientNonce ?? `t3:${randomUUID()}` };
+    // Until Rakazo answers, leaving the page counts as no answer.
+    save({ unsettled: settleAsk(unsettled, sent, "failed") });
     const run = new AbortController();
     sending.current = run;
     setStatus({ kind: "sending" });
-    const outcome = await askBot(visit.rakazo, request, clientNonce, t3Models, run.signal).catch(
-      () => ({ kind: "failed" }) as const,
-    );
+    const outcome = await askBot(
+      visit.rakazo,
+      request,
+      sent.clientNonce,
+      t3Models,
+      run.signal,
+    ).catch(() => ({ kind: "failed" }) as const);
     if (run.signal.aborted) return;
     sending.current = null;
+    save({ unsettled: settleAsk(unsettled, sent, outcome.kind) });
     if (outcome.kind === "failed") {
       setStatus({ kind: "idle" });
       return;
     }
     if (outcome.kind === "unavailable") {
-      save({ unanswered: previous });
-      // Nothing was sent. The new read names the model as unavailable until another is picked.
+      // The new read names the model as unavailable until another is picked.
       setStatus({
         kind: "rejected",
         message: gt`Rakazo no longer offers ${{ model: modelName(t3Models, choice) }}.`,
@@ -154,9 +160,12 @@ export function RakazoAsk({
       onUnavailable();
       return;
     }
-    // A refusal can follow a saved task, so only a created one retires the key.
     if (outcome.kind === "refused") {
-      setStatus({ kind: "idle" });
+      setStatus({
+        kind: "rejected",
+        message: gt`Rakazo denied access to ${{ repository: project.name }}`,
+      });
+      // The new read ends the panel if the account lost more than this ask.
       onDenied();
       return;
     }
@@ -164,7 +173,7 @@ export function RakazoAsk({
       setStatus({ kind: "rejected", message: outcome.message });
       return;
     }
-    save({ text: "", unanswered: undefined });
+    save({ text: "" });
     setStatus({ kind: "idle" });
     warnOfSubstitute(choice, outcome.substitute, offer);
     onCreated(outcome.taskId);
@@ -187,8 +196,7 @@ export function RakazoAsk({
         value={text}
         readOnly={busy}
         onChange={(event) => {
-          save({ text: event.target.value, bot: { id: recipient.id, name: botName } });
-          if (status.kind === "rejected") setStatus({ kind: "idle" });
+          edit({ text: event.target.value, bot: { id: recipient.id, name: botName } });
         }}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -274,7 +282,7 @@ export function RakazoAsk({
               value={recipient.id}
               onValueChange={(botId) => {
                 const next = bots.find((item) => item.id === botId);
-                if (!busy && next) save({ bot: { id: next.id, name: next.name } });
+                if (!busy && next) edit({ bot: { id: next.id, name: next.name } });
               }}
             >
               <SelectTrigger size="sm" aria-label={gt`Bot`}>
@@ -305,8 +313,7 @@ export function RakazoAsk({
             popupSide="bottom"
             labelFor={(model) => gt`Model for ${{ bot: botName }}: ${{ model }}`}
             onPick={(pick) => {
-              save({ models: { ...saved.models, [bot.id]: pick } });
-              if (status.kind === "rejected") setStatus({ kind: "idle" });
+              edit({ models: { ...saved.models, [bot.id]: pick } });
             }}
           />
         )}
