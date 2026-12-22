@@ -12,6 +12,7 @@ import {
   t3CodeModels,
   taskGroup,
   watchProject,
+  withdrawTask,
   type AvailableRepository,
   type PlanApproval,
   type RakazoSelection,
@@ -663,6 +664,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         return entered && { client: entered.rakazo, selection };
       },
       (next) => receive(next, selection, entered),
+      (taskId) => setState((shown) => withdrawTask(shown, taskId)),
     );
     const reconnect = () => select({ ...opened.current });
     const disconnect = () => {

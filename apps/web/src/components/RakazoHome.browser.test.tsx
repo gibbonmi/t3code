@@ -86,8 +86,8 @@ type ServedTask = {
   version: number;
   botModel: { provider: string; modelId: string };
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
-  /** Rakazo lists it and refuses to open it. */
-  refused?: boolean;
+  /** Rakazo lists it and answers this when it is opened. */
+  failure?: { code: string; status: number; message: string };
 };
 
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
@@ -308,10 +308,10 @@ function serveRakazo({
         });
       case "/rpc/devWorkspace/tasks/get": {
         const opened = findTask(sent.taskId);
-        if (opened?.refused)
+        if (opened?.failure)
           return Response.json(
-            { json: { defined: false, code: "FORBIDDEN", status: 403, message: "Forbidden" } },
-            { status: 403 },
+            { json: { defined: false, ...opened.failure } },
+            { status: opened.failure.status },
           );
         return Response.json({ json: opened && taskDetail(opened) });
       }
@@ -884,13 +884,24 @@ it("keeps the project it opened by default, and opens no other once that one is 
   expect(rakazo.writes).toEqual([]);
 });
 
-it("keeps the open project, its draft and the ask's retry when Rakazo refuses a listed task", async () => {
+it.each([
+  {
+    answer: "refuses",
+    failure: { code: "FORBIDDEN", status: 403, message: "Forbidden" },
+    pane: "Select a task to inspect its changes and checks.",
+  },
+  {
+    answer: "can't read",
+    failure: { code: "SERVICE_UNAVAILABLE", status: 503, message: "Service Unavailable" },
+    pane: "Task unavailable",
+  },
+])("keeps the project, draft and retry when Rakazo $answer a task", async ({ failure, pane }) => {
   const rakazo = serveRakazo({
     projectIn: ["home"],
     connections: [t3CodeConnection],
     savedTasks: [
       {
-        id: "refused",
+        id: "bytes",
         title: "Format byte counts",
         projectId: "home-t3code",
         botId: "home-chief",
@@ -898,7 +909,7 @@ it("keeps the open project, its draft and the ask's retry when Rakazo refuses a 
         version: 1,
         botModel: { provider: "openai-compatible", modelId: opus },
         model: { provider: null, modelId: null, thinkingLevel: null },
-        refused: true,
+        failure,
       },
     ],
   });
@@ -913,13 +924,16 @@ it("keeps the open project, its draft and the ask's retry when Rakazo refuses a 
   await screen.getByRole("button", { name: "Ask Chief" }).click();
   await expect.poll(() => rakazo.writes).toHaveLength(1);
   await screen.getByRole("button", { name: /^Format byte counts/ }).click();
+  await expect.element(screen.getByText(pane)).toBeVisible();
+  rakazo.asks.end = "lost";
+  rakazo.releaseTask();
 
   await expect
     .element(screen.getByRole("alert"))
     .toMatchTextContent("A retry won't add a second task.");
   await expect.element(project).toMatchTextContent("t3code");
   await expect.element(prompt).toHaveValue("Fix the clock");
-  rakazo.releaseTask();
+  rakazo.asks.end = "created";
   await screen.getByRole("button", { name: "Try again" }).click();
   await expect.element(screen.getByRole("heading", { name: "Fix the clock" })).toBeVisible();
   expect(rakazo.writes).toHaveLength(2);

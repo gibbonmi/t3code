@@ -123,7 +123,7 @@ A missing task or an empty chat doesn't prove that the ask failed. Rakazo saves 
 
 The panel stays on the open project when T3 regains focus, reconnects or refreshes, even if Rakazo now lists another project first. The same account returns to that project after leaving the panel. If the project is archived, the panel opens no other in its place. Another account starts on its own default project.
 
-If Rakazo refuses to open a listed task, the panel returns to that task's project. If the account loses access to Projects in that workspace, the panel shows a message there. If the account loses access to the workspace itself, the panel opens the account's default workspace.
+If Rakazo refuses to open a listed task, the panel returns to that task's project. If Rakazo answers with a server error instead, such as a 503, the panel keeps the project, the draft and **Try again**, and shows **Task unavailable** in place of the task. **Refresh** asks for that task again. If the account loses access to Projects in that workspace, the panel shows a message there. If the account loses access to the workspace itself, the panel opens the account's default workspace.
 
 If Rakazo runs a different model than the one picked, a warning says so.
 

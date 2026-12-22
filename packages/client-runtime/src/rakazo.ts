@@ -557,6 +557,13 @@ function projectsRefused(error: unknown): null {
   throw error;
 }
 
+// A 5xx on a listed task leaves its project in place. Lost access, a stopped read and a failure
+// without a readable status still end the whole read, since they can mean more than this task.
+function taskUnavailable(error: unknown): null {
+  if (error instanceof ORPCError && error.status >= 500) return null;
+  throw error;
+}
+
 function readAuthorizedRepositories(client: Router, spaceId: string, signal: AbortSignal) {
   return client.devWorkspace
     .capabilities(undefined, { signal, context: { spaceId } })
@@ -575,6 +582,7 @@ export async function readProject(
   signal: AbortSignal,
   authorized = readAuthorizedRepositories(client, selection.spaceId, signal),
   connections = readModelConnections(client, selection.spaceId, signal),
+  withdraw?: (taskId: string) => void,
 ) {
   const options = { signal, context: { spaceId: selection.spaceId } };
   const api = client.devWorkspace;
@@ -623,14 +631,20 @@ export async function readProject(
       )
     : [];
   const selected = rows.find((t) => t.id === selection.taskId);
-  const [detail, thread] = selected
+  const [evidence, thread] = selected
     ? await Promise.all([
-        api.tasks.get({ taskId: selected.id }, options),
+        api.tasks.get({ taskId: selected.id }, options).then(
+          (detail) => currentEvidence(selected, detail),
+          (error: unknown) => {
+            const unavailable = taskUnavailable(error);
+            if (!signal.aborted) withdraw?.(selected.id);
+            return unavailable;
+          },
+        ),
         // The reply only adds to the task, so a failed read leaves the rest in place.
         client.threads.get({ devTaskId: selected.id }, options).catch(() => null),
       ])
     : [null, null];
-  const evidence = selected ? currentEvidence(selected, detail) : null;
   const reply =
     selected && evidence?.kind === "empty"
       ? taskReply(
@@ -655,7 +669,7 @@ export async function readProject(
     modelConnections,
     project,
     tasks,
-    task: tasks.find((t) => t.id === selected?.id),
+    task: evidence ? tasks.find((t) => t.id === selected?.id) : undefined,
     evidence,
     reply,
     requestedId: selection.taskId,
@@ -1058,6 +1072,12 @@ export type RakazoState =
   | { kind: "loading" | "offline" | "denied" }
   | { kind: "ready"; data: Awaited<ReturnType<typeof readProject>> };
 
+/** Takes a task Rakazo couldn't read off the page, with everything that could act on it. */
+export function withdrawTask(shown: RakazoState, taskId: string): RakazoState {
+  if (shown.kind !== "ready" || shown.data.task?.id !== taskId) return shown;
+  return { kind: "ready", data: { ...shown.data, task: undefined, evidence: null, reply: null } };
+}
+
 function accessDenied(error: unknown) {
   return error instanceof ORPCError && [401, 403].includes(error.status);
 }
@@ -1065,10 +1085,12 @@ function accessDenied(error: unknown) {
 /**
  * Follows a project. `enter` settles whose it is before anything is read, and again when Rakazo
  * refuses a read, since another account may have signed in. It returns null to give up this watch.
+ * `withdraw` names a task as soon as Rakazo can't read it, since a signal can discard that read.
  */
 export function watchProject(
   enter: (signal: AbortSignal) => Promise<{ client: Router; selection: RakazoSelection } | null>,
   publish: (state: RakazoState) => void,
+  withdraw: (taskId: string) => void,
 ) {
   const stopped = new AbortController();
   const failed = new AbortController();
@@ -1113,7 +1135,14 @@ export function watchProject(
         while (dirty && !signal.aborted) {
           dirty = false;
           authorized ??= readAuthorizedRepositories(client, spaceId, signal);
-          const data = await readProject(client, selection, signal, authorized, connections);
+          const data = await readProject(
+            client,
+            selection,
+            signal,
+            authorized,
+            connections,
+            withdraw,
+          );
           if (signal.aborted) return;
           if (selection.projectId === undefined && data.project)
             selection = { spaceId, projectId: data.project.id };

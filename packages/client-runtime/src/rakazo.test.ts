@@ -17,6 +17,7 @@ import {
   taskGroup,
   taskReply,
   watchProject,
+  withdrawTask,
   workspaceBots,
   type PlanApproval,
   type RakazoState,
@@ -311,6 +312,7 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
         published.push(state);
         if (state.kind === "ready") ready.resolve(state);
       },
+      () => {},
     );
     return { stop, published, data: (await ready.promise).data };
   }
@@ -952,7 +954,7 @@ it("shows a bot's reply on its own task only, and calls it an answer only while 
   expect(taskReply(expected, { ...thread, messages: "not a chat" })).toBeNull();
 });
 
-it("reads only a selected task's own chat, keeps the task when that read fails, and shows an answer Rakazo reports in any selection", async () => {
+it("reads only a selected task's own chat, keeps what it can when a read fails, and shows an answer Rakazo reports in any selection", async () => {
   const project = {
     id: "project",
     spaceId: "home",
@@ -976,6 +978,7 @@ it("reads only a selected task's own chat, keeps the task when that read fails, 
     answerChat: () => Response,
     listed: Fields = {},
     detailed: Fields | null = listed,
+    failTask: () => Response | null | Promise<Response | null> = () => null,
   ) => {
     const chatReads: Array<{ spaceId: string | null; input: unknown }> = [];
     const client = rakazoClient("http://127.0.0.1:5173", async (input, init) => {
@@ -994,7 +997,9 @@ it("reads only a selected task's own chat, keeps the task when that read fails, 
           return Response.json({ json: [] });
         case "/rpc/devWorkspace/tasks/list":
           return Response.json({ json: [{ ...row, ...listed }] });
-        case "/rpc/devWorkspace/tasks/get":
+        case "/rpc/devWorkspace/tasks/get": {
+          const failed = await failTask();
+          if (failed) return failed;
           return Response.json({
             json: {
               ...row,
@@ -1005,6 +1010,7 @@ it("reads only a selected task's own chat, keeps the task when that read fails, 
               plans: [],
             },
           });
+        }
         case "/rpc/threads/get":
           chatReads.push({
             spaceId: request.headers.get("x-rakazo-space-id"),
@@ -1021,6 +1027,8 @@ it("reads only a selected task's own chat, keeps the task when that read fails, 
       ...(detailed && { taskId: "task" }),
     };
     return {
+      client,
+      selection,
       chatReads,
       data: readRakazoProject(client, selection, new AbortController().signal),
     };
@@ -1045,6 +1053,80 @@ it("reads only a selected task's own chat, keeps the task when that read fails, 
   const waiting = { ...chat, activeRuns: [{ status: "waiting_input" }] };
   const known = { hasAnswer: true };
   const none = { hasAnswer: false };
+  const answerChat = () => Response.json({ json: chat });
+  const failure = (code: string, status: number) =>
+    Response.json({ json: { defined: false, code, message: "Failed" } }, { status });
+  const failing = (answer: Response) => read(answerChat, known, known, () => answer).data;
+  // The project stays, and nothing about the task can be read or acted on.
+  await expect(failing(failure("SERVICE_UNAVAILABLE", 503))).resolves.toMatchObject({
+    project: { id: "project" },
+    tasks: [{ id: "task", status: "answered" }],
+    requestedId: "task",
+    task: undefined,
+    evidence: null,
+    reply: null,
+  });
+  await expect(failing(failure("UNAUTHORIZED", 401))).rejects.toMatchObject({ status: 401 });
+  await expect(failing(failure("FORBIDDEN", 403))).rejects.toMatchObject({ status: 403 });
+  // oRPC loses the status of a body it can't parse, and this one says the session ended.
+  const unreadable = { status: 401, headers: { "content-type": "application/json" } };
+  await expect(failing(new Response("<h1>401</h1>", unreadable))).rejects.toThrow();
+
+  // The page still shows an earlier read when a signal outdates the one that can't get the task.
+  const signalled = Promise.withResolvers<void>();
+  const reread = Promise.withResolvers<void>();
+  const restored = Promise.withResolvers<void>();
+  const settled = Promise.withResolvers<void>();
+  let taskReads = 0;
+  const served = read(answerChat, known, known, async () => {
+    taskReads += 1;
+    if (taskReads === 2) {
+      await signalled.promise;
+      return failure("SERVICE_UNAVAILABLE", 503);
+    }
+    if (taskReads === 3) {
+      reread.resolve();
+      await restored.promise;
+    }
+    return null;
+  });
+  const earlier = await served.data;
+  expect(earlier).toMatchObject({ project: { name: "App" }, evidence: { kind: "empty" } });
+  project.name = "Renamed";
+  async function* signals() {
+    yield { type: "projects" };
+    // The watch has acted on that signal once it asks for the next one.
+    signalled.resolve();
+    await new Promise<never>(() => {});
+  }
+  const { me, spaces, devWorkspace, threads, models } = served.client;
+  const notifications = { subscribe: async () => signals() };
+  const client = { me, spaces, devWorkspace, threads, models, notifications };
+  let shown: RakazoState = { kind: "ready", data: earlier };
+  const stop = watchProject(
+    async () => ({ client, selection: served.selection }),
+    (state) => {
+      shown = state;
+      settled.resolve();
+    },
+    (taskId) => {
+      shown = withdrawTask(shown, taskId);
+    },
+  );
+  await reread.promise;
+  // Only the task goes. The new name came from the read the signal outdated.
+  expect(shown).toEqual({
+    kind: "ready",
+    data: { ...earlier, task: undefined, evidence: null, reply: null },
+  });
+  restored.resolve();
+  await settled.promise;
+  stop();
+  expect(shown).toMatchObject({
+    data: { project: { name: "Renamed" }, task: { id: "task" }, evidence: { kind: "empty" } },
+  });
+  expect(taskReads).toBe(3);
+
   const cases: Array<[string, unknown, Fields, Fields | null, string]> = [
     ["unselected", chat, known, null, "answered"],
     ["unselected without an answer", chat, none, null, "new"],
