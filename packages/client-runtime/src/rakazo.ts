@@ -557,6 +557,13 @@ function projectsRefused(error: unknown): null {
   throw error;
 }
 
+// A 5xx on a listed task leaves its project in place. Lost access, a stopped read and a failure
+// without a readable status still end the whole read, since they can mean more than this task.
+function taskUnavailable(error: unknown): null {
+  if (error instanceof ORPCError && error.status >= 500) return null;
+  throw error;
+}
+
 function readAuthorizedRepositories(client: Router, spaceId: string, signal: AbortSignal) {
   return client.devWorkspace
     .capabilities(undefined, { signal, context: { spaceId } })
@@ -623,14 +630,15 @@ export async function readProject(
       )
     : [];
   const selected = rows.find((t) => t.id === selection.taskId);
-  const [detail, thread] = selected
+  const [evidence, thread] = selected
     ? await Promise.all([
-        api.tasks.get({ taskId: selected.id }, options),
+        api.tasks
+          .get({ taskId: selected.id }, options)
+          .then((detail) => currentEvidence(selected, detail), taskUnavailable),
         // The reply only adds to the task, so a failed read leaves the rest in place.
         client.threads.get({ devTaskId: selected.id }, options).catch(() => null),
       ])
     : [null, null];
-  const evidence = selected ? currentEvidence(selected, detail) : null;
   const reply =
     selected && evidence?.kind === "empty"
       ? taskReply(
@@ -655,7 +663,7 @@ export async function readProject(
     modelConnections,
     project,
     tasks,
-    task: tasks.find((t) => t.id === selected?.id),
+    task: evidence ? tasks.find((t) => t.id === selected?.id) : undefined,
     evidence,
     reply,
     requestedId: selection.taskId,

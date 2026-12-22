@@ -952,7 +952,7 @@ it("shows a bot's reply on its own task only, and calls it an answer only while 
   expect(taskReply(expected, { ...thread, messages: "not a chat" })).toBeNull();
 });
 
-it("reads only a selected task's own chat, keeps the task when that read fails, and shows an answer Rakazo reports in any selection", async () => {
+it("reads only a selected task's own chat, keeps what it can when a read fails, and shows an answer Rakazo reports in any selection", async () => {
   const project = {
     id: "project",
     spaceId: "home",
@@ -976,6 +976,7 @@ it("reads only a selected task's own chat, keeps the task when that read fails, 
     answerChat: () => Response,
     listed: Fields = {},
     detailed: Fields | null = listed,
+    taskFailure: { code: string; status: number } | null = null,
   ) => {
     const chatReads: Array<{ spaceId: string | null; input: unknown }> = [];
     const client = rakazoClient("http://127.0.0.1:5173", async (input, init) => {
@@ -995,6 +996,11 @@ it("reads only a selected task's own chat, keeps the task when that read fails, 
         case "/rpc/devWorkspace/tasks/list":
           return Response.json({ json: [{ ...row, ...listed }] });
         case "/rpc/devWorkspace/tasks/get":
+          if (taskFailure)
+            return Response.json(
+              { json: { defined: false, message: "Failed", ...taskFailure } },
+              { status: taskFailure.status },
+            );
           return Response.json({
             json: {
               ...row,
@@ -1045,6 +1051,19 @@ it("reads only a selected task's own chat, keeps the task when that read fails, 
   const waiting = { ...chat, activeRuns: [{ status: "waiting_input" }] };
   const known = { hasAnswer: true };
   const none = { hasAnswer: false };
+  const failing = (code: string, status: number) =>
+    read(() => Response.json({ json: chat }), known, known, { code, status }).data;
+  // The project stays, and nothing about the task can be read or acted on.
+  await expect(failing("SERVICE_UNAVAILABLE", 503)).resolves.toMatchObject({
+    project: { id: "project" },
+    tasks: [{ id: "task", status: "answered" }],
+    requestedId: "task",
+    task: undefined,
+    evidence: null,
+    reply: null,
+  });
+  await expect(failing("UNAUTHORIZED", 401)).rejects.toMatchObject({ status: 401 });
+  await expect(failing("FORBIDDEN", 403)).rejects.toMatchObject({ status: 403 });
   const cases: Array<[string, unknown, Fields, Fields | null, string]> = [
     ["unselected", chat, known, null, "answered"],
     ["unselected without an answer", chat, none, null, "new"],
