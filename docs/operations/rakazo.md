@@ -85,20 +85,22 @@ Rakazo keeps one project per repository in a workspace, so **Try again** after a
 
 ## Check for overlapping work
 
-Before you choose **Approve plan** or start a T3 thread that will change files, look for the same work in both apps. This check can show an overlap but can't rule one out. Neither app stops the other from writing.
+Before you choose **Approve plan** or start a T3 thread that will change files, look for the same work in both apps. This manual check can show an overlap but can't rule one out. Neither app stops the other from writing.
 
-1. Open the issue or pull request on its host. Check its repository and state, then copy the full link, such as `https://github.com/pingdotgg/t3code/pull/22889`. An issue and its pull request have separate links.
-2. T3's command palette sends what you type to every connected environment. If any of them shouldn't see the link, skip this step and count T3 as unchecked. Otherwise press `Cmd/Ctrl+K` and paste the full link, because `pingdotgg/t3code#22889` can match another host. A linked thread shows **PR: #22889**, or **Issue:** and its number.
-3. In **Rakazo projects**, pick the workspace and project, choose **Refresh**, and enter the link in **Find task or bot**. This finds a link only in a task's title. It also matches partial numbers, so `pull/2288` finds `pull/22889`.
-4. Open only a result that names your exact link and that you're allowed to see. Check its current state. T3 can still list a thread whose environment is offline.
+1. Open the issue or pull request on its host. Check its repository and state, then copy the full link, such as `https://github.com/pingdotgg/t3code/pull/22889`. Its short form is `pingdotgg/t3code#22889`. An issue and its pull request have separate references.
+2. T3's command palette sends what you type to every connected environment. If any of them shouldn't see the reference, skip this step and count T3 as unchecked. Otherwise press `Cmd/Ctrl+K` and search for the link, then the short form.
+3. In **Rakazo projects**, pick the workspace and a likely project, then choose **Refresh**. Search for both forms in **Find task or bot**, which matches task titles and bot names but not chat. Repeat for other likely projects.
+4. Treat each result as a lead. Both searches can match part of a longer reference, so `#2288` can find a title with `#22889`. Open only relevant results that you're allowed to see. Confirm that the host, repository and number are the same, that the work covers the same changes, and that the thread's environment is connected.
 
-If you can't confirm a result's repository, owner or state, leave it uncertain. A Rakazo project's name doesn't prove its repository. The palette omits archived threads, side chats and subagents, and the Rakazo panel lists only your own tasks. An empty search, an old result or a similar title is no reason to approve or start.
+Don't rely on a title alone. Ask titles are shortened near 80 characters, which can drop a link or cut its number. If you can't confirm a result's repository, owner, current state or your access to it, leave it uncertain.
+
+Both searches leave work out. For example, the palette omits subagents, and the Rakazo panel lists only your own tasks. An empty search or an old result is no reason to approve or start.
 
 If work overlaps, hold your plan or thread until the other work's owner agrees who continues. Leave other people's work running. An inactive writer can still have edits waiting for review, even when both tasks are yours. Settle those edits first. A stopped writer doesn't give you permission to write.
 
 Only a Rakazo task's owner can approve its plan. A T3 approval belongs to the thread that asked. Being assigned the issue grants neither.
 
-The first line of an Ask becomes the task title. When you accept, it also becomes the commit subject and part of the branch name. Keep private references out of it, and don't create an Ask only to record a link.
+An Ask's title also becomes the commit subject and part of the branch name when you accept. Keep private references out of its first line, and don't create an Ask only to record a link.
 
 ## Ask Chief
 
