@@ -83,6 +83,25 @@ An archived project appears as **Restore…** with its saved name, branch and pi
 
 Rakazo keeps one project per repository in a workspace, so **Try again** after an unanswered request opens the project the first request saved. Switching workspace, signing out or losing access drops an unfinished import, and a later reply is ignored. A refused import re-reads the list.
 
+## Check for overlapping work
+
+Before you choose **Approve plan** or let a T3 thread change files, look for the same work in both apps. This manual check can show an overlap but can't rule one out. Neither app stops the other from writing.
+
+1. Open the issue or pull request on its host. Check its repository and state, then copy the full link, such as `https://github.com/pingdotgg/t3code/pull/22889`. Its short form is `pingdotgg/t3code#22889`. An issue and its pull request have separate references.
+2. T3's command palette sends what you type to every connected environment. If any of them shouldn't see the reference, skip this step and count T3 as unchecked. Otherwise press `Cmd/Ctrl+K` and search for the link, then the short form.
+3. In **Rakazo projects**, pick the workspace and a likely project, then choose **Refresh**. Search for both forms in **Find task or bot**, which matches task titles and bot names but not chat. Repeat for other likely projects.
+4. Treat each result as a lead. Both searches can match part of a longer reference, so `#2288` can find a title with `#22889`. Open only relevant results that you're allowed to see. Confirm that the host, repository and number are the same, that the work covers the same changes, and that the thread's environment is connected.
+
+Don't rely on a title alone. Ask titles are shortened near 80 characters, which can drop a link or cut its number. If you can't confirm a result's repository, owner, current state or your access to it, leave it uncertain.
+
+Both searches leave work out. For example, the palette omits subagents, and the Rakazo panel lists only your own tasks. An empty search or an old result is no reason to approve or start.
+
+If work overlaps, hold your plan or thread until the other work's owner agrees who continues. Leave other people's work running. An inactive writer can still have edits waiting for review, even when both tasks are yours. Review those edits and decide what to keep first. A stopped writer doesn't give you permission to write.
+
+Only a Rakazo task's owner can approve its plan. A T3 approval belongs to the thread that asked. Being the author or assignee of the issue or pull request grants neither.
+
+The first line of an Ask becomes the task title. When you accept, the title also becomes the commit subject and part of the branch name. Keep private references out of that line, and don't create an Ask only to record a link.
+
 ## Ask Chief
 
 The open project shows a prompt for the workspace's bot (Chief unless another is picked) and T3's own model picker. The picker lists each model that a ready, signed-in T3 provider runs and that the account's OpenAI-compatible model connection named **T3 Code** enables in Rakazo. Both sides name a model `instanceId/slug`, such as `claudeAgent/claude-opus-5-5`, so two instances that run the same model stay separate, and a bare slug matches nothing. Models hidden or turned off in T3 stay out. An id that another OpenAI-compatible connection also enables is left out, because a task names a model and not a connection. The panel says when the connection enables models it leaves out, or when the connection is missing, and links to Rakazo.
