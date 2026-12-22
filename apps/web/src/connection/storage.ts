@@ -773,6 +773,16 @@ const yieldToBrowserTask = Effect.callback<void>((resume) => {
   return Effect.sync(() => port1.close());
 });
 
+export class RakazoSessionStore extends Context.Service<
+  RakazoSessionStore,
+  {
+    readonly read: Effect.Effect<unknown, ConnectionTransientError>;
+    readonly update: (
+      change: (previous: unknown) => unknown,
+    ) => Effect.Effect<void, ConnectionTransientError>;
+  }
+>()("@t3tools/web/connection/storage/RakazoSessionStore") {}
+
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const { handle: database } = yield* Effect.acquireRelease(
@@ -1192,6 +1202,14 @@ export const layer = Layer.effectContext(
     };
 
     return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(
+      Context.add(RakazoSessionStore, {
+        read: catalog.readStored.pipe(Effect.map((document) => document.rakazoSession)),
+        update: (change) =>
+          catalog.update(({ rakazoSession, ...document }) => {
+            const next = change(rakazoSession);
+            return next === undefined ? document : { ...document, rakazoSession: next };
+          }),
+      }),
       Context.add(PullRequestRoutingPermissions, pullRequestRoutingPermissions),
       Context.add(Persistence.ConnectionRegistrationStore, registrationStore),
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),
