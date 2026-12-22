@@ -4,7 +4,7 @@ An engineer should be able to leave during a change, return to the right decisio
 
 ## Current decision
 
-**Put the merged work into daily use, then bring both forks up to date.** As of 22 December 2026 the first three changes are merged. An answered Rakazo task says so in the list without being opened, T3 shows the same answer in rows and counts, and the `ci` workflow on Rakazo main passes again. None of it helps until the engineer runs it. [Start with the next three changes](#next-three-changes).
+**Make every Rakazo bot on this project follow `poteto-mode`, then put the merged work into daily use and bring both forks up to date.** The bot that works on this project does not have the workflow today, and more work should not go through bots until it does. As of 22 December 2026 the first three changes are merged. An answered Rakazo task says so in the list without being opened, T3 shows the same answer in rows and counts, and the `ci` workflow on Rakazo main passes again. None of it helps until the engineer runs it. [Start with the next changes](#next-changes).
 
 Keep Rakazo Projects responsible for a Projects change from request through branch creation. Keep T3 responsible for native coding sessions. Link independently authorized work where it helps. Do not give both systems write access to the same working tree. Ordinary T3 must work with the integration switched off.
 
@@ -33,24 +33,34 @@ The Rakazo fork provides isolated changes, versioned permissions, check receipts
 
 These changes were tested with synthetic replies and disposable data. They have not been proved on a live server or in the packaged desktop app.
 
-Use Rakazo bots for real bounded work. Use standard T3 with Devstack for independent proof, unsupported checks and recovery. A bot's workflow cannot extend its tool grants. Treat a switch to T3 as evidence about the product.
+Use Rakazo bots for real bounded work once [`poteto-mode` is in place](#1-make-every-bot-use-poteto-mode). Use standard T3 with Devstack for independent proof, unsupported checks and recovery. A bot's workflow cannot extend its tool grants. Treat a switch to T3 as evidence about the product.
 
-## Next three changes
+## Next changes
 
-### 1. Run the merged builds
+### 1. Make every bot use poteto-mode
+
+- **Problem and evidence.** `poteto-mode` is the pstack skill that routes engineering work through a playbook: understand, plan, make the smallest change, prove it. On 22 December the Chief in the Space that holds the `t3code` and `rakazo` projects had only the five skills from the local `pstack-rakazo` plugin, which leaves `poteto-mode` out, and blank instructions. The `/pstack-mode` command in the Rakazo repository reaches Claude Code only.
+- **Scope and dependency.** Four parts, approved by the maintainer on 22 December:
+  1. Install Cursor's `cursor/plugins#pstack` in that Space beside `pstack-rakazo`, pinned to `ddb8f8d2a0ba1b73f23431b5f03c80a3dfc6a108`, the revision Engineer-pstack already uses.
+  2. Add a project preference to both projects that tells the bot to load `poteto-mode` with `skill_read` before any engineering task and follow the matching playbook. Every bot in a development task sees project preferences, including bots added later.
+  3. Give that Chief the activation and Rakazo translation instructions Engineer-pstack has, to cover ordinary chats.
+  4. Change Rakazo to refuse a saved plan until the bot has loaded `poteto-mode` in that task. Projects that do not require it must keep working, and the refusal must tell the bot what to load.
+- **Proof and recovery.** Start new tasks, because existing ones keep the skills they were pinned to. A read-only question and a small change must each show the skill and its playbook being read. For the refusal, a plan saved without the skill must fail and the same plan must succeed after loading it. The refusal reaches the engineer only when the local service runs a build that includes it. Undo by removing the preference, instructions and plugin, and by reverting the code change separately. If the Cursor wording misleads the bot, port the skill into `pstack-rakazo`.
+
+### 2. Run the merged builds
 
 - **Problem and evidence.** On 22 December the engineer's local Rakazo ran a checkout more than 50 commits behind the published overview branch, so it lacked R1 and every later fix. The local T3 launcher starts only from `rakazo/desktop-0.1.16`.
 - **Scope and dependency.** Update the local Rakazo and T3 checkouts to the published branches. The Rakazo checkout holds uncommitted overview edits to the Projects rail. Save them on their own branch first, with their owner's agreement.
 - **Proof and recovery.** Back up the database before any migration runs. Repeat the [two-task case](rakazo/engineering-baseline.md#r1-reproduction) against the running pair, then one real Ask, approval and acceptance, and a desktop restart while signed in. Restore the previous checkout and its backup together. Never point the old build at a migrated database.
 
-### 2. Bring both forks up to date
+### 3. Bring both forks up to date
 
 - **Problem and evidence.** Rakazo is based on v0.32.0 with v0.40.0 due. T3 is based on v0.1.16 with v0.1.17 due. The 22 December report found 53 conflicting files for Rakazo, 31 of them touched only by the fork's own backports, and 13 for T3, 11 of them translation catalogs.
 - **Scope and dependency.** Follow the `upstream-sync` skill. The two forks can go separately. T3's unpublished sign-in commits have [landed](https://github.com/gibbonmi/t3code/pull/13), which clears its blocker. Publishing the [pstack command](https://github.com/gibbonmi/rakazo/pull/46) cleared Rakazo's unpushed commit, so Rakazo now waits only on the first [open decision](#open-decisions).
 - **Known trap.** Upstream's side chats migration redefines two `threads` constraints that the Projects migrations also changed. Git merges this cleanly, but the database would then reject new Projects tasks. The proposed fix is a fork migration that sorts last and allows both.
 - **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. Record active human time, because the upkeep limit in R6 cannot be judged without it.
 
-### 3. Make the return trial fair, then run it with people
+### 4. Make the return trial fair, then run it with people
 
 - **Problem and evidence.** R2 prototypes that restore the open task and cursor, and a private note, pass browser tests but remain unreleased. No person has tried them. An independent review found that the scoring could name a winner even when every visit needed a hint. It also favoured the restoring build by requiring the old task to be reopened first.
 - **Scope and dependency.** Follow [Return to Work](rakazo/dogfooding.md#return-to-work). Measure the decision independently of cursor position, give no hints, stop on a missed approval, and put the same merged fixes in both variants.
@@ -64,15 +74,15 @@ These belong to the maintainer. Nothing here is approved yet.
 2. Choose when `projects/overview-at-scale` merges into Rakazo main. The branches have diverged, and each sync or backport has to account for both until they meet.
 3. Turn off the inherited Rakazo workflows that cannot pass on the fork, or leave them failing.
 
-## Decisions beyond the next three changes
+## Decisions beyond the next changes
 
 | Outcome                         | Dependency and decision rule                                                                                                                                                                                                                                                                                                                                                          |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R2 · Resume work in place       | Prototypes exist and are private. Decide after [the trial](#3-make-the-return-trial-fair-then-run-it-with-people). Compare existing navigation with restored selection and cursor, then a small Resume link and Needs Me filter. Ship only a measured advantage over defaults.                                                                                                        |
+| R2 · Resume work in place       | Prototypes exist and are private. Decide after [the trial](#4-make-the-return-trial-fair-then-run-it-with-people). Compare existing navigation with restored selection and cursor, then a small Resume link and Needs Me filter. Ship only a measured advantage over defaults.                                                                                                        |
 | R2 · Catch an unrelated thought | A private, unsent local note is prototyped. No model, branch, worktree, issue, notification or sync on capture. Keep it only if capture and privacy meet the trial criteria.                                                                                                                                                                                                          |
 | R3 · Prevent overlapping work   | A [manual check](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md#check-for-overlapping-work) is in the runbook. Match on the complete issue, PR or branch reference, because shortened numbers and bot names give false matches. A stale or private match must reveal nothing. Prove no duplicate writer before adding automatic suggestions. |
 | R4 · Link a native session      | Offline observation only so far. The existing connector's status read can cancel or remove queued work, so it cannot be the observer. Keep the original run ID and show a missing run as unknown. Never resend to find out what happened. Test against a real authorized thread before trying a disposable launch. A T3 completion cannot fulfill a Projects grant.                   |
-| R6 · Sustain both forks         | A daily read-only sync report runs now. Finish [the first sync](#2-bring-both-forks-up-to-date), then count active human minutes, repeated failures and deletable code. Reduce ownership if routine work repeatedly exceeds an hour a week.                                                                                                                                           |
+| R6 · Sustain both forks         | A daily read-only sync report runs now. Finish [the first sync](#3-bring-both-forks-up-to-date), then count active human minutes, repeated failures and deletable code. Reduce ownership if routine work repeatedly exceeds an hour a week.                                                                                                                                           |
 | R7 · Widen access               | Not started. Require the First Change pilot, repeatable correct returns, verified authorization and recovery, and evidence that upkeep fits one maintainer. Respect client parity on every change. The existing local Git Projects path is web and desktop only. New shared functionality needs a decision for both mobile clients too.                                               |
 
 **Non-goals** include a second task database, a cross-system scheduler, an automatic task merger, an always-on dashboard or a universal model proxy. Resist expanding the T3 panel into a second full Projects editor. Keep native review and recovery one authorized link away. Replace the optional adapter only when supported upstream behavior covers its cases.
