@@ -81,7 +81,6 @@ type ServedTask = {
   projectId: string;
   botId: string;
   phase: string;
-  /** Left out by a Rakazo that predates it. */
   hasAnswer?: boolean;
   version: number;
   botModel: { provider: string; modelId: string };
@@ -735,7 +734,6 @@ it("keeps a known answer in every place that names it while another task is open
     projectIn: ["home"],
     savedTasks: [
       answered,
-      // Its chat still ends with an old reply, but Rakazo says nothing answers the latest prompt.
       savedTask("asked", "Why does the clock drift?", "new", false),
       savedTask("planned", "Round the clock", "plan_ready", true),
       savedTask("running", "Speed up the tests", "working", true),
@@ -779,7 +777,6 @@ it("keeps a known answer in every place that names it while another task is open
   await expect.element(answeredRow).toMatchTextContent("Answered");
   await expect.element(prompt).toHaveValue("An unrelated thought");
 
-  // A later prompt in the first task leaves its old reply answering nothing.
   answered.hasAnswer = false;
   await screen.getByRole("button", { name: "Refresh" }).click();
   await expect.element(answeredRow).toMatchTextContent("New");

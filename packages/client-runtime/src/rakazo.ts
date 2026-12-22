@@ -530,10 +530,7 @@ export function taskReply(
   return { text: reply ? textOf(reply) : null, state } as const;
 }
 
-/**
- * What a task shows in every row, count and detail. Its raw phase still decides evidence and
- * writes. Rakazo keeps a task it only answered "new", so nothing else can read as answered.
- */
+// Rakazo keeps a task it only answered "new", so no other phase can read as answered.
 function taskStatus(
   row: RakazoTask,
   evidence: ReturnType<typeof currentEvidence> | null,
