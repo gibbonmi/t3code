@@ -628,16 +628,23 @@ function readModelConnections(client: Router, spaceId: string, signal: AbortSign
     .then(decodeConnections, projectsRefused);
 }
 
-type ProjectRead = Awaited<ReturnType<typeof readProject>>;
+type ProjectList = Awaited<ReturnType<typeof readList>>;
+type ProjectRead = ReturnType<typeof withTask>;
+type TaskRead = {
+  evidence: ReturnType<typeof planInChat> | null;
+  reply: ReturnType<typeof taskReply>;
+  /** The task Rakazo answered for. It is unavailable when it has no evidence. */
+  requestedId: string | undefined;
+};
+const unread: TaskRead = { evidence: null, reply: null, requestedId: undefined };
 
-export async function readProject(
+/** A project as Rakazo lists it. The open task is only its row. */
+async function readList(
   client: Router,
   selection: RakazoSelection & { spaceId: string },
   signal: AbortSignal,
   authorized = readAuthorizedRepositories(client, selection.spaceId, signal),
   connections = readModelConnections(client, selection.spaceId, signal),
-  withdraw?: (taskId: string) => void,
-  showProject?: (data: ProjectRead) => void,
 ) {
   const options = { signal, context: { spaceId: selection.spaceId } };
   const api = client.devWorkspace;
@@ -688,8 +695,8 @@ export async function readProject(
         (t) => t.projectId === project.id,
       )
     : [];
-  const selected = selection.taskDropped ? undefined : rows.find((t) => t.id === selection.taskId);
-  const listed = {
+  const tasks = rows.map((row) => ({ ...row, status: taskStatus(row, null, null) }));
+  return {
     workspace: { id: navigation.current.id, name: navigation.current.name },
     workspaces: navigation.spaces,
     bots: workspaceBots(navigation.current.bots),
@@ -698,58 +705,71 @@ export async function readProject(
     availableRepositories,
     modelConnections,
     project,
-  };
-  // The task or its chat may never answer, and the page needs neither to show the project.
-  if (selected && !signal.aborted)
-    showProject?.({
-      ...listed,
-      tasks: rows.map((row) => ({ ...row, status: taskStatus(row, null, null) })),
-      task: undefined,
-      evidence: null,
-      reply: null,
-      // Naming the task here would call it unavailable before Rakazo has answered.
-      requestedId: undefined,
-    });
-  const [opened, thread] = selected
-    ? await Promise.all([
-        api.tasks.get({ taskId: selected.id }, options).then(
-          (detail) => currentEvidence(selected, detail),
-          (error: unknown) => {
-            const unavailable = taskUnavailable(error);
-            if (!signal.aborted) withdraw?.(selected.id);
-            return unavailable;
-          },
-        ),
-        // The reply only adds to the task, so a failed read leaves the rest in place.
-        client.threads.get({ devTaskId: selected.id }, options).catch(() => null),
-      ])
-    : [null, null];
-  const evidence =
-    selected && opened
-      ? planInChat({ spaceId: selection.spaceId, botId: selected.bot.id }, opened, thread)
-      : null;
-  const reply =
-    selected && evidence?.kind === "empty"
-      ? taskReply(
-          { spaceId: selection.spaceId, threadId: evidence.threadId, botId: selected.bot.id },
-          thread,
-        )
-      : null;
-  const tasks = rows.map((row) => ({
-    ...row,
-    status:
-      row === selected
-        ? taskStatus(row, evidence, reply?.state ?? null)
-        : taskStatus(row, null, null),
-  }));
-  return {
-    ...listed,
     tasks,
-    task: evidence ? tasks.find((t) => t.id === selected?.id) : undefined,
+    task: selection.taskDropped ? undefined : tasks.find((t) => t.id === selection.taskId),
+  };
+}
+
+/** What Rakazo says about one listed task. The task or its chat may never answer. */
+async function readTask(
+  client: Router,
+  spaceId: string,
+  row: RakazoTask,
+  signal: AbortSignal,
+  withdraw?: (taskId: string) => void,
+): Promise<TaskRead> {
+  const options = { signal, context: { spaceId } };
+  const [opened, thread] = await Promise.all([
+    client.devWorkspace.tasks.get({ taskId: row.id }, options).then(
+      (detail) => currentEvidence(row, detail),
+      (error: unknown) => {
+        const unavailable = taskUnavailable(error);
+        if (!signal.aborted) withdraw?.(row.id);
+        return unavailable;
+      },
+    ),
+    // The reply only adds to the task, so a failed read leaves the rest in place.
+    client.threads.get({ devTaskId: row.id }, options).catch(() => null),
+  ]);
+  const evidence = opened && planInChat({ spaceId, botId: row.bot.id }, opened, thread);
+  const reply =
+    evidence?.kind === "empty"
+      ? taskReply({ spaceId, threadId: evidence.threadId, botId: row.bot.id }, thread)
+      : null;
+  return { evidence, reply, requestedId: row.id };
+}
+
+function withTask(list: ProjectList, { evidence, reply, requestedId }: TaskRead) {
+  const task =
+    list.task && evidence
+      ? { ...list.task, status: taskStatus(list.task, evidence, reply?.state ?? null) }
+      : undefined;
+  return {
+    ...list,
+    tasks: task ? list.tasks.map((row) => (row.id === task.id ? task : row)) : list.tasks,
+    task,
     evidence,
     reply,
-    requestedId: selection.taskId,
+    requestedId,
+    /** The open task's row has changed since it was read. Only `tasks` has the new row. */
+    outdated: false,
+    /** A list since then showed that work went on, so a lost approval can't be repeated. */
+    wentOn: false,
   };
+}
+
+export async function readProject(
+  client: Router,
+  selection: RakazoSelection & { spaceId: string },
+  signal: AbortSignal,
+) {
+  const list = await readList(client, selection, signal);
+  return withTask(
+    list,
+    list.task
+      ? await readTask(client, selection.spaceId, list.task, signal)
+      : { ...unread, requestedId: selection.taskId },
+  );
 }
 
 /**
@@ -1167,6 +1187,38 @@ export function withdrawTask(shown: RakazoState, taskId: string): RakazoState {
   return { kind: "ready", data: { ...shown.data, task: undefined, evidence: null, reply: null } };
 }
 
+/** Whether what was read about a task still belongs to its row. A new title changes nothing. */
+function sameRow(before: RakazoTask, now: RakazoTask) {
+  return (
+    before.id === now.id &&
+    before.bot.id === now.bot.id &&
+    before.phase === now.phase &&
+    before.hasAnswer === now.hasAnswer &&
+    before.workspaceGeneration === now.workspaceGeneration &&
+    before.activePlanVersion === now.activePlanVersion &&
+    before.activeCandidateId === now.activeCandidateId
+  );
+}
+
+/**
+ * Shows a newer list. Once the open task's row changes, the task stays as it was read, outdated
+ * until it is read again, even if the old row returns.
+ */
+export function showList(shown: RakazoState, list: ProjectList): RakazoState {
+  const { task } = list;
+  // Another task starts unread. Naming it before Rakazo has answered would call it unavailable.
+  const last = shown.kind === "ready" && shown.data.requestedId === task?.id ? shown.data : null;
+  if (!last?.task || !task || (!last.outdated && sameRow(last.task, task)))
+    return { kind: "ready", data: withTask(list, last ?? unread) };
+  // A lost approval leaves the plan on offer, or the task stopped once its grant has landed. In any
+  // other phase, work went on without it.
+  const wentOn =
+    last.wentOn ||
+    !["plan_ready", "stopped"].includes(task.phase) ||
+    task.activePlanVersion !== last.task.activePlanVersion;
+  return { kind: "ready", data: { ...last, ...list, task: last.task, outdated: true, wentOn } };
+}
+
 function accessDenied(error: unknown) {
   return error instanceof ORPCError && [401, 403].includes(error.status);
 }
@@ -1175,13 +1227,13 @@ function accessDenied(error: unknown) {
  * Follows a project. `enter` settles whose it is before anything is read, and again when Rakazo
  * refuses a read, since another account may have signed in. It returns null to give up this watch.
  * `withdraw` names a task as soon as Rakazo can't read it, since a signal can discard that read.
- * `showProject` hands over the project while its task is still being read, since that can hang.
+ * `showProject` hands over every list of a project with an open task, since reading that can hang.
  */
 export function watchProject(
   enter: (signal: AbortSignal) => Promise<{ client: Router; selection: RakazoSelection } | null>,
   publish: (state: RakazoState) => void,
   withdraw: (taskId: string) => void,
-  showProject?: (data: ProjectRead) => void,
+  showProject?: (list: ProjectList) => void,
 ) {
   const stopped = new AbortController();
   const failed = new AbortController();
@@ -1218,34 +1270,57 @@ export function watchProject(
     let authorized: ReturnType<typeof readAuthorizedRepositories> | undefined;
     // Model connections change in Rakazo's settings; focus and reconnect read them again.
     const connections = readModelConnections(client, spaceId, signal);
-    let reading = false;
-    let dirty = false;
-    async function refresh() {
-      dirty = true;
-      if (reading || signal.aborted) return;
-      reading = true;
+    // The last list asked for. It covers every signal until it starts, so one is read at a time and
+    // at most one waits.
+    let newestList = Promise.resolve();
+    let listWaiting = false;
+    // The one read of the open task, with the newest list that still has the row it was asked for.
+    let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
+    function refresh() {
+      if (listWaiting) return;
+      listWaiting = true;
+      newestList = newestList.then(refreshList).catch(fail);
+    }
+    async function refreshList() {
+      listWaiting = false;
+      if (signal.aborted) return;
+      authorized ??= readAuthorizedRepositories(client, spaceId, signal);
+      const list = await readList(client, selection, signal, authorized, connections);
+      if (signal.aborted) return;
+      if (selection.projectId === undefined && list.project)
+        selection = { spaceId, projectId: list.project.id };
+      const { task } = list;
+      if (opening && !(task && sameRow(opening.row, task))) {
+        opening.outdated.abort();
+        opening = null;
+      }
+      if (!task) {
+        const data = withTask(list, { ...unread, requestedId: selection.taskId });
+        publish({ kind: "ready", data });
+        return;
+      }
+      showProject?.(list);
+      if (opening) opening.list = list;
+      else void openTask(list, task);
+    }
+    async function openTask(list: ProjectList, row: RakazoTask) {
+      const outdated = new AbortController();
+      const current = AbortSignal.any([signal, outdated.signal]);
+      const reading = { list, row, outdated };
+      opening = reading;
       try {
-        while (dirty && !signal.aborted) {
-          dirty = false;
-          authorized ??= readAuthorizedRepositories(client, spaceId, signal);
-          const data = await readProject(
-            client,
-            selection,
-            signal,
-            authorized,
-            connections,
-            withdraw,
-            showProject,
-          );
-          if (signal.aborted) return;
-          if (selection.projectId === undefined && data.project)
-            selection = { spaceId, projectId: data.project.id };
-          if (!dirty) publish({ kind: "ready", data });
-        }
+        const read = await readTask(client, spaceId, row, current, withdraw);
+        // A signal may have outdated this answer, so the list it asked for decides first.
+        await newestList;
+        if (current.aborted) return;
+        opening = null;
+        const readAgain = reading.list !== list;
+        // `withdraw` has already taken an unreadable task off, and the next read may bring it back.
+        if (read.evidence || !readAgain)
+          publish({ kind: "ready", data: withTask(reading.list, read) });
+        if (readAgain) void openTask(reading.list, row);
       } catch (error) {
-        void fail(error);
-      } finally {
-        reading = false;
+        if (!current.aborted) void fail(error);
       }
     }
     async function follow() {
@@ -1255,17 +1330,17 @@ export function watchProject(
       });
       if (signal.aborted) return;
       // Cover writes between the initial read and establishing the subscription.
-      void refresh();
+      refresh();
       for await (const frame of stream) {
         if (signal.aborted) return;
         if (frame.type === "projects") authorized = undefined;
         if (frame.type === "projects" || frame.type === "runs" || frame.type === "roster")
-          void refresh();
+          refresh();
       }
       void fail(null);
     }
     void follow().catch(fail);
-    void refresh();
+    refresh();
   }
   void enter(stopped.signal).then((entered) => entered && start(entered).catch(fail), end);
   return () => stopped.abort();
