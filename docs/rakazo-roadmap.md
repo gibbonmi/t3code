@@ -4,7 +4,7 @@ An engineer should be able to leave during a change, return to the right decisio
 
 ## Current decision
 
-**Make every Rakazo bot on this project follow `poteto-mode`, then put the merged work into daily use and bring both forks up to date.** The bot that works on this project does not have the workflow today, and more work should not go through bots until it does. As of 22 December 2026 the first three changes are merged. An answered Rakazo task says so in the list without being opened, T3 shows the same answer in rows and counts, and the `ci` workflow on Rakazo main passes again. None of it helps until the engineer runs it. [Start with the next changes](#next-changes).
+**Finish making every Rakazo bot on this project follow `poteto-mode`, then put the merged work into daily use and bring both forks up to date.** Bots on both projects are now told to use it, but nothing yet stops one from skipping it. As of 22 December 2026 the first three changes are merged. An answered Rakazo task says so in the list without being opened, T3 shows the same answer in rows and counts, and the `ci` workflow on Rakazo main passes again. None of it helps until the engineer runs it. [Start with the next changes](#next-changes).
 
 Keep Rakazo Projects responsible for a Projects change from request through branch creation. Keep T3 responsible for native coding sessions. Link independently authorized work where it helps. Do not give both systems write access to the same working tree. Ordinary T3 must work with the integration switched off.
 
@@ -33,24 +33,21 @@ The Rakazo fork provides isolated changes, versioned permissions, check receipts
 
 These changes were tested with synthetic replies and disposable data. They have not been proved on a live server or in the packaged desktop app.
 
-Use Rakazo bots for real bounded work once [`poteto-mode` is in place](#1-make-every-bot-use-poteto-mode). Use standard T3 with Devstack for independent proof, unsupported checks and recovery. A bot's workflow cannot extend its tool grants. Treat a switch to T3 as evidence about the product.
+Use Rakazo bots for real bounded work, and check that each task [loaded `poteto-mode`](#1-make-every-bot-use-poteto-mode). Use standard T3 with Devstack for independent proof, unsupported checks and recovery. A bot's workflow cannot extend its tool grants. Treat a switch to T3 as evidence about the product.
 
 ## Next changes
 
 ### 1. Make every bot use poteto-mode
 
-- **Problem and evidence.** `poteto-mode` is the pstack skill that routes engineering work through a playbook: understand, plan, make the smallest change, prove it. On 22 December the Chief in the Space that holds the `t3code` and `rakazo` projects had only the five skills from the local `pstack-rakazo` plugin, which leaves `poteto-mode` out, and blank instructions. The `/pstack-mode` command in the Rakazo repository reaches Claude Code only.
-- **Scope and dependency.** Four parts, approved by the maintainer on 22 December:
-  1. Install Cursor's `cursor/plugins#pstack` in that Space beside `pstack-rakazo`, pinned to `ddb8f8d2a0ba1b73f23431b5f03c80a3dfc6a108`, the revision Engineer-pstack already uses.
-  2. Add a project preference to both projects that tells the bot to load `poteto-mode` with `skill_read` before any engineering task and follow the matching playbook. Every bot in a development task sees project preferences, including bots added later.
-  3. Give that Chief the activation and Rakazo translation instructions Engineer-pstack has, to cover ordinary chats.
-  4. Change Rakazo to refuse a saved plan until the bot has loaded `poteto-mode` in that task. Projects that do not require it must keep working, and the refusal must tell the bot what to load.
-- **Proof and recovery.** A read-only question and a small change must each show the skill and its playbook being read. For the refusal, a plan saved without the skill must fail and the same plan must succeed after loading it. The refusal reaches the engineer only when the local service runs a build that includes it. Undo by removing the preference, instructions and plugin, and by reverting the code change separately. If the Cursor wording misleads the bot, port the skill into `pstack-rakazo`.
+- **Problem and evidence.** `poteto-mode` is the pstack skill that routes engineering work through a playbook: understand, plan, make the smallest change, prove it. On 22 December the bot working on this project had neither the skill nor instructions to use it. The `/pstack-mode` command in the Rakazo repository reaches Claude Code only.
+- **Done on 22 December.** Work moved to the maintainer's own Space, which already has Cursor's `cursor/plugins#pstack`. The separate test account is retired. Both projects there carry a preference to load `poteto-mode` with `skill_read` first and follow the matching playbook. Every bot in a development task sees project preferences, including bots added later. Chief also has Engineer-pstack's activation and Rakazo translation instructions. In two test tasks on the Rakazo project, Rakazo's tool history shows Chief loading the skill and then a playbook, before it saved a plan in the task that needed one.
+- **Still open.** This is an instruction, not a guarantee. Rakazo must refuse a saved plan until the bot has loaded `poteto-mode` in that task. Projects that do not require it must keep working, and the refusal must tell the bot what to load. Outside project tasks, the plain Engineer bot has no such instruction. The `t3code` project has the preference but no test task yet.
+- **Proof and recovery.** A plan saved without the skill must fail and the same plan must succeed after loading it. The refusal reaches the engineer only when the local service runs a build that includes it. Undo by removing the preferences and instructions, and by reverting the code change separately. If the Cursor wording misleads the bot, port the skill into `pstack-rakazo`.
 
 ### 2. Run the merged builds
 
 - **Problem and evidence.** On 22 December the engineer's local Rakazo ran a checkout more than 50 commits behind the published overview branch, so it lacked R1 and every later fix. The local T3 launcher starts only from `rakazo/desktop-0.1.16`.
-- **Scope and dependency.** Update the local Rakazo and T3 checkouts to the published branches. The Rakazo checkout holds uncommitted edits that add search and grouping to the Projects rail. They are saved and merged with the newer code on the local branch `projects/rail-search`, which the maintainer has yet to accept or drop.
+- **Scope and dependency.** Update the local Rakazo and T3 checkouts to the published branches. T3's Rakazo page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work. The Rakazo checkout holds uncommitted edits that add search and grouping to the Projects rail. They are saved and merged with the newer code on the local branch `projects/rail-search`, which the maintainer has yet to accept or drop.
 - **Proof and recovery.** Back up the database before any migration runs. Repeat the [two-task case](rakazo/engineering-baseline.md#r1-reproduction) against the running pair, then one real Ask, approval and acceptance, and a desktop restart while signed in. Restore the previous checkout and its backup together. Never point the old build at a migrated database.
 
 ### 3. Bring both forks up to date
