@@ -89,8 +89,8 @@ it("keeps a previous pass off a repair and refuses a detail that raced the list"
     kind: "current",
     checks: [failed],
   });
-  expect(taskGroup({ ...row, phase: "verified" })).toBe("attention");
-  expect(taskGroup({ ...row, phase: "accepted" })).toBe("closed");
+  expect(taskGroup("verified")).toBe("attention");
+  expect(taskGroup("accepted")).toBe("closed");
 });
 
 it("only shows the current plan on the same task and worktree before a patch exists", () => {
@@ -923,7 +923,7 @@ it("shows a bot's reply on its own task only, and calls it an answer only while 
   expect(taskReply(expected, { ...thread, messages: "not a chat" })).toBeNull();
 });
 
-it("reads a selected task's own chat in its workspace and keeps the task when that read fails", async () => {
+it("reads only a selected task's own chat, keeps the task when that read fails, and shows an answer Rakazo reports in any selection", async () => {
   const project = {
     id: "project",
     spaceId: "home",
@@ -942,7 +942,12 @@ it("reads a selected task's own chat in its workspace and keeps the task when th
     run: null,
     activeRuns: [],
   };
-  const read = (answerChat: () => Response) => {
+  type Fields = { phase?: string; hasAnswer?: boolean };
+  const read = (
+    answerChat: () => Response,
+    listed: Fields = {},
+    detailed: Fields | null = listed,
+  ) => {
     const chatReads: Array<{ spaceId: string | null; input: unknown }> = [];
     const client = rakazoClient("http://127.0.0.1:5173", async (input, init) => {
       const request = new Request(input, init);
@@ -959,10 +964,17 @@ it("reads a selected task's own chat in its workspace and keeps the task when th
         case "/rpc/models/credentials":
           return Response.json({ json: [] });
         case "/rpc/devWorkspace/tasks/list":
-          return Response.json({ json: [row] });
+          return Response.json({ json: [{ ...row, ...listed }] });
         case "/rpc/devWorkspace/tasks/get":
           return Response.json({
-            json: { ...row, ...detailFields, activeCandidate: null, checks: [], plans: [] },
+            json: {
+              ...row,
+              ...detailFields,
+              ...detailed,
+              activeCandidate: null,
+              checks: [],
+              plans: [],
+            },
           });
         case "/rpc/threads/get":
           chatReads.push({
@@ -974,7 +986,11 @@ it("reads a selected task's own chat in its workspace and keeps the task when th
           throw new Error("Unexpected read " + path);
       }
     });
-    const selection = { spaceId: "home", projectId: "project", taskId: "task" };
+    const selection = {
+      spaceId: "home",
+      projectId: "project",
+      ...(detailed && { taskId: "task" }),
+    };
     return {
       chatReads,
       data: readRakazoProject(client, selection, new AbortController().signal),
@@ -993,6 +1009,42 @@ it("reads a selected task's own chat in its workspace and keeps the task when th
     evidence: { kind: "empty" },
     reply: null,
   });
+
+  const later = { seq: 1, role: "user", blocks: [{ kind: "text", text: "And the fix?" }] };
+  const unanswered = { ...chat, messages: [...chat.messages, later] };
+  const running = { ...chat, activeRuns: [{ status: "running" }] };
+  const waiting = { ...chat, activeRuns: [{ status: "waiting_input" }] };
+  const known = { hasAnswer: true };
+  const none = { hasAnswer: false };
+  const cases: Array<[string, unknown, Fields, Fields | null, string]> = [
+    ["unselected", chat, known, null, "answered"],
+    ["unselected without an answer", chat, none, null, "new"],
+    ["unselected on an older server", chat, {}, null, "new"],
+    ["selected", chat, known, known, "answered"],
+    ["selected before its chat caught up", unanswered, known, known, "answered"],
+    ["selected with an answer that no longer counts", chat, none, none, "new"],
+    ["selected on an older server", chat, {}, {}, "answered"],
+    ["selected on an older server after a new prompt", unanswered, {}, {}, "new"],
+    ["answered between the two reads", chat, none, known, "answered"],
+    ["asked again between the two reads", chat, known, none, "new"],
+    ["moved on between the two reads", chat, known, { ...known, phase: "planning" }, "new"],
+    ["running again", running, known, known, "working"],
+    ["waiting for input", waiting, known, known, "asking"],
+    ["planned", chat, { ...known, phase: "plan_ready" }, null, "plan_ready"],
+    ["planned and selected", chat, { ...known, phase: "plan_ready" }, known, "plan_ready"],
+    ["failed and selected", chat, { ...known, phase: "failed" }, known, "failed"],
+  ];
+  for (const [name, thread, listed, detailed, status] of cases) {
+    const { chatReads, data } = read(
+      () => Response.json({ json: thread }),
+      listed,
+      detailed && { ...listed, ...detailed },
+    );
+    const { tasks, task } = await data;
+    expect(tasks, name).toMatchObject([{ phase: listed.phase ?? "new", status }]);
+    expect(task?.status, name).toBe(detailed ? status : undefined);
+    expect(chatReads.length, name).toBe(detailed ? 1 : 0);
+  }
 });
 
 it("creates one task per request, approves and accepts in its workspace, and reports what Rakazo refused", async () => {
