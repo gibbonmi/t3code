@@ -35,6 +35,7 @@ import {
   RefreshCwIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
+import { type DesktopSession, rakazoSessions } from "../connection/rakazoSession";
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { cn, randomUUID } from "../lib/utils";
@@ -89,7 +90,6 @@ function useLabels(): Record<string, string> {
   };
 }
 
-type DesktopSession = NonNullable<ReturnType<typeof desktopSession>>;
 type WriteStatus = { kind: "sending" | "failed" } | { kind: "rejected"; message: string };
 
 const AGENT_STATUSES = new Set(["planning", "working", "checking"]);
@@ -270,10 +270,6 @@ function ImportReview({
   );
 }
 
-// Retain the native session across route changes, never across renderer reloads. The relay can't
-// name the account, so each login is its own.
-let signedInSession: (DesktopSession & { loginId: string }) | undefined;
-
 function DesktopSignIn({
   url,
   onSignedIn,
@@ -303,7 +299,7 @@ function DesktopSignIn({
         setStatus("denied");
         return;
       }
-      if (form.isConnected) onSignedIn(session);
+      if (form.isConnected) onSignedIn({ ...session, resumeId: randomUUID() });
     } catch {
       setStatus("offline");
     }
@@ -368,11 +364,28 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   // What the selection opened, so a reread keeps a default project when Rakazo's order changes.
   const opened = useRef(selection);
   const [query, setQuery] = useState("");
-  const [session, setSession] = useState(signedInSession);
+  const [session, setSession] = useState<DesktopSession | null>();
   // Only asks whose the session is. The visit's client does the rest.
-  const [connection, setConnection] = useState(() => makeClient(origin, signedInSession?.token));
+  const [connection, setConnection] = useState(() => makeClient(origin));
   const [visit, setVisit] = useState<RakazoVisit | null>(null);
   const client = visit?.rakazo;
+  const restoring = Boolean(rakazoDesktopUrl && session === undefined);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the encrypted desktop session before offering sign-in
+  useEffect(() => {
+    if (!rakazoDesktopUrl) return;
+    let active = true;
+    void rakazoSessions(origin)
+      .restore()
+      .then((saved) => {
+        if (!active) return;
+        setSession(saved);
+        setConnection(() => makeClient(origin, saved?.token));
+      });
+    return () => {
+      active = false;
+    };
+  }, [origin]);
   // One import at a time, bound to the workspace it was reviewed in.
   const [review, setReview] = useState<{
     spaceId: string;
@@ -426,19 +439,29 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setQuery("");
     select(next);
   }
-  function connect(next?: DesktopSession) {
+  async function connect(next: DesktopSession) {
+    forgetVisit();
+    await rakazoSessions(origin).save(next);
+    setVisit(null);
+    setSession(next);
+    // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
+    setConnection(() => makeClient(origin, next.token));
+    openAt({});
+  }
+  function disconnectSession(resumeId: string) {
     forgetVisit();
     setVisit(null);
-    signedInSession = next && { ...next, loginId: randomUUID() };
-    setSession(signedInSession);
-    // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
-    setConnection(() => makeClient(origin, next?.token));
+    setSession(undefined);
+    setConnection(null);
     openAt({});
+    void rakazoSessions(origin)
+      .clear(resumeId)
+      .then(() => setSession(null));
   }
   function signOut() {
     if (!rakazoDesktopUrl || !session) return;
     const { token } = session;
-    connect();
+    disconnectSession(session.resumeId);
     const failed = () => {
       toastManager.add({
         type: "warning",
@@ -646,7 +669,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         }
         // A desktop session shows its end only here. A browser's account has just named itself.
         if (session) {
-          connect();
+          disconnectSession(session.resumeId);
           return;
         }
         dropPending();
@@ -668,7 +691,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     let entered: RakazoVisit | null = null;
     const stop = watchProject(
       async (signal) => {
-        const owner = session ? session.loginId : await readAccount(connection, signal);
+        const owner = session ? session.resumeId : await readAccount(connection, signal);
         signal.throwIfAborted();
         entered = enter(owner, entered);
         return entered && { client: entered.rakazo, selection };
@@ -842,13 +865,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         }}
         className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both border-t p-4 outline-none md:p-6"
       >
-        {rakazoDesktopUrl && !signedIn ? (
+        {rakazoDesktopUrl && !signedIn && !restoring ? (
           <div className="grid justify-items-center py-12">
             <DesktopSignIn url={rakazoDesktopUrl} onSignedIn={connect} />
           </div>
         ) : !data ? (
           <div className="m-auto grid max-w-lg justify-items-start gap-4 py-12" role="status">
-            {connection && state.kind === "loading" ? (
+            {restoring || (connection && state.kind === "loading") ? (
               <T>Loading…</T>
             ) : state.kind === "denied" ? (
               <Button

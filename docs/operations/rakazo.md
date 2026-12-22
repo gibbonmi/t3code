@@ -12,7 +12,11 @@ RAKAZO_DESKTOP=1 VITE_RAKAZO_ORIGIN=http://127.0.0.1:5173 VITE_RAKAZO_API_ORIGIN
 
 Leave the T3 HTTP and WebSocket overrides unset. Save drafts before switching. Paste the printed Local URL into **View → Use Custom Frontend…** in T3. Choose **Trust and Use** only for a checkout you trust, including future edits. Keep Vite running. **View → Restore Bundled Frontend** switches back.
 
-Select **Rakazo projects** and sign in with a local Rakazo email and password. This development-only relay requires IPv4 loopback for both Vite and the API. It streams a fixed set of reads, relays the panel's writes (import, ask, plan approval, acceptance, a task's next model) only when the request names its workspace, relays a chat read only for a single task in a named workspace, and handles native sign-in and sign-out without forwarding cookies. The renderer holds the session in memory while you navigate. A reload requires a new sign-in. Links to the Rakazo web app use the browser's separate login. If Projects is restricted, the authorized bot roster remains available.
+Select **Rakazo projects** and sign in with a local Rakazo email and password. T3 saves the session token and account email in its encrypted desktop connection catalog. It never saves your password. With the same frontend and Rakazo addresses, you stay signed in across reloads and app restarts until you sign out or Rakazo rejects the session. If desktop secure storage is unavailable, the session lasts until you reload or quit.
+
+Choose **Sign out of Rakazo** to forget the session on this device. Links to the Rakazo web app use the browser's separate login. If Projects is restricted, the authorized bot roster remains available.
+
+This development-only relay requires IPv4 loopback for both Vite and the API. It streams a fixed set of reads, relays the panel's writes (import, ask, plan approval, acceptance, a task's next model) only when the request names its workspace, relays a chat read only for a single task in a named workspace, and handles native sign-in and sign-out without forwarding cookies.
 
 ## Use a standalone browser
 
