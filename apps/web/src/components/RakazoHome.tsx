@@ -416,23 +416,21 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     queuedPick.current = null;
     setSwitching(null);
   }
-  function connect(next?: DesktopSession) {
+  /** Opens a selection with nothing on screen left from the last one. */
+  function openAt(next: RakazoSelection) {
     dropPending();
+    setState({ kind: "loading" });
+    setQuery("");
+    select(next);
+  }
+  function connect(next?: DesktopSession) {
     forgetVisit();
     setVisit(null);
     signedInSession = next && { ...next, loginId: randomUUID() };
     setSession(signedInSession);
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
     setConnection(() => makeClient(origin, next?.token));
-    setState({ kind: "loading" });
-    setQuery("");
-    select({});
-  }
-  function openWorkspace(spaceId: string) {
-    dropPending();
-    setState({ kind: "loading" });
-    setQuery("");
-    select({ spaceId });
+    openAt({});
   }
   function signOut() {
     if (!rakazoDesktopUrl || !session) return;
@@ -601,47 +599,52 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   }
 
   const enter = useEffectEvent((owner: string | null, entered: RakazoVisit | null) => {
+    if (owner === null) {
+      // Signed out, or no longer known to be the last account, so nothing waits for the next one.
+      dropPending();
+      forgetVisit();
+      setVisit(null);
+      setQuery("");
+      opened.current = {};
+      setState({ kind: "denied" });
+      return null;
+    }
     const current = entered ?? visit;
-    const next = openVisit(origin, owner, current, () => {
-      const bound = session || owner === null ? connection : makeClient(origin, undefined, owner);
+    const next = openVisit(origin, owner, () => {
+      const bound = session ? connection : makeClient(origin, undefined, owner);
       if (!bound) throw new Error("No Rakazo client");
       return bound;
     });
     setVisit(next);
-    if (!current || next === current) return next;
-    // Another account signed in, so nothing the last one opened or began carries over.
-    dropPending();
-    setState({ kind: "loading" });
-    setQuery("");
-    select({});
+    if (next === current || (!current && !next.project)) return next;
+    // An account that comes back opens the project it left. Another one starts on its own default.
+    openAt({ ...next.project });
     return null;
   });
-  const receive = useEffectEvent((next: RakazoState, chosen: RakazoSelection) => {
-    if (next.kind === "denied") {
-      // A late reply belongs to access that has just ended.
-      dropPending();
-      setVisit(null);
-      if (chosen.spaceId !== undefined) {
+  const receive = useEffectEvent(
+    (next: RakazoState, chosen: RakazoSelection, entered: RakazoVisit | null) => {
+      if (next.kind === "denied") {
         // Membership of a chosen workspace can end while the session lives on.
-        setState({ kind: "loading" });
-        select({});
-        return;
+        if (chosen.spaceId !== undefined) {
+          openAt({});
+          return;
+        }
+        // A desktop session shows its end only here. A browser's account has just named itself.
+        if (session) {
+          connect();
+          return;
+        }
+        dropPending();
+        opened.current = {};
       }
-      // Whoever signs in next starts from their own default.
-      opened.current = {};
-      if (rakazoDesktopUrl) {
-        forgetVisit();
-        signedInSession = undefined;
-        setSession(undefined);
-        setConnection(null);
+      if (next.kind === "ready" && next.data.project) {
+        const project = { spaceId: next.data.workspace.id, projectId: next.data.project.id };
+        opened.current = { ...chosen, ...project };
+        if (entered) entered.project = project;
       }
-    }
-    if (next.kind === "ready" && next.data.project) {
-      const { workspace, project } = next.data;
-      opened.current = { ...chosen, spaceId: workspace.id, projectId: project.id };
-    }
-    setState(next);
-  });
+      setState(next);
+    },
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
   useEffect(() => {
@@ -655,7 +658,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         entered = enter(owner, entered);
         return entered && { client: entered.rakazo, selection };
       },
-      (next) => receive(next, selection),
+      (next) => receive(next, selection, entered),
     );
     const reconnect = () => select({ ...opened.current });
     const disconnect = () => {
@@ -758,7 +761,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                     <span className="block truncate">{session.email}</span>
                   </MenuGroupLabel>
                 )}
-                <MenuRadioGroup value={data.workspace.id} onValueChange={openWorkspace}>
+                <MenuRadioGroup
+                  value={data.workspace.id}
+                  onValueChange={(spaceId: string) => openAt({ spaceId })}
+                >
                   {data.workspaces.map((workspace) => (
                     <MenuRadioItem key={workspace.id} value={workspace.id}>
                       <span className="truncate">{workspace.name}</span>

@@ -11,10 +11,12 @@ export type SavedAsk = {
 /** One account's use of one Rakazo, in memory only. Its client acts as that account or not at all. */
 export type RakazoVisit = {
   readonly origin: string;
-  /** Null for an account Rakazo didn't name, which is never recognized again. */
-  readonly owner: string | null;
+  /** The account Rakazo named, or one desktop sign-in. */
+  readonly owner: string;
   readonly rakazo: NonNullable<ReturnType<typeof rakazoClient>>;
   readonly asks: Map<string, SavedAsk>;
+  /** The project this account last had open, for when it comes back to the page. */
+  project?: { spaceId: string; projectId: string };
 };
 
 let kept: RakazoVisit | null = null;
@@ -22,15 +24,12 @@ let kept: RakazoVisit | null = null;
 /** The visit this account is on or left. Another account's is dropped. */
 export function openVisit(
   origin: string,
-  owner: string | null,
-  current: RakazoVisit | null,
+  owner: string,
   makeClient: () => RakazoVisit["rakazo"],
-) {
-  if (current?.owner === owner) return current;
-  if (owner !== null && kept?.owner === owner && kept.origin === origin) return kept;
-  const visit: RakazoVisit = { origin, owner, rakazo: makeClient(), asks: new Map() };
-  if (owner !== null) kept = visit;
-  return visit;
+): RakazoVisit {
+  if (kept?.owner !== owner || kept.origin !== origin)
+    kept = { origin, owner, rakazo: makeClient(), asks: new Map() };
+  return kept;
 }
 
 export function forgetVisit() {

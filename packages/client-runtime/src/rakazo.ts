@@ -199,7 +199,9 @@ const Workspace = Schema.Struct({ id: Schema.String, name: Schema.String });
 const decodeNavigation = Schema.decodeUnknownSync(
   Schema.Struct({
     current: Schema.Struct({ ...Workspace.fields, bots: Schema.Unknown }),
-    spaces: Schema.Array(Workspace),
+    spaces: Schema.Array(
+      Schema.Struct({ ...Workspace.fields, paused: Schema.optional(Schema.Boolean) }),
+    ),
   }),
 );
 const isAccount = Schema.is(Schema.Struct({ userId: Schema.NonEmptyString }));
@@ -1028,15 +1030,26 @@ export async function acceptChange(
 }
 
 /**
- * The account the browser's cookies act as. Null when Rakazo has no such call, or withholds it
- * because the account's own workspace is paused.
+ * The account the browser's cookies act as. Null when Rakazo names none, because nobody is signed
+ * in or every workspace the account can open is paused.
  */
 export async function readAccount(client: Router, signal: AbortSignal) {
-  try {
-    const reply = await client.me(undefined, { signal, context: { spaceId: null } });
+  async function nameIn(spaceId: string | null) {
+    const reply = await client.me(undefined, { signal, context: { spaceId } });
     return isAccount(reply) ? reply.userId : null;
+  }
+  try {
+    return await nameIn(null).catch(async (error: unknown) => {
+      if (!(error instanceof ORPCError) || error.status !== 403) throw error;
+      // A paused workspace names nobody, but it still lists the ones that can.
+      const { spaces } = decodeNavigation(
+        await client.spaces.list(undefined, { signal, context: { spaceId: null } }),
+      );
+      const active = spaces.find((space) => !space.paused);
+      return active ? nameIn(active.id) : null;
+    });
   } catch (error) {
-    if (error instanceof ORPCError && (error.status === 403 || error.status === 404)) return null;
+    if (accessDenied(error)) return null;
     throw error;
   }
 }

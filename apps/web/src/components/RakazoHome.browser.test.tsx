@@ -178,14 +178,19 @@ function serveRakazo({
     repositoryKey: "rakazo",
   }));
   const bots = ["Chief", "Builder"];
-  // Whose cookies the browser holds. A Rakazo without `me` can't say.
-  const signedIn = { as: "first", names: true, next: null as string | null };
+  // Whose cookies the browser holds, if anyone's.
+  const signedIn = { as: "first" as string | null, next: null as string | null };
   const creates: Array<string | null> = [];
   const createReply = Promise.withResolvers<void>();
   const taskReply = Promise.withResolvers<void>();
   const updates = { hold: null as Promise<void> | null, lose: false };
   const writes: Write[] = [];
-  const requests: Array<{ path: string; expected: string | null; as: string }> = [];
+  const requests: Array<{
+    path: string;
+    spaceId: string | null;
+    expected: string | null;
+    as: string | null;
+  }> = [];
   const chatReads: Write[] = [];
   let task: ServedTask | null = null;
   const findTask = (id: string | undefined) =>
@@ -208,8 +213,8 @@ function serveRakazo({
     const body = (await request.json().catch(() => ({}))) as { json?: Record<string, string> };
     const sent = body.json ?? {};
     const expected = request.headers.get("x-rakazo-expected-user-id");
-    requests.push({ path, expected, as: signedIn.as });
-    if (expected !== null && expected !== signedIn.as)
+    requests.push({ path, spaceId: requested, expected, as: signedIn.as });
+    if (signedIn.as === null || (expected !== null && expected !== signedIn.as))
       return Response.json(
         { json: { defined: false, code: "UNAUTHORIZED", status: 401, message: "Unauthorized" } },
         { status: 401 },
@@ -218,7 +223,6 @@ function serveRakazo({
       writes.push({ path, spaceId: requested, input: sent });
     switch (path) {
       case "/rpc/me": {
-        if (!signedIn.names) return new Response("404 Not Found", { status: 404 });
         const reply = Response.json({ json: { userId: signedIn.as } });
         signedIn.as = signedIn.next ?? signedIn.as;
         signedIn.next = null;
@@ -843,6 +847,10 @@ it("keeps the project it opened by default, and opens no other once that one is 
   window.dispatchEvent(new Event("online"));
   await expect.element(project).toMatchTextContent("rakazo");
   await expect.element(prompt).toHaveValue("Only for rakazo");
+  await screen.rerender(<></>);
+  await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await expect.element(project).toMatchTextContent("rakazo");
+  await expect.element(prompt).toHaveValue("Only for rakazo");
 
   const [archived] = rakazo.projects.splice(1, 1);
   await screen.getByRole("button", { name: "Refresh" }).click();
@@ -861,7 +869,7 @@ it("keeps the project it opened by default, and opens no other once that one is 
 it.each([
   { when: "comes back to the page", leaves: true, race: false },
   { when: "focuses the page", leaves: false, race: false },
-  { when: "comes back as Rakazo names the first", leaves: true, race: true },
+  { when: "focuses the page as Rakazo names the first", leaves: false, race: true },
 ])(
   "shows a second account none of the first one's words when it $when",
   async ({ leaves, race }) => {
@@ -869,6 +877,8 @@ it.each([
     await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
     const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
     await prompt.fill("Private words");
+    const search = screen.getByRole("searchbox", { name: "Find task or bot" });
+    await search.fill("Private search");
     const unguarded = () =>
       rakazo.requests.filter(({ path, expected }) => path !== "/rpc/me" && expected === null);
     expect(unguarded()).toEqual([]);
@@ -883,7 +893,10 @@ it.each([
       .poll(() => rakazo.requests.some(({ expected }) => expected === "second"))
       .toBe(true);
     await expect.element(prompt).toHaveValue("");
+    await expect.element(search).toHaveValue("");
     expect(unguarded()).toEqual([]);
+    // The second account starts on its own default, never on what the first one had open.
+    expect(rakazo.requests.find(({ expected }) => expected === "second")?.spaceId).toBe(null);
     expect(rakazo.writes).toEqual([]);
   },
 );
@@ -903,19 +916,24 @@ it("sends nothing as an account that replaced the one on screen, and forgets the
   await expect.element(prompt).toHaveValue("");
 });
 
-it("keeps words only while the page is open when Rakazo can't name the account", async () => {
+it("keeps nothing once the session ends, even for the account that ended it", async () => {
   const rakazo = serveRakazo({ projectIn: ["home"] });
-  rakazo.signedIn.names = false;
   await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
   const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
-  await prompt.fill("Whose words");
-  window.dispatchEvent(new Event("offline"));
-  await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
-  window.dispatchEvent(new Event("online"));
-  await expect.element(prompt).toHaveValue("Whose words");
-  await screen.rerender(<></>);
-  await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const search = screen.getByRole("searchbox", { name: "Find task or bot" });
+  await prompt.fill("Private words");
+  await search.fill("Private search");
+  rakazo.signedIn.as = null;
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(screen.getByRole("link", { name: "Sign in to Rakazo" })).toBeVisible();
+
+  rakazo.requests.length = 0;
+  rakazo.signedIn.as = "first";
+  window.dispatchEvent(new Event("focus"));
   await expect.element(prompt).toHaveValue("");
+  await expect.element(search).toHaveValue("");
+  const opened = rakazo.requests.find(({ path }) => path === "/rpc/spaces/list");
+  expect(opened?.spaceId).toBe(null);
 });
 
 it("keeps a draft and its unanswered ask on the picked bot, and offers no other in its place", async () => {
