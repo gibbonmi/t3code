@@ -510,6 +510,17 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     }, failed);
   }
   const retry = () => select({ ...opened.current });
+  function refusalOf(
+    outcome: Awaited<ReturnType<typeof approvePlan | typeof acceptChange>>,
+    project: { name: string },
+  ) {
+    if (outcome.kind === "rejected") return outcome.message;
+    if (outcome.kind === "refused")
+      return gt`Rakazo denied access to ${{ repository: project.name }}`;
+    if (outcome.kind === "unaccepted")
+      return gt`This change isn't accepted in Rakazo. Check it before you accept again.`;
+    return null;
+  }
   function confirmImport(spaceId: string, repository: AvailableRepository) {
     if (!client || pendingImport.current) return;
     const run = new AbortController();
@@ -557,7 +568,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     );
   }
 
-  function approve(spaceId: string, approval: PlanApproval) {
+  function approve(spaceId: string, project: { name: string }, approval: PlanApproval) {
     if (!client || pendingWrite.current) return;
     const run = new AbortController();
     pendingWrite.current = run;
@@ -566,11 +577,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       (outcome) => {
         if (pendingWrite.current !== run) return;
         pendingWrite.current = null;
-        setApproving(
-          outcome.kind === "rejected"
-            ? { approval, status: { kind: "rejected", message: outcome.message } }
-            : null,
-        );
+        const message = refusalOf(outcome, project);
+        setApproving(message === null ? null : { approval, status: { kind: "rejected", message } });
         retry();
       },
       () => {
@@ -582,6 +590,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   }
   function accept(
     spaceId: string,
+    project: { name: string },
     target: { taskId: string; candidateId: string },
     revision: number,
   ) {
@@ -594,24 +603,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     pendingWrite.current = run;
     setAccepting({ ...target, operationKey, status: { kind: "sending" } });
     void acceptChange(client, spaceId, target, operationKey, run.signal).then(
-      (answer) => {
+      (outcome) => {
         if (pendingWrite.current !== run) return;
         pendingWrite.current = null;
-        const outcome =
-          answer.kind === "unaccepted"
-            ? {
-                kind: "rejected" as const,
-                message: gt`This change isn't accepted in Rakazo. Check it before you accept again.`,
-              }
-            : answer;
+        const message = refusalOf(outcome, project);
         setAccepting(
-          outcome.kind === "rejected"
-            ? {
-                ...target,
-                operationKey,
-                status: { kind: "rejected", message: outcome.message, revision },
-              }
-            : null,
+          message === null
+            ? null
+            : { ...target, operationKey, status: { kind: "rejected", message, revision } },
         );
         if (outcome.kind === "accepted" && !outcome.branchGone)
           toastManager.add({
@@ -684,7 +683,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       setVisit(null);
       setQuery("");
       opened.current = {};
-      setState({ kind: "denied" });
+      setState({ kind: "denied", sessionEnded: true });
       return null;
     }
     const current = entered ?? visit;
@@ -720,12 +719,16 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           return;
         }
         // A desktop session shows its end only here. A browser's account has just named itself.
-        if (session) {
+        if (session && next.sessionEnded) {
           disconnectSession(session.resumeId);
           return;
         }
         dropPending();
         opened.current = {};
+        if (session) {
+          setState({ kind: "offline" });
+          return;
+        }
       }
       if (next.kind === "ready" && next.data.project) {
         const project = { spaceId: next.data.workspace.id, projectId: next.data.project.id };
@@ -1458,7 +1461,9 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                 </>
                               }
                               busy={<T>Approving…</T>}
-                              onPress={() => approval && approve(data.workspace.id, approval)}
+                              onPress={() =>
+                                approval && approve(data.workspace.id, project, approval)
+                              }
                             />
                           </div>
                         ) : evidence?.kind === "empty" ? (
@@ -1577,6 +1582,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             evidence?.kind === "current" &&
                             accept(
                               data.workspace.id,
+                              project,
                               {
                                 taskId: acceptTarget.taskId,
                                 candidateId: acceptTarget.candidateId,

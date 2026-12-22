@@ -955,12 +955,15 @@ function taskTitle(prompt: string) {
     : characters.slice(0, TITLE_LENGTH).join("");
 }
 
-/** A refusal the person can read, apart from a failure a retry with the same key may fix. */
+/**
+ * A refusal the person can read, apart from a failure a retry with the same key may fix. No write
+ * ends the sign-in, since Rakazo also answers 401 for a workspace the person has left. The next
+ * read decides.
+ */
 function refusal(error: unknown) {
   // Rakazo's own client counts these as uncertain delivery, so a retry must keep its key.
   if (error instanceof ORPCError && (error.status === 408 || error.status === 429)) throw error;
-  if (error instanceof ORPCError && (error.status === 401 || error.status === 403))
-    return { kind: "refused" } as const;
+  if (accessDenied(error)) return { kind: "refused" } as const;
   if (error instanceof ORPCError && error.status >= 400 && error.status < 500)
     return { kind: "rejected", message: error.message } as const;
   throw error;
@@ -1178,7 +1181,9 @@ export async function readAccount(client: Router, signal: AbortSignal) {
 }
 
 export type RakazoState =
-  | { kind: "loading" | "offline" | "denied" | "dropped" }
+  | { kind: "loading" | "offline" | "dropped" }
+  /** Rakazo also refuses a session that is still valid, such as one in a paused workspace. */
+  | { kind: "denied"; sessionEnded: boolean }
   | { kind: "ready"; data: ProjectRead };
 
 /** Takes a task Rakazo couldn't read off the page, with everything that could act on it. */
@@ -1240,8 +1245,10 @@ export function watchProject(
   const signal = AbortSignal.any([stopped.signal, failed.signal]);
   function end(error: unknown) {
     if (stopped.signal.aborted) return;
+    const sessionEnded = error instanceof ORPCError && error.status === 401;
     if (error instanceof TaskDropped) publish({ kind: "dropped" });
-    else publish({ kind: accessDenied(error) ? "denied" : "offline" });
+    else if (accessDenied(error)) publish({ kind: "denied", sessionEnded });
+    else publish({ kind: "offline" });
   }
   async function fail(error: unknown) {
     if (signal.aborted) return;

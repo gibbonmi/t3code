@@ -24,6 +24,7 @@ import {
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import { msg } from "gt-react";
 import {
+  BearerConnectionCredential,
   ConnectionTransientError,
   ConnectionBlockedError,
   CredentialStore,
@@ -783,6 +784,20 @@ export class RakazoSessionStore extends Context.Service<
   }
 >()("@t3tools/web/connection/storage/RakazoSessionStore") {}
 
+// The released app shares this catalog and drops fields it doesn't know, but keeps credentials
+// whose connection it doesn't have. No connection id starts with "rakazo:".
+const RAKAZO_SESSION_ID = "rakazo:session";
+const RakazoSessionJson = Schema.fromJsonString(Schema.Unknown);
+const decodeRakazoSession = Schema.decodeOption(RakazoSessionJson);
+const encodeRakazoSession = Schema.encodeSync(RakazoSessionJson);
+
+function rakazoSessionIn({ credentials }: ConnectionCatalogDocumentType): unknown {
+  const saved = credentials.find((entry) => entry.connectionId === RAKAZO_SESSION_ID)?.credential;
+  return saved?._tag === "BearerConnectionCredential"
+    ? Option.getOrUndefined(decodeRakazoSession(saved.token))
+    : undefined;
+}
+
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const { handle: database } = yield* Effect.acquireRelease(
@@ -1203,11 +1218,24 @@ export const layer = Layer.effectContext(
 
     return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(
       Context.add(RakazoSessionStore, {
-        read: catalog.readStored.pipe(Effect.map((document) => document.rakazoSession)),
+        read: catalog.readStored.pipe(Effect.map(rakazoSessionIn)),
         update: (change) =>
-          catalog.update(({ rakazoSession, ...document }) => {
-            const next = change(rakazoSession);
-            return next === undefined ? document : { ...document, rakazoSession: next };
+          catalog.update((document) => {
+            const next = change(rakazoSessionIn(document));
+            const credentials =
+              next === undefined
+                ? removeCatalogValue(
+                    document.credentials,
+                    (value) => value.connectionId,
+                    RAKAZO_SESSION_ID,
+                  )
+                : replaceCatalogValue(document.credentials, (value) => value.connectionId, {
+                    connectionId: RAKAZO_SESSION_ID,
+                    credential: new BearerConnectionCredential({
+                      token: encodeRakazoSession(next),
+                    }),
+                  });
+            return { ...document, credentials };
           }),
       }),
       Context.add(PullRequestRoutingPermissions, pullRequestRoutingPermissions),

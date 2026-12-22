@@ -1,29 +1,34 @@
-import { EMPTY_CONNECTION_CATALOG_DOCUMENT } from "@t3tools/client-runtime/platform";
+import {
+  ConnectionCatalogDocument,
+  EMPTY_CONNECTION_CATALOG_DOCUMENT,
+} from "@t3tools/client-runtime/platform";
+import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render, stubGlobal } from "../../test/render";
 
-it("restores the desktop session offline, forgets it on sign-out and saves a new login", async () => {
+// The released app writes the same catalog, and drops every field it doesn't know.
+const ReleasedCatalog = Schema.fromJsonString(
+  Schema.Struct(
+    Struct.pick(ConnectionCatalogDocument.fields, Struct.keys(EMPTY_CONNECTION_CATALOG_DOCUMENT)),
+  ),
+);
+const decodeReleased = Schema.decodeSync(ReleasedCatalog);
+const encodeReleased = Schema.encodeSync(ReleasedCatalog);
+
+it("keeps the desktop session until Rakazo rejects it or the person signs out", async () => {
   const origin = "http://127.0.0.1:5173";
   const scope = {
     origin,
     apiOrigin: import.meta.env.VITE_RAKAZO_API_ORIGIN?.trim() || origin,
     relayUrl: "http://127.0.0.1:5174/__rakazo",
   };
-  const otherConnections = { ...EMPTY_CONNECTION_CATALOG_DOCUMENT, pinnedEnvironmentIds: ["work"] };
-  const resumeKey = "t3code:rakazo:resume";
-  localStorage.setItem(resumeKey, JSON.stringify("first-login"));
+  const pinnedEnvironmentIds = [EnvironmentId.make("work")];
   let writable = true;
-  let catalog = JSON.stringify({
-    ...otherConnections,
-    rakazoSession: {
-      ...scope,
-      resumeId: "first-login",
-      token: "saved-session",
-      email: "person@example.com",
-    },
-  });
+  let catalog = JSON.stringify(EMPTY_CONNECTION_CATALOG_DOCUMENT);
   using _bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "linux",
     getSystemLocale: () => "en-US",
@@ -39,6 +44,7 @@ it("restores the desktop session offline, forgets it on sign-out and saves a new
     },
   });
   const authorizations: Array<string | null> = [];
+  let refusal: 401 | 403 | null = 403;
   using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     if (request.url === scope.relayUrl + "/api/auth/sign-in/email") {
@@ -46,10 +52,25 @@ it("restores the desktop session offline, forgets it on sign-out and saves a new
     }
     if (request.url === scope.relayUrl + "/rpc/spaces/list") {
       authorizations.push(request.headers.get("Authorization"));
+      if (refusal) {
+        const code = refusal === 403 ? "FORBIDDEN" : "UNAUTHORIZED";
+        const json = { defined: false, code, status: refusal, message: "Access denied" };
+        return Response.json({ json }, { status: refusal });
+      }
     }
     throw new TypeError("Offline");
   });
   vi.stubEnv("RAKAZO_DESKTOP_URL", scope.relayUrl);
+  const { rakazoSessions } = await import("../connection/rakazoSession");
+  const sessions = rakazoSessions(origin);
+  await sessions.save({
+    resumeId: "first-login",
+    token: "saved-session",
+    email: "person@example.com",
+  });
+  // A crash loses what browser storage hadn't written yet.
+  localStorage.clear();
+  catalog = encodeReleased({ ...decodeReleased(catalog), pinnedEnvironmentIds });
   const { RakazoHome } = await import("./RakazoHome");
   const { liveT3Models } = await import("./RakazoAsk.logic");
   const models = liveT3Models([], DEFAULT_UNIFIED_SETTINGS, null);
@@ -60,28 +81,46 @@ it("restores the desktop session offline, forgets it on sign-out and saves a new
   const offline = screen.getByText(/Rakazo disconnected/);
   await expect.element(offline).toBeVisible();
   expect(authorizations).toEqual(["Bearer saved-session"]);
+  expect(catalog).toContain("saved-session");
 
-  await screen.getByRole("button", { name: "Sign out of Rakazo" }).click();
+  refusal = 401;
+  window.dispatchEvent(new Event("focus"));
   await expect.element(screen.getByLabelText("Email")).toBeVisible();
-  expect(JSON.parse(catalog)).toEqual(otherConnections);
+  expect(authorizations).toEqual(["Bearer saved-session", "Bearer saved-session"]);
+  expect(JSON.parse(catalog)).toEqual({
+    ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+    pinnedEnvironmentIds,
+  });
 
-  await screen.getByLabelText("Email").fill("other@example.com");
-  await screen.getByLabelText("Password").fill("test-password");
-  await screen.getByRole("button", { name: "Sign in to Rakazo" }).click();
+  refusal = null;
+  async function signIn(email: string) {
+    await screen.getByLabelText("Email").fill(email);
+    await screen.getByLabelText("Password").fill("test-password");
+    await screen.getByRole("button", { name: "Sign in to Rakazo" }).click();
+  }
+  await signIn("other@example.com");
   await expect.element(offline).toBeVisible();
   expect(authorizations.at(-1)).toBe("Bearer new-session");
-  const resumeId = JSON.parse(localStorage.getItem(resumeKey) ?? "null");
-  expect(resumeId).toBeTypeOf("string");
-  expect(resumeId).not.toBe("first-login");
-  expect(JSON.parse(catalog)).toEqual({
-    ...otherConnections,
-    rakazoSession: { ...scope, resumeId, token: "new-session", email: "other@example.com" },
+  await expect(sessions.restore()).resolves.toEqual({
+    ...scope,
+    resumeId: expect.not.stringMatching("first-login"),
+    token: "new-session",
+    email: "other@example.com",
   });
+  expect(JSON.parse(catalog)).toMatchObject({ pinnedEnvironmentIds });
   writable = false;
   await sessionButton.click();
   await expect.element(screen.getByLabelText("Email")).toBeVisible();
-  expect(localStorage.getItem(resumeKey)).toBeNull();
-  await screen.unmount();
-  await using reopened = await render(<RakazoHome origin={origin} t3Models={models} />);
-  await expect.element(reopened.getByLabelText("Email")).toBeVisible();
+
+  // This login never reaches the catalog, which still holds the one ended before it.
+  await signIn("third@example.com");
+  await expect.element(offline).toBeVisible();
+  await sessionButton.click();
+  await expect.element(screen.getByLabelText("Email")).toBeVisible();
+  expect(catalog).toContain("new-session");
+  const restarted: typeof import("../connection/rakazoSession") = await import(
+    // A second copy of the module starts without the first one's memory, as a restart does.
+    /* @vite-ignore */ new URL("../connection/rakazoSession.ts?restarted", import.meta.url).href
+  );
+  await expect(restarted.rakazoSessions(origin).restore()).resolves.toBeNull();
 });
