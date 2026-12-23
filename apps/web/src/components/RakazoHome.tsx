@@ -23,6 +23,7 @@ import {
   type ReadRequest,
   type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
+import { taskActions, type TaskOffer } from "@t3tools/client-runtime/rakazo-task-actions";
 import { T, useGT, useLocale } from "gt-react";
 import {
   ArchiveRestoreIcon,
@@ -108,6 +109,12 @@ type WriteStatus =
 const AGENT_STATUSES = new Set(["planning", "working", "checking"]);
 // A run is open and keeps its model, so the next turn's model waits until it ends.
 const RUN_STATUSES = new Set(["planning", "working", "asking"]);
+
+/**
+ * Rakazo drops a message that arrives just before a stop, and refuses the bot's writes while a check
+ * or a recovery holds the task's files.
+ */
+const HOLDS_MESSAGES: ReadonlySet<TaskOffer["kind"]> = new Set(["stop", "recover", "check"]);
 
 /** What a task saves as its own once this pick is answered. */
 function ownAfter(pick: TaskModelPick) {
@@ -464,6 +471,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     approval: PlanApproval;
     status: WriteStatus;
   } | null>(null);
+  const [approved, setApproved] = useState<PlanApproval | null>(null);
   const [accepting, setAccepting] = useState<{
     taskId: string;
     candidateId: string;
@@ -618,6 +626,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         pendingWrite.current = null;
         const message = refusalOf(outcome, project);
         setApproving(message === null ? null : { approval, status: { kind: "rejected", message } });
+        if (outcome.kind === "approved") setApproved(approval);
         retry();
       },
       () => {
@@ -823,8 +832,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const project = data?.project;
   const task = data?.task;
   const evidence = data?.evidence;
-  if (data && evidence && "detail" in evidence)
-    taskControls.settle(evidence.detail, data.chat?.run ?? null);
+  const run = data?.chat?.run ?? null;
+  const detail = evidence && "detail" in evidence ? evidence.detail : null;
+  const actions = detail && taskActions(detail, run);
+  if (detail && actions) taskControls.settle(detail, actions);
   const planned = evidence && "approval" in evidence ? evidence : null;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();
@@ -883,7 +894,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     (approving.status.kind !== "failed" || retryStands)
       ? approving
       : null;
-  const offeredApproval = planned?.approval ?? null;
+  // Rakazo never takes an approval back to a draft, so a read that still offers it began before it.
+  const offeredApproval =
+    planned?.approval &&
+    (planned.approval.taskId !== approved?.taskId ||
+      planned.approval.continueNonce !== approved.continueNonce)
+      ? planned.approval
+      : null;
   const approval =
     offeredApproval ??
     (heldApproval && heldApproval.status.kind !== "rejected" ? heldApproval.approval : null);
@@ -1448,16 +1465,17 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                               {evidence.interruptionReason}
                             </p>
                           )}
-                        {evidence && "detail" in evidence && (
+                        {visit && detail && (
                           <RakazoTaskActions
                             // RakazoChat below is a sibling keyed by the task alone.
                             key={task.id + ":actions"}
+                            visit={visit}
                             controls={taskControls}
                             spaceId={data.workspace.id}
                             projectName={project.name}
                             botName={task.bot.name}
-                            detail={evidence.detail}
-                            run={data.chat?.run ?? null}
+                            detail={detail}
+                            run={run}
                             writing={writing}
                             outdated={data.outdated}
                           />
@@ -1611,6 +1629,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             project={project}
                             task={task}
                             chat={data.chat}
+                            errorShown={Boolean(actions?.retry?.error)}
+                            mustWait={
+                              switchSending || taskControls.isSending(task.id, HOLDS_MESSAGES)
+                            }
                             taskUrl={taskUrl}
                             onChanged={retry}
                           />

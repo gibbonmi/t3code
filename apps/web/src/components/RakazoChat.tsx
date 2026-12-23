@@ -31,7 +31,7 @@ import { type RefObject, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { randomUUID } from "../lib/utils";
 import { RakazoQuestion, RefusalWords } from "./RakazoQuestion";
-import { changeReply, type RakazoVisit } from "./RakazoVisit";
+import { changeReply, replyKeyOf, type RakazoVisit } from "./RakazoVisit";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
@@ -72,6 +72,7 @@ function Composer({
   project,
   task,
   chat,
+  mustWait,
   field,
   onChanged,
 }: {
@@ -81,6 +82,7 @@ function Composer({
   project: { name: string };
   task: OpenTask;
   chat: TaskChat | null;
+  mustWait: boolean;
   field: RefObject<HTMLTextAreaElement | null>;
   onChanged: () => void;
 }) {
@@ -93,7 +95,7 @@ function Composer({
   const refusal = messageRefusal(task.phase, chat, text);
 
   async function send() {
-    if (!chat || refusal) return;
+    if (!chat || refusal || mustWait) return;
     const { before, after } = changeReply(visit, replyKey, (now) =>
       startSend(now, `t3:${randomUUID()}`),
     );
@@ -148,9 +150,11 @@ function Composer({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        {refusal && (
+        {(refusal || (mustWait && text)) && (
           <p className="min-w-0 text-muted-foreground text-xs">
-            {refusal === "archived" ? (
+            {!refusal ? (
+              <T>Available when the current work ends.</T>
+            ) : refusal === "archived" ? (
               <T>This task is archived, so it takes no messages.</T>
             ) : refusal === "unread" ? (
               <T>Messages can be sent once the conversation is read.</T>
@@ -163,7 +167,7 @@ function Composer({
           type="submit"
           size="sm"
           className="ms-auto"
-          aria-disabled={!text || refusal !== null || sending || undefined}
+          aria-disabled={!text || refusal !== null || mustWait || sending || undefined}
         >
           {sending ? (
             <>
@@ -233,6 +237,8 @@ export function RakazoChat({
   project,
   task,
   chat,
+  errorShown,
+  mustWait,
   taskUrl,
   onChanged,
 }: {
@@ -242,12 +248,16 @@ export function RakazoChat({
   task: OpenTask;
   /** The newest read of this task's chat, or null when it failed or was not this chat. */
   chat: TaskChat | null;
+  /** Whether the page already shows the failed run's error, beside its retry. */
+  errorShown: boolean;
+  /** Whether a message must wait for something else this page is sending. */
+  mustWait: boolean;
   taskUrl: string;
   onChanged: () => void;
 }) {
   const gt = useGT();
   const botName = task.bot.name;
-  const replyKey = workspaceId + "\n" + task.id;
+  const replyKey = replyKeyOf(workspaceId, task.id);
   const forms = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).forms);
   const answers = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).answers);
   const [held, setHeld] = useState(() => ({ read: chat, pages: 1, ...withItems(chat) }));
@@ -306,7 +316,7 @@ export function RakazoChat({
 
   const cards = items.flatMap((item) => cardOf(item, answers) ?? []);
   const messages = <Messages items={items} answers={answers} botName={botName} />;
-  const error = shown && chatError(shown);
+  const error = shown && !errorShown && chatError(shown);
   const olderCursor = shown?.olderCursor ?? null;
 
   return (
@@ -401,6 +411,7 @@ export function RakazoChat({
         project={project}
         task={task}
         chat={chat}
+        mustWait={mustWait}
         field={composer}
         onChanged={onChanged}
       />

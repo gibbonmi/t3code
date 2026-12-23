@@ -185,6 +185,7 @@ const decodeConnections = Schema.decodeUnknownSync(
     Schema.Struct({
       provider: Schema.String,
       label: Schema.String,
+      isDefault: Schema.optional(Schema.Boolean),
       modelId: Schema.optional(Schema.String),
       enabledModelIds: Schema.optional(Schema.Array(Schema.String)),
       apiProtocol: Schema.optional(Schema.String),
@@ -454,8 +455,9 @@ export type NextTurn = ReturnType<typeof nextTurnModel>;
 
 /** The next turn's model with its effort. Only the task's own choice or its bot can name one. */
 export function nextTurnShown({ runs, own }: NextTurn, botModel: TaskModel | null) {
-  if (!runs) return null;
   const chosen = own ?? botModel;
+  // Rakazo names no model for a task that follows the workspace's default.
+  if (!runs) return chosen;
   return {
     ...runs,
     thinkingLevel: sameModel(chosen, runs) ? (chosen?.thinkingLevel ?? null) : null,
@@ -607,6 +609,18 @@ function readModelConnections(client: Router, spaceId: string, signal: AbortSign
     .then(decodeConnections, projectsRefused);
 }
 
+/** What a bot without its own model runs. Rakazo shows it on the connection that serves it. */
+function workspaceDefault(connections: ReturnType<typeof decodeConnections> | null) {
+  const main = connections?.find((connection) => connection.isDefault);
+  return main?.modelId
+    ? {
+        provider: main.provider,
+        modelId: main.modelId,
+        thinkingLevel: main.thinkingLevel ?? null,
+      }
+    : null;
+}
+
 type BotName = { id: string; name: string };
 export type BrokenComputer = { id: string; bots: [BotName, ...BotName[]] };
 export type BrokenComputers = { spaceId: string; computers: ReadonlyArray<BrokenComputer> };
@@ -709,6 +723,7 @@ async function readList(
         ];
       })
     : [];
+  const workspaceModel = workspaceDefault(modelConnections);
   const project =
     selection.projectId === undefined
       ? projects[0]
@@ -722,7 +737,10 @@ async function readList(
   return {
     workspace: { id: navigation.current.id, name: navigation.current.name },
     workspaces: navigation.spaces,
-    bots: workspaceBots(navigation.current.bots),
+    bots: workspaceBots(navigation.current.bots).map((bot) => ({
+      ...bot,
+      model: bot.model ?? workspaceModel,
+    })),
     projects,
     projectAccessDenied: savedProjects === null,
     availableRepositories,
@@ -1053,7 +1071,10 @@ export async function askBot(
 
 /** The model Rakazo runs in place of the named one, such as a workspace's fixed model. */
 function substituteFor(model: ModelRef, { effectiveModel: runs }: Detail) {
-  return runs.provider === model.provider && runs.modelId === model.modelId ? null : runs;
+  return runs.modelId === null ||
+    (runs.provider === model.provider && runs.modelId === model.modelId)
+    ? null
+    : runs;
 }
 
 /** Whether a task whose own choice is `own` already runs this pick, so sending it changes nothing. */

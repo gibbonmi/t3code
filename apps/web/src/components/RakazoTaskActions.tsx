@@ -7,6 +7,7 @@ import {
   withdrawal,
   type Confirmation,
   type RecoverOffer,
+  type TaskActions,
   type TaskActionOutcome,
   type TaskOffer,
 } from "@t3tools/client-runtime/rakazo-task-actions";
@@ -20,7 +21,9 @@ import {
   Undo2Icon,
 } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
+import { useStore } from "zustand";
 import { randomUUID } from "../lib/utils";
+import { replyKeyOf, type RakazoVisit } from "./RakazoVisit";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -51,13 +54,15 @@ export function useRakazoTaskActions(
   const inFlight = useRef(new Map<string, AbortController>());
   return {
     attempts,
-    isSending: (taskId: string | undefined) =>
+    isSending: (taskId: string | undefined, kinds?: ReadonlySet<TaskOffer["kind"]>) =>
       attempts.some(
-        ({ request, status }) => request.taskId === taskId && status.kind === "sending",
+        ({ request, status }) =>
+          request.taskId === taskId &&
+          status.kind === "sending" &&
+          (!kinds || kinds.has(request.kind)),
       ),
     /** Forgets every answer, and every lost request, about a state the task has left. */
-    settle(detail: Detail, run: TaskRun | null) {
-      const actions = taskActions(detail, run);
+    settle(detail: Detail, actions: TaskActions) {
       const current = attempts.flatMap((attempt) => {
         if (attempt.request.taskId !== detail.id) return [attempt];
         if (attempt.status.kind !== "sending") {
@@ -194,6 +199,7 @@ function Notice({ tone, children }: { tone: "error" | "warning"; children: React
 }
 
 export function RakazoTaskActions({
+  visit,
   controls,
   spaceId,
   projectName,
@@ -203,6 +209,7 @@ export function RakazoTaskActions({
   writing,
   outdated,
 }: {
+  visit: RakazoVisit;
   controls: ReturnType<typeof useRakazoTaskActions>;
   spaceId: string;
   projectName: string;
@@ -234,14 +241,24 @@ export function RakazoTaskActions({
   );
   // Any answer, or none, may have changed the task, so the next action waits for the next read.
   const unread = attempts.some(({ read, status }) => status.kind !== "sending" && read === detail);
-  const waiting = writing || outdated || unread || (recover?.waiting ?? false);
+  const busy = writing || (recover?.waiting ?? false);
+  const waiting = busy || outdated || unread;
+  const message = useStore(
+    visit.replies,
+    (replies) => replies[replyKeyOf(spaceId, detail.id)]?.send?.status.kind,
+  );
+  const [messagedOn, setMessagedOn] = useState<Detail | null>(null);
+  if (message === "sending" && messagedOn !== detail) setMessagedOn(detail);
+  // A message starts the bot's turn, which a recovery or a check would cut into. The page shows
+  // that turn only from its next read, and a lost message brings none.
+  const messaging = message !== "failed" && messagedOn === detail;
   const held =
     !sent &&
     !stopping &&
-    (writing || recover?.waiting) &&
-    Boolean(retry ?? recover ?? checks ?? undo);
+    (busy ? Boolean(retry ?? recover ?? checks ?? undo) : messaging && Boolean(recover ?? checks));
   const runUnknown = stop?.request === null && !stopping;
-  const shared = { waiting, reasonId: held ? reasonId : undefined };
+  const shared = { waiting, reasonId: held && busy ? reasonId : undefined };
+  const turnShared = { waiting: waiting || messaging, reasonId: held ? reasonId : undefined };
   const send = (...requests: ReadonlyArray<TaskOffer>) => {
     setWithdrawn(null);
     controls.send(spaceId, detail, requests);
@@ -280,6 +297,7 @@ export function RakazoTaskActions({
     leftover: gt`Remove branch`,
   };
   const undoing = confirming?.request.kind === "undo" ? confirming.request : null;
+  const confirmWaiting = undoing ? waiting : turnShared.waiting;
   const confirmLabel = undoing ? undoLabels[undoing.state] : gt`Start over`;
   function undoConsequence(state: keyof typeof undoLabels, branch: string) {
     switch (state) {
@@ -352,7 +370,7 @@ export function RakazoTaskActions({
         <div className="flex flex-wrap justify-end gap-2">
           {recover && (
             <ActionButton
-              {...shared}
+              {...turnShared}
               destructive
               label={<T>Start over…</T>}
               busyLabel={<T>Starting over…</T>}
@@ -362,7 +380,7 @@ export function RakazoTaskActions({
           )}
           {recover?.keepEdits && (
             <ActionButton
-              {...shared}
+              {...turnShared}
               label={<T>Keep these edits</T>}
               busyLabel={<T>Keeping edits…</T>}
               sending={isRecovering("capture_drift")}
@@ -371,7 +389,7 @@ export function RakazoTaskActions({
           )}
           {recover?.resume && (
             <ActionButton
-              {...shared}
+              {...turnShared}
               icon={<StepForwardIcon />}
               label={<T>Resume</T>}
               busyLabel={<T>Resuming…</T>}
@@ -391,7 +409,7 @@ export function RakazoTaskActions({
           )}
           {checks?.again.map((request) => (
             <ActionButton
-              {...shared}
+              {...turnShared}
               key={request.checkName}
               icon={<RotateCcwIcon />}
               label={gt`Run ${{ check: request.checkName }} again`}
@@ -402,7 +420,7 @@ export function RakazoTaskActions({
           ))}
           {(checks?.pending.length || (sent?.kind === "check" && !rerunning)) && (
             <ActionButton
-              {...shared}
+              {...turnShared}
               icon={<PlayIcon />}
               label={<T>Run checks</T>}
               busyLabel={<T>Running checks…</T>}
@@ -453,7 +471,7 @@ export function RakazoTaskActions({
                 ? undoConsequence(undoing.state, undoing.branch)
                 : gt`Everything changed in this task's worktree is discarded, and the plan needs approving again.`}
             </AlertDialogDescription>
-            {waiting && (
+            {confirmWaiting && (
               <p id={confirmReasonId} className="text-muted-foreground text-sm">
                 {held ? <T>Available when the current work ends.</T> : <T>Updating…</T>}
               </p>
@@ -465,10 +483,10 @@ export function RakazoTaskActions({
             </AlertDialogClose>
             <Button
               variant="destructive"
-              aria-disabled={waiting || undefined}
-              aria-describedby={waiting ? confirmReasonId : undefined}
+              aria-disabled={confirmWaiting || undefined}
+              aria-describedby={confirmWaiting ? confirmReasonId : undefined}
               onClick={() => {
-                if (waiting || !confirming) return;
+                if (confirmWaiting || !confirming) return;
                 setConfirming(null);
                 send(confirming.request);
               }}
