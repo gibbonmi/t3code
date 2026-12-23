@@ -198,6 +198,10 @@ function serveRakazo({
     repositoryKey: "rakazo",
   }));
   const bots = ["Chief", "Builder"];
+  const botStatus: Record<string, string> = {};
+  // Every bot shares its workspace's computer. A null state is a read that never ends.
+  const computer = { state: "running" as string | null };
+  let signals: ReadableStreamDefaultController<Uint8Array> | null = null;
   // Whose cookies the browser holds, if anyone's.
   const signedIn = { as: "first" as string | null, next: null as string | null };
   const creates: Array<string | null> = [];
@@ -274,7 +278,7 @@ function serveRakazo({
               bots: bots.slice(0, extraBot ? 2 : 1).map((name) => ({
                 id: spaceId + "-" + name.toLowerCase(),
                 name,
-                status: "idle",
+                status: botStatus[name] ?? "idle",
                 runErrorId: null,
                 modelProvider: botModel.provider,
                 modelId: botModel.modelId,
@@ -442,8 +446,18 @@ function serveRakazo({
           );
         return Response.json({ json: task && taskDetail(task) });
       }
+      case "/rpc/computer/status":
+        if (computer.state === null) return unanswered(request);
+        return Response.json({ json: { computerId: spaceId, state: computer.state } });
       case "/rpc/notifications/subscribe":
-        return unanswered(request);
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start: (stream) => {
+              signals = stream;
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
       default:
         throw new Error("Unexpected request " + request.url);
     }
@@ -451,6 +465,12 @@ function serveRakazo({
   return {
     projects,
     bots,
+    botStatus,
+    computer,
+    signal: (type: string) =>
+      signals?.enqueue(
+        new TextEncoder().encode(`event: message\ndata: ${JSON.stringify({ json: { type } })}\n\n`),
+      ),
     accepts,
     offerChange: (id: string, sequence: number) => {
       if (task) Object.assign(task, { phase: "changed", change: { id, sequence } });
@@ -507,6 +527,42 @@ it("imports a repository only after one confirmation and keeps the other on offe
   await expect.element(project).toMatchTextContent("rakazo");
   await expect.element(project).not.toHaveFocus();
   expect(rakazo.creates).toEqual(["home"]);
+});
+
+it("names the bots of a broken computer until it is recovered, and never in another workspace", async () => {
+  const rakazo = serveRakazo({ projectIn: ["home", "work"], extraBot: true });
+  rakazo.computer.state = "error";
+  rakazo.botStatus.Builder = "running";
+  await using screen = await render(<RakazoHome origin={origin} t3Models={noT3Models} />);
+  const notice = screen.getByText(
+    "Chief and Builder can't use their computer until it is recovered.",
+  );
+  const chief = screen.getByRole("link", { name: /^Chief/ });
+  await expect.element(notice).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Open in Rakazo" }))
+    .toHaveAttribute("href", origin + "/app/home-chief");
+  await expect.element(chief).toMatchTextContent("Computer needs recovery");
+  await expect
+    .element(screen.getByRole("link", { name: /^Builder/ }))
+    .toMatchTextContent("Working");
+
+  rakazo.computer.state = "booting";
+  rakazo.signal("computerUpdates");
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(chief).toMatchTextContent("Idle");
+
+  rakazo.computer.state = "error";
+  rakazo.signal("runs");
+  await expect.element(notice).toBeVisible();
+  rakazo.computer.state = null;
+  await screen.getByRole("button", { name: /Workspace/ }).click();
+  await page.getByRole("menuitemradio", { name: "Personal" }).nth(1).click();
+  await expect.element(chief).toHaveAttribute("href", origin + "/app/work-chief");
+  await expect.element(chief).toMatchTextContent("Idle");
+  await expect.element(screen.getByRole("textbox", { name: "Ask Chief" })).toBeVisible();
+  // Waiting for it to go would also pass once the unanswered reads time out.
+  expect(notice.query()).toBeNull();
 });
 
 it("drops a reply for a workspace the person has left, even one with the same name", async () => {

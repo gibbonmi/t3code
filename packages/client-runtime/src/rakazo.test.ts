@@ -20,6 +20,7 @@ import {
   watchProject,
   withdrawTask,
   workspaceBots,
+  type BrokenComputers,
   type PlanApproval,
   type RakazoState,
 } from "./rakazo.ts";
@@ -327,6 +328,7 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
       },
       () => {},
       () => {},
+      () => {},
     );
     return { stop, published, data: (await ready.promise).data };
   }
@@ -355,6 +357,98 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
   expect(afterSwitch.every((request) => request.spaceId === "work")).toBe(true);
   expect(home.published.map((state) => state.kind)).toEqual(["ready"]);
   work.stop();
+});
+
+it("names the bots of each broken computer, ignores a status it can't read, and reads a burst of signals once", async () => {
+  const answer = (json: unknown) => () => Response.json({ json });
+  const refuse = (code: string, status: number) => () =>
+    Response.json({ json: { defined: false, code, status, message: code } }, { status });
+  const broken = answer({ computerId: "shared", state: "error" });
+  const statuses: Record<string, () => Response | Promise<Response>> = {
+    chief: broken,
+    unauthorized: refuse("UNAUTHORIZED", 401),
+    forbidden: refuse("FORBIDDEN", 403),
+    missing: refuse("NOT_FOUND", 404),
+    malformed: answer({ state: null }),
+    lost: () => Promise.reject(new TypeError("Failed to fetch")),
+    healthy: answer({ computerId: "own", state: "running" }),
+    unnamed: answer({ state: "error" }),
+    builder: broken,
+    archived: broken,
+  };
+  let chiefReads = 0;
+  const served = rakazoClient("http://127.0.0.1:5173", async (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (path === "/rpc/spaces/list") {
+      const bots = Object.keys(statuses).map((id) => ({
+        id,
+        name: id,
+        status: "idle",
+        runErrorId: null,
+        archivedAt: id === "archived" ? "2026-12-20T00:00:00Z" : null,
+      }));
+      return Response.json({ json: { current: { id: "home", name: "Home", bots }, spaces: [] } });
+    }
+    if (path === "/rpc/devWorkspace/capabilities")
+      return Response.json({ json: { authorizedRepositories: [] } });
+    if (path !== "/rpc/computer/status") return Response.json({ json: [] });
+    expect(request.headers.get("x-rakazo-space-id")).toBe("home");
+    const { botId } = ((await request.json()) as { json: { botId: string } }).json;
+    if (botId === "chief") chiefReads += 1;
+    return statuses[botId]!();
+  });
+
+  const first = Promise.withResolvers<void>();
+  const rereading = Promise.withResolvers<void>();
+  const signalled = Promise.withResolvers<void>();
+  const last = Promise.withResolvers<void>();
+  async function* signals() {
+    await first.promise;
+    statuses.chief = async () => {
+      rereading.resolve();
+      await signalled.promise;
+      return Response.json({ json: { computerId: "shared", state: "booting" } });
+    };
+    statuses.builder = statuses.chief;
+    yield { type: "computerUpdates" };
+    await rereading.promise;
+    for (const type of ["computerUpdates", "runs", "roster", "computerUpdates"]) yield { type };
+    signalled.resolve();
+    await new Promise<never>(() => {});
+  }
+  const { me, spaces, devWorkspace, threads, models, computer } = served;
+  const notifications = { subscribe: async () => signals() };
+  const client = { me, spaces, devWorkspace, threads, models, computer, notifications };
+  const published: RakazoState[] = [];
+  const shown: BrokenComputers[] = [];
+  const stop = watchProject(
+    async () => ({ client, selection: { spaceId: "home" } }),
+    (state) => published.push(state),
+    () => {},
+    () => {},
+    (computers) => {
+      shown.push(computers);
+      if (shown.length === 1) first.resolve();
+      if (shown.length === 3) last.resolve();
+    },
+  );
+  await last.promise;
+  // A check left over from the burst would read Chief again while this runs.
+  await readRakazoProject(served, { spaceId: "home" }, new AbortController().signal);
+  stop();
+  const unnamed = { id: "unnamed", bots: [{ id: "unnamed", name: "unnamed" }] };
+  const shared = {
+    id: "shared",
+    bots: ["chief", "builder"].map((id) => ({ id, name: id })),
+  };
+  expect(shown).toEqual([
+    { spaceId: "home", computers: [shared, unnamed] },
+    { spaceId: "home", computers: [unnamed] },
+    { spaceId: "home", computers: [unnamed] },
+  ]);
+  expect(chiefReads).toBe(3);
+  expect(new Set(published.map((state) => state.kind))).toEqual(new Set(["ready"]));
 });
 
 const headCommit = "a".repeat(40);
@@ -1128,9 +1222,9 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     yield { type: "runs" };
     await new Promise<never>(() => {});
   }
-  const { me, spaces, devWorkspace, threads, models } = served.client;
+  const { me, spaces, devWorkspace, threads, models, computer } = served.client;
   const notifications = { subscribe: async () => signals() };
-  const client = { me, spaces, devWorkspace, threads, models, notifications };
+  const client = { me, spaces, devWorkspace, threads, models, computer, notifications };
   let shown: RakazoState = { kind: "ready", data: earlier };
   const stop = watchProject(
     async () => ({ client, selection: served.selection }),
@@ -1146,6 +1240,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
       shown = showList(shown, list);
       moved.resolve();
     },
+    () => {},
   );
   await reread.promise;
   expect(shown).toEqual({

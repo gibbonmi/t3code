@@ -15,13 +15,15 @@ import {
   watchProject,
   withdrawTask,
   type AvailableRepository,
+  type BrokenComputer,
+  type BrokenComputers,
   type PlanApproval,
   type RakazoSelection,
   type RakazoState,
   type ReadRequest,
   type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT, useLocale } from "gt-react";
 import {
   ArchiveRestoreIcon,
   ArrowUpRightIcon,
@@ -47,6 +49,7 @@ import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { Alert, AlertAction, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 import { Input } from "./ui/input";
@@ -72,6 +75,7 @@ function useLabels(): Record<string, string> {
     planning: gt`Planning`,
     working: gt`Working`,
     idle: gt`Idle`,
+    computer_broken: gt`Computer needs recovery`,
     checking: gt`Checking`,
     plan_ready: gt`Plan ready`,
     new: gt`New`,
@@ -193,6 +197,39 @@ function BaseRef({ branch, commit }: { branch: string; commit?: string | undefin
         </span>
       )}
     </span>
+  );
+}
+
+/** Rakazo has no address for a computer, so the link opens the first bot that uses it. */
+function BrokenComputerNotice({ origin, bots }: { origin: string; bots: BrokenComputer["bots"] }) {
+  const gt = useGT();
+  const names = new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
+    bots.map((bot) => bot.name),
+  );
+  return (
+    <Alert variant="warning" role="status">
+      <CircleAlertIcon />
+      <AlertTitle className="wrap-anywhere">
+        {gt`${plural(
+          { count: bots.length },
+          {
+            one: part`${{ names }} can't use its computer until it is recovered.`,
+            other: part`${{ names }} can't use their computer until it is recovered.`,
+          },
+        )}`}
+      </AlertTitle>
+      <AlertAction>
+        <a
+          className="inline-flex items-center gap-1 underline"
+          href={origin + "/app/" + encodeURIComponent(bots[0].id)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <T>Open in Rakazo</T>
+          <ArrowUpRightIcon className="size-3.5" />
+        </a>
+      </AlertAction>
+    </Alert>
   );
 }
 
@@ -390,6 +427,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const select = (next: RakazoSelection) => setRequest({ selection: next });
   // What the selection opened, so a reread keeps a default project when Rakazo's order changes.
   const opened = useRef(request);
+  const [broken, setBroken] = useState<BrokenComputers | null>(null);
   const [query, setQuery] = useState("");
   const [session, setSession] = useState<DesktopSession | null>();
   // Only asks whose the session is. The visit's client does the rest.
@@ -460,6 +498,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setAccepting(null);
     queuedPick.current = null;
     setSwitching(null);
+    setBroken(null);
   }
   /** Opens a selection with nothing on screen left from the last one. */
   function openAt(next: RakazoSelection) {
@@ -760,6 +799,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       (next) => receive(next, request.selection, entered),
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
       (list) => setState((shown) => showList(shown, list)),
+      setBroken,
     );
     const refocus = () => setRequest({ ...opened.current });
     const reconnect = () => setRequest({ selection: opened.current.selection });
@@ -785,7 +825,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const reply = data?.reply;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();
-  const roster = data?.bots.filter((bot) => bot.name.toLowerCase().includes(term)) ?? [];
+  // A reply from the workspace just left can still land before its watch stops.
+  const brokenComputers = broken && broken.spaceId === data?.workspace.id ? broken.computers : [];
+  const withoutComputer = new Set(
+    brokenComputers.flatMap((computer) => computer.bots.map((bot) => bot.id)),
+  );
+  const roster = (data?.bots ?? [])
+    .filter((bot) => bot.name.toLowerCase().includes(term))
+    .map((bot) =>
+      bot.state === "idle" && withoutComputer.has(bot.id)
+        ? { ...bot, state: "computer_broken" as const }
+        : bot,
+    );
   const matches = tasks.filter(
     (row) => row.title.toLowerCase().includes(term) || row.bot.name.toLowerCase().includes(term),
   );
@@ -1024,6 +1075,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 />
               </div>
             </div>
+            {brokenComputers.length > 0 && (
+              <div className="mt-5 grid gap-2">
+                {brokenComputers.map((computer) => (
+                  <BrokenComputerNotice key={computer.id} origin={origin} bots={computer.bots} />
+                ))}
+              </div>
+            )}
             {project && visit && (
               <RakazoAsk
                 key={data.workspace.id + "\n" + project.id}
@@ -1070,9 +1128,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                           className={
                             bot.state === "failed"
                               ? "text-destructive-foreground text-xs"
-                              : bot.state === "idle"
-                                ? "text-muted-foreground text-xs"
-                                : "text-primary text-xs"
+                              : bot.state === "computer_broken"
+                                ? "text-warning-foreground text-xs"
+                                : bot.state === "idle"
+                                  ? "text-muted-foreground text-xs"
+                                  : "text-primary text-xs"
                           }
                         >
                           {labels[bot.state] ?? gt`Unknown`}

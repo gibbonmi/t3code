@@ -209,6 +209,9 @@ const decodeNavigation = Schema.decodeUnknownSync(
     ),
   }),
 );
+const decodeComputer = Schema.decodeUnknownSync(
+  Schema.Struct({ computerId: Schema.optional(Schema.String), state: Schema.String }),
+);
 const isAccount = Schema.is(Schema.Struct({ userId: Schema.NonEmptyString }));
 const isSignIn = Schema.is(
   Schema.Struct({
@@ -281,6 +284,7 @@ type Router = {
     send: Call<{ devTaskId: string; expectedThreadId: string; text: string; clientNonce: string }>;
   };
   models: { credentials: Call<undefined> };
+  computer: { status: Call<{ botId: string }> };
   notifications: { subscribe: Call<undefined, AsyncIterable<{ type: string }>> };
 };
 type PlanOperation = "workspace.write" | "workspace.check";
@@ -615,6 +619,53 @@ function readModelConnections(client: Router, spaceId: string, signal: AbortSign
   return client.models
     .credentials(undefined, { signal, context: { spaceId } })
     .then(decodeConnections, projectsRefused);
+}
+
+type BotName = { id: string; name: string };
+/** A computer its bots can't use, with each bot that shares it. */
+export type BrokenComputer = { id: string; bots: [BotName, ...BotName[]] };
+export type BrokenComputers = { spaceId: string; computers: ReadonlyArray<BrokenComputer> };
+
+// Browsers open six connections to a server at most, and the project's own reads need the rest.
+const COMPUTER_READS = 2;
+const COMPUTER_READ_TIMEOUT_MS = 10_000;
+
+/** A status Rakazo doesn't give is unknown, which is never reported as broken. */
+async function readBrokenComputers(
+  client: Router,
+  spaceId: string,
+  bots: ReturnType<typeof workspaceBots>,
+  signal: AbortSignal,
+) {
+  const active = bots.filter((bot) => !bot.archived);
+  const statuses: Array<ReturnType<typeof decodeComputer> | null> = [];
+  const unread = active.entries();
+  async function readRest() {
+    for (const [index, bot] of unread) {
+      if (signal.aborted) return;
+      statuses[index] = await client.computer
+        .status(
+          { botId: bot.id },
+          {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(COMPUTER_READ_TIMEOUT_MS)]),
+            context: { spaceId },
+          },
+        )
+        .then(decodeComputer)
+        .catch(() => null);
+    }
+  }
+  await Promise.all(Array.from({ length: COMPUTER_READS }, readRest));
+  const broken = new Map<string, BrokenComputer>();
+  for (const [index, { id, name }] of active.entries()) {
+    const status = statuses[index];
+    if (status?.state !== "error") continue;
+    const computerId = status.computerId ?? id;
+    const shared = broken.get(computerId);
+    if (shared) shared.bots.push({ id, name });
+    else broken.set(computerId, { id: computerId, bots: [{ id, name }] });
+  }
+  return [...broken.values()];
 }
 
 type ProjectList = Awaited<ReturnType<typeof readList>>;
@@ -1209,6 +1260,7 @@ export function watchProject(
   publish: (state: RakazoState) => void,
   withdraw: (taskId: string) => void,
   showProject: (list: ProjectList) => void,
+  showBroken: (broken: BrokenComputers) => void,
 ) {
   const stopped = new AbortController();
   const failed = new AbortController();
@@ -1243,11 +1295,29 @@ export function watchProject(
     const connections = readModelConnections(client, spaceId, signal);
     let newestList = Promise.resolve();
     let listWaiting = false;
+    let bots: ProjectList["bots"] = [];
+    let newestCheck = Promise.resolve();
+    let checkWaiting = false;
     let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
     function refresh() {
       if (listWaiting) return;
       listWaiting = true;
       newestList = newestList.then(refreshList).catch(fail);
+    }
+    function checkComputers() {
+      if (checkWaiting) return;
+      checkWaiting = true;
+      newestCheck = newestCheck.then(async () => {
+        let settled: Promise<void> | undefined;
+        while (settled !== newestList) {
+          settled = newestList;
+          await settled;
+        }
+        checkWaiting = false;
+        if (signal.aborted) return;
+        const computers = await readBrokenComputers(client, spaceId, bots, signal);
+        if (!signal.aborted) showBroken({ spaceId, computers });
+      });
     }
     async function refreshList() {
       listWaiting = false;
@@ -1255,6 +1325,7 @@ export function watchProject(
       authorized ??= readAuthorizedRepositories(client, spaceId, signal);
       const list = await readList(client, selection, signal, authorized, connections);
       if (signal.aborted) return;
+      bots = list.bots;
       if (selection.projectId === undefined && list.project)
         selection = { spaceId, projectId: list.project.id };
       const task = skipTask ? undefined : list.task;
@@ -1297,16 +1368,20 @@ export function watchProject(
       if (signal.aborted) return;
       // Cover writes between the initial read and establishing the subscription.
       refresh();
+      checkComputers();
       for await (const frame of stream) {
         if (signal.aborted) return;
         if (frame.type === "projects") authorized = undefined;
         if (frame.type === "projects" || frame.type === "runs" || frame.type === "roster")
           refresh();
+        if (frame.type === "computerUpdates" || frame.type === "runs" || frame.type === "roster")
+          checkComputers();
       }
       void fail(null);
     }
     void follow().catch(fail);
     refresh();
+    checkComputers();
   }
   void enter(stopped.signal).then((entered) => entered && start(entered).catch(fail), end);
   return () => stopped.abort();
