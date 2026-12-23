@@ -472,6 +472,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     status: WriteStatus;
   } | null>(null);
   const [approved, setApproved] = useState<PlanApproval | null>(null);
+  const [justAcceptedId, setJustAcceptedId] = useState<string | null>(null);
   const [accepting, setAccepting] = useState<{
     taskId: string;
     candidateId: string;
@@ -660,6 +661,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
             ? null
             : { ...target, operationKey, status: { kind: "rejected", message, revision } },
         );
+        if (outcome.kind === "accepted") setJustAcceptedId(target.candidateId);
         if (outcome.kind === "accepted" && !outcome.branchGone)
           toastManager.add({
             type: "success",
@@ -775,6 +777,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           return;
         }
       }
+      if (next.kind === "ready") setJustAcceptedId(null);
       if (next.kind === "ready" && next.data.project) {
         const project = { spaceId: next.data.workspace.id, projectId: next.data.project.id };
         opened.current = { ...opened.current, selection: { ...chosen, ...project } };
@@ -919,7 +922,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const acceptTarget =
     heldAccept && heldAccept.status.kind !== "rejected"
       ? heldAccept
-      : evidence?.kind === "current"
+      : evidence?.kind === "current" && evidence.accept?.candidateId !== justAcceptedId
         ? evidence.accept
         : null;
   const taskUrl =

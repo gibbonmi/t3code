@@ -757,7 +757,12 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   reread.resolve();
   await expect.element(screen.getByText("Remote CI unavailable")).toBeVisible();
   await expect.element(screen.getByText("1 passed")).toBeVisible();
+  const acceptReread = Promise.withResolvers<void>();
+  rakazo.controls.holdLists = acceptReread.promise;
   await screen.getByRole("button", { name: "Accept on new branch" }).click();
+  await expect.element(screen.getByRole("button", { name: /^Accept/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("1 passed")).toBeVisible();
+  acceptReread.resolve();
   await expect.element(screen.getByText("rakazo/fix-clock")).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Accept on new branch" }))
