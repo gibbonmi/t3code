@@ -76,7 +76,7 @@ export const GATEWAY_INSTRUCTIONS = [
   "You are the model behind a chat-completions API. The input is one JSON document.",
   "`messages` is the conversation in order: system and developer messages are your instructions; user, assistant and tool messages are the dialogue. Write the next assistant message.",
   "`tools` lists functions the caller can run for you. To call one, add an entry to tool_calls with its name and arguments_json, a JSON object encoded as a string that matches the tool's parameters. The caller runs it and sends the result back in a later tool message. Never invent tool results.",
-  "You have no tools of your own: do not try to read files, run commands or browse.",
+  "You have one tool of your own, StructuredOutput, and it carries your whole reply, tool_calls included. Never call a function from `tools` directly: only its entry in tool_calls reaches the caller.",
   "Put any text for the user in content, or an empty string if there is none.",
 ].join("\n");
 
@@ -297,7 +297,7 @@ export function toAssistantReply(output: unknown, chat: ChatRequest): AssistantR
   if (!isObject(output) || typeof output.content !== "string") {
     throw invalidReply("provider reply has no content string");
   }
-  const calls = chat.tools.length === 0 ? [] : output.tool_calls;
+  const calls = output.tool_calls ?? (chat.tools.length === 0 ? [] : undefined);
   if (!Array.isArray(calls)) throw invalidReply("provider reply has no tool_calls array");
   const toolCalls = calls.map((call: unknown) => {
     const tool = isObject(call) ? chat.tools.find(({ name }) => name === call.name) : undefined;
