@@ -1134,6 +1134,97 @@ it("returns to the open task and the unsent prompt's caret after a visit to anot
   expect(rakazo.writes).toEqual([]);
 });
 
+it("lists only pending decisions under Needs me, and no event moves the open one", async () => {
+  const planned = savedTask("planned", "Round the clock", "plan_ready", false);
+  const savedTasks = [
+    savedTask("answered", "Which file formats bytes?", "new", true),
+    savedTask("running", "Speed up the tests", "working", false),
+    planned,
+    savedTask("checked", "Format byte counts", "verified", false),
+  ];
+  const rakazo = serveRakazo({ projectIn: ["home"], savedTasks });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  await prompt.fill("An unrelated thought");
+  const needsMe = screen.getByRole("button", { name: "Needs me 2" });
+  await expect.element(needsMe).toHaveAttribute("aria-pressed", "false");
+  (needsMe.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+
+  const rows = () =>
+    screen
+      .getByRole("region", { name: "Needs me" })
+      .getByRole("button")
+      .elements()
+      .map((row) => row.textContent);
+  await expect
+    .poll(rows)
+    .toEqual(["Round the clockPlan readyChief", "Format byte countsChecks passedChief"]);
+  await screen.getByRole("button", { name: /^Round the clock/ }).click();
+  await expect.element(screen.getByRole("button", { name: "Approve plan v1" })).toBeVisible();
+  await expect.element(needsMe).toBeVisible();
+  const openRow = document.activeElement;
+
+  planned.phase = "working";
+  savedTasks.unshift(savedTask("asked", "Name the new flag", "asking", false));
+  rakazo.signal("runs");
+  await expect
+    .poll(rows)
+    .toEqual([
+      "Round the clockWorkingChief",
+      "Format byte countsChecks passedChief",
+      "Name the new flagWaiting for inputChief",
+    ]);
+  await expect.element(needsMe).toBeVisible();
+  expect(document.activeElement).toBe(openRow);
+  await expect.element(prompt).toHaveValue("An unrelated thought");
+
+  await screen.getByRole("button", { name: /^Format byte counts/ }).click();
+  await expect.poll(rows).toHaveLength(2);
+  await needsMe.click();
+  await expect.element(screen.getByRole("heading", { name: "In progress 2" })).toBeVisible();
+  expect(rakazo.writes).toEqual([]);
+});
+
+it("resumes the last open task on its live state, and says when that is only the last known", async () => {
+  const planned = savedTask("planned", "Round the clock", "plan_ready", false);
+  const rakazo = serveRakazo({ projectIn: ["home"], savedTasks: [planned] });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  const resume = screen.getByRole("button", { name: /^Resume/ });
+  await prompt.fill("Check clock skew");
+  await userEvent.keyboard("{ArrowLeft>10/}");
+  await expect.element(resume).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /^Round the clock/ }).click();
+  await screen.rerender(<></>);
+  await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await expect
+    .element(resume)
+    .toMatchTextContent("Resume Round the clockNext: approve the plan · Plan ready");
+
+  planned.phase = "asking";
+  rakazo.signal("runs");
+  await expect
+    .element(resume)
+    .toMatchTextContent("Next: answer the question in Rakazo · Waiting for input");
+  const openTask = screen.getByRole("heading", { name: "Round the clock" });
+  await screen.getByRole("button", { name: "Overview" }).click();
+  await expect.element(openTask).not.toBeInTheDocument();
+  (resume.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(openTask).toBeVisible();
+  await expect.element(prompt).toHaveValue("Check clock skew");
+  expect((prompt.element() as HTMLTextAreaElement).selectionStart).toBe(6);
+
+  window.dispatchEvent(new Event("offline"));
+  await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
+  await expect
+    .element(resume)
+    .toMatchTextContent("Resume Round the clockLast known: Waiting for input");
+  await expect.element(resume).not.toMatchTextContent("Next:");
+  expect(rakazo.writes).toEqual([]);
+});
+
 it.each(["workspace", "task"])(
   "opens what is left when the %s left open is gone, and reads no chat",
   async (gone) => {

@@ -1,8 +1,10 @@
 import {
   acceptChange,
   approvePlan,
+  decisionRows,
   desktopSession,
   importRepository,
+  needsDecision,
   nextTurnShown,
   rakazoClient,
   readAccount,
@@ -34,6 +36,7 @@ import {
   GitBranchIcon,
   GitCommitHorizontalIcon,
   LayersIcon,
+  ListFilterIcon,
   LogOutIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -48,6 +51,7 @@ import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import { RakazoNote } from "./RakazoNote";
+import { type LastTask, lastTaskAt, RakazoResume, type ResumeState } from "./RakazoResume";
 import { forgetVisit, keepPlace, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
@@ -66,6 +70,7 @@ import {
 import { SidebarInset } from "./ui/sidebar";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Spinner } from "./ui/spinner";
+import { Toggle } from "./ui/toggle";
 
 function useLabels(): Record<string, string> {
   const gt = useGT();
@@ -429,6 +434,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const opened = useRef(request);
   const [broken, setBroken] = useState<BrokenComputers | null>(null);
   const [query, setQuery] = useState("");
+  // The rows "Needs me" shows, in order. Null while it is off.
+  const [decisionIds, setDecisionIds] = useState<ReadonlyArray<string> | null>(null);
   const [session, setSession] = useState<DesktopSession | null>();
   // Only asks whose the session is. The visit's client does the rest.
   const [connection, setConnection] = useState(() => makeClient(origin));
@@ -451,6 +458,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       active = false;
     };
   }, [origin]);
+  const [lastTask, setLastTask] = useState<LastTask | null>(null);
   const [accountChecked, setAccountChecked] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   // One import at a time, bound to the workspace it was reviewed in.
@@ -504,7 +512,15 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   }
   function selectInProject(next: RakazoSelection) {
     keepPlace(visit, next);
+    if (next.taskId && next.taskId !== lastTask?.place.taskId) setLastTask(lastTaskAt(next));
     select(next);
+  }
+  function resumeTask({ place }: LastTask) {
+    if (data && data.project?.id !== place.projectId) {
+      setQuery("");
+      setState({ kind: "loading" });
+    }
+    selectInProject(place);
   }
   /** Opens a selection with nothing on screen left from the last one. */
   function openAt(next: RakazoSelection) {
@@ -517,6 +533,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     forgetVisit();
     await rakazoSessions(origin).save(next);
     setVisit(null);
+    setLastTask(null);
     setSession(next);
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
     setConnection(() => makeClient(origin, next.token));
@@ -525,6 +542,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   function disconnectSession(resumeId: string) {
     forgetVisit();
     setVisit(null);
+    setLastTask(null);
     setSession(undefined);
     setConnection(null);
     openAt({});
@@ -725,6 +743,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       dropPending();
       forgetVisit();
       setVisit(null);
+      setLastTask(null);
       setQuery("");
       opened.current = { selection: {} };
       setState({ kind: "denied", sessionEnded: true });
@@ -738,7 +757,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     });
     setVisit(next);
     setAccountChecked(true);
-    if (next !== current) setNoteOpen(false);
+    if (next !== current) {
+      setNoteOpen(false);
+      setDecisionIds(null);
+      setLastTask(lastTaskAt(next.place));
+    }
     if (next === current || (!current && !next.place)) return next;
     // An account that comes back opens what it left. Another one starts on its own default.
     openAt({ ...next.place });
@@ -758,7 +781,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         // Rakazo can refuse a task it lists and still allow its project. Membership of a chosen
         // workspace can also end while the session lives on.
         if (chosen.spaceId !== undefined) {
-          if (taskId !== undefined) keepPlace(entered, taskProject);
+          if (taskId !== undefined) {
+            keepPlace(entered, taskProject);
+            setLastTask(null);
+          }
           openAt(taskId === undefined ? {} : taskProject);
           return;
         }
@@ -855,12 +881,47 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         ? { ...bot, state: "computer_broken" as const }
         : bot,
     );
-  const matches = tasks.filter(
+  const decisions = decisionIds && decisionRows(decisionIds, tasks, selection.taskId);
+  if (data && decisions && decisions.map((row) => row.id).join() !== decisionIds.join())
+    setDecisionIds(decisions.map((row) => row.id));
+  const railTasks = decisions ?? tasks;
+  const matches = railTasks.filter(
     (row) => row.title.toLowerCase().includes(term) || row.bot.name.toLowerCase().includes(term),
   );
-  const hidden = tasks.filter(
+  const hidden = railTasks.filter(
     (row) => taskGroup(row.status) === "attention" && !matches.includes(row),
   ).length;
+  const inLastProject =
+    lastTask?.place.spaceId === data?.workspace.id && lastTask?.place.projectId === project?.id;
+  const lastRow = inLastProject ? tasks.find((row) => row.id === lastTask?.place.taskId) : null;
+  // The list names every task of its project, so a missing one is gone and keeps no title.
+  const lastSeen = inLastProject ? (lastRow ?? null) : (lastTask?.seen ?? null);
+  if (
+    lastTask &&
+    (lastSeen?.title !== lastTask.seen?.title || lastSeen?.status !== lastTask.seen?.status)
+  )
+    setLastTask({ ...lastTask, seen: lastSeen });
+  function resumeState({ place }: LastTask): ResumeState {
+    const open = place.taskId === selection.taskId;
+    const read = data?.requestedId === place.taskId;
+    if (lastRow && !(open && read && !task)) {
+      const stoppedBy =
+        open && read && !data?.outdated && evidence && "interruptionReason" in evidence
+          ? evidence.interruptionReason
+          : null;
+      return { kind: "live", task: lastRow, stoppedBy };
+    }
+    if (lastSeen) return { kind: "lastKnown", task: lastSeen };
+    return { kind: data && open && !read ? "loading" : "unavailable" };
+  }
+  const resumeRow = lastTask &&
+    lastTask.place.spaceId === (data?.workspace.id ?? selection.spaceId) && (
+      <RakazoResume
+        resume={resumeState(lastTask)}
+        labels={labels}
+        onOpen={() => resumeTask(lastTask)}
+      />
+    );
   // An agent changes the task with every file it saves.
   const updating = useDelayedStatus(
     selection.taskId ?? "",
@@ -1041,7 +1102,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 <ArrowUpRightIcon />
               </Button>
             ) : (
-              <T>Rakazo disconnected. Check your connection and refresh.</T>
+              <>
+                <T>Rakazo disconnected. Check your connection and refresh.</T>
+                {resumeRow}
+              </>
             )}
           </div>
         ) : (
@@ -1253,6 +1317,17 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
             ) : (
               <div className="mt-4 grid gap-5 md:grid-cols-[minmax(14rem,2fr)_minmax(0,3fr)]">
                 <div className="max-h-64 min-w-0 space-y-4 overflow-y-auto md:max-h-none md:overflow-visible">
+                  {resumeRow}
+                  <Toggle
+                    variant="outline"
+                    size="sm"
+                    pressed={decisions !== null}
+                    onPressedChange={(pressed) => setDecisionIds(pressed ? [] : null)}
+                  >
+                    {decisions ? <CheckIcon /> : <ListFilterIcon />}
+                    <T>Needs me</T>{" "}
+                    <span className="tabular-nums">{tasks.filter(needsDecision).length}</span>
+                  </Toggle>
                   {hidden > 0 && (
                     <Button onClick={() => setQuery("")} variant="outline" size="sm">
                       <T>Show hidden decisions</T> ({hidden})
@@ -1260,18 +1335,33 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                   )}
                   {!matches.length && (
                     <p className="text-muted-foreground">
-                      <T>No matching tasks</T>
+                      {railTasks.length ? (
+                        <T>No matching tasks</T>
+                      ) : (
+                        gt`Nothing in ${{ project: project.name }} needs you.`
+                      )}
                     </p>
                   )}
-                  {(["attention", "active", "tasks", "closed"] as const).map((group) => {
-                    const rows = matches.filter((row) => taskGroup(row.status) === group);
+                  {(decisions
+                    ? (["decisions"] as const)
+                    : (["attention", "active", "tasks", "closed"] as const)
+                  ).map((group) => {
+                    const rows =
+                      group === "decisions"
+                        ? matches
+                        : matches.filter((row) => taskGroup(row.status) === group);
                     if (!rows.length) return null;
                     return (
-                      <section key={group}>
-                        <h2 className="mb-2 flex gap-2 font-medium text-sm">
-                          {group === "tasks" ? <T>Tasks</T> : labels[group]}{" "}
-                          <span className="text-muted-foreground">{rows.length}</span>
-                        </h2>
+                      <section
+                        key={group}
+                        aria-label={group === "decisions" ? gt`Needs me` : undefined}
+                      >
+                        {group !== "decisions" && (
+                          <h2 className="mb-2 flex gap-2 font-medium text-sm">
+                            {group === "tasks" ? <T>Tasks</T> : labels[group]}{" "}
+                            <span className="text-muted-foreground">{rows.length}</span>
+                          </h2>
+                        )}
                         <div className="@container divide-y overflow-hidden rounded-xl border">
                           {rows.map((row) => (
                             <button
@@ -1286,7 +1376,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                 })
                               }
                               className={
-                                group === "attention"
+                                group === "attention" || group === "decisions"
                                   ? "grid w-full gap-1 px-3 py-2 text-start hover:bg-accent/50 aria-pressed:bg-accent border-s-2 border-s-transparent aria-pressed:border-s-primary"
                                   : "grid w-full items-center gap-1 px-3 py-2 text-start hover:bg-accent/50 aria-pressed:bg-accent border-s-2 border-s-transparent aria-pressed:border-s-primary @xs:grid-cols-[minmax(0,1fr)_9rem]"
                               }

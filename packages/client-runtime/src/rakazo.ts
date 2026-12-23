@@ -368,6 +368,33 @@ const ACCEPTABLE_PHASES = new Set([
   "failed",
 ]);
 
+type ListedTask = RakazoTask & { status: string };
+
+/** Whether the person must answer, approve or accept. A failed run without a change offers none. */
+export function needsDecision(row: ListedTask) {
+  return (
+    row.status === "asking" ||
+    row.status === "plan_ready" ||
+    (row.activeCandidateId !== null && ACCEPTABLE_PHASES.has(row.status))
+  );
+}
+
+/**
+ * The tasks that need a decision, in the order the person first saw them. New ones go last and the
+ * open task stays once it is settled, so no event moves what they are reading.
+ */
+export function decisionRows<Row extends ListedTask>(
+  shownIds: ReadonlyArray<string>,
+  tasks: ReadonlyArray<Row>,
+  openTaskId: string | undefined,
+) {
+  const shown = shownIds.flatMap((id) => tasks.filter((row) => row.id === id));
+  return [
+    ...shown.filter((row) => row.id === openTaskId || needsDecision(row)),
+    ...tasks.filter((row) => !shownIds.includes(row.id) && needsDecision(row)),
+  ];
+}
+
 function recovering(detail: Detail) {
   return detail.reconciliation.driftDetected || detail.reconciliation.interrupted;
 }
