@@ -191,6 +191,12 @@ it("offers each task action only where Rakazo does, and only for the state it wa
   // The result for unit leaves a lost request for lint standing, so its repeat keeps its key.
   expect(first.checks!.pending.map((request) => stillOffered(ran, request))).toEqual([false, true]);
 
+  const repeating = [{ ...task.plans[0]!, namedChecks: ["lint", "unit", "lint"] }];
+  expect(taskActions({ ...task, plans: repeating }, null).checks).toMatchObject({
+    pending: [{ checkName: "lint" }, { checkName: "unit" }],
+    again: [],
+  });
+
   const undoOf = (changes: object) =>
     taskActions({ ...task, activeCandidate: { ...accepted, ...changes } }, null).undo;
   expect(undoOf({})).toMatchObject({ branch: "rakazo/fix-clock", state: "present" });

@@ -141,12 +141,13 @@ function checksToRun(detail: Detail, offer: MakeOffer) {
       ),
       checkName,
     });
-  const ran = plan.namedChecks.filter((name) => {
+  const names = [...new Set(plan.namedChecks)];
+  const ran = names.filter((name) => {
     const last = lastCheck(detail, candidate.id, name);
     return last !== undefined && last.status !== "interrupted";
   });
   return {
-    pending: plan.namedChecks.filter((name) => !ran.includes(name)).map(offerTo),
+    pending: names.filter((name) => !ran.includes(name)).map(offerTo),
     again: ran.map(offerTo),
   };
 }
