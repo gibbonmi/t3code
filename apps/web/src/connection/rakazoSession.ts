@@ -11,8 +11,6 @@ import { connectionAtomRuntime } from "./runtime";
 import { RakazoSessionStore } from "./storage";
 
 export type DesktopSession = NonNullable<ReturnType<typeof desktopSession>> & { resumeId: string };
-// Sign-out must hold even while the catalog can't be written. A list, so ending one login never
-// brings back an older one that is still in the catalog.
 const endedKey = "t3code:rakazo:ended";
 const EndedIds = Schema.Array(Schema.String);
 const isSavedSession = Schema.is(

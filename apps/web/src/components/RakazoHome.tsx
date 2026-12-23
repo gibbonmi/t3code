@@ -18,6 +18,7 @@ import {
   type PlanApproval,
   type RakazoSelection,
   type RakazoState,
+  type ReadRequest,
   type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
 import { T, useGT } from "gt-react";
@@ -95,7 +96,6 @@ function useLabels(): Record<string, string> {
 
 type WriteStatus =
   | { kind: "sending" | "failed" }
-  /** `revision` names the refused change, since the task may show another one by the next read. */
   | { kind: "rejected"; message: string; revision?: number };
 
 const AGENT_STATUSES = new Set(["planning", "working", "checking"]);
@@ -123,9 +123,7 @@ function WriteAction({
   failure?: ReactNode;
   offered: boolean;
   writing: boolean;
-  /** This was offered for something that has changed. Only a lost write may still be repeated. */
   outdated?: boolean;
-  /** False once work went on without the lost write. */
   repeatable?: boolean;
   idle: ReactNode;
   busy: ReactNode;
@@ -387,9 +385,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const gt = useGT();
   const labels = useLabels();
   const [state, setState] = useState<RakazoState>({ kind: "loading" });
-  const [selection, select] = useState<RakazoSelection>({});
+  const [request, setRequest] = useState<ReadRequest>({ selection: {} });
+  const { selection } = request;
+  const select = (next: RakazoSelection) => setRequest({ selection: next });
   // What the selection opened, so a reread keeps a default project when Rakazo's order changes.
-  const opened = useRef(selection);
+  const opened = useRef(request);
   const [query, setQuery] = useState("");
   const [session, setSession] = useState<DesktopSession | null>();
   // Only asks whose the session is. The visit's client does the rest.
@@ -417,7 +417,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const [review, setReview] = useState<{
     spaceId: string;
     repositoryKey: string;
-    /** When the reviewed project was archived. Undefined for a repository without one. */
     archivedAt: string | undefined;
     status: "open" | "sending" | "failed";
     refusal?: string;
@@ -509,7 +508,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       if (!response.ok) failed();
     }, failed);
   }
-  const retry = () => select({ ...opened.current });
+  const retry = () => setRequest({ ...opened.current });
   function refusalOf(
     outcome: Awaited<ReturnType<typeof approvePlan | typeof acceptChange>>,
     project: { name: string },
@@ -682,7 +681,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       forgetVisit();
       setVisit(null);
       setQuery("");
-      opened.current = {};
+      opened.current = { selection: {} };
       setState({ kind: "denied", sessionEnded: true });
       return null;
     }
@@ -701,15 +700,12 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const receive = useEffectEvent(
     (next: RakazoState, chosen: RakazoSelection, entered: RakazoVisit | null) => {
       if (next.kind === "dropped") {
-        // The lost reply may have been a refusal, so the page empties until Rakazo has settled the
-        // account and the project again. That read skips the task, so it can't end here twice.
-        opened.current = { ...chosen, taskDropped: true };
+        opened.current = { selection: chosen, skipTask: true };
         setState({ kind: "loading" });
-        select(opened.current);
+        setRequest(opened.current);
         return;
       }
-      // A lost connection says nothing about the task alone, so the next read asks for it again.
-      if (next.kind === "offline") opened.current = { ...opened.current, taskDropped: false };
+      if (next.kind === "offline") opened.current = { selection: opened.current.selection };
       if (next.kind === "denied") {
         // Rakazo can refuse a task it lists and still allow its project. Membership of a chosen
         // workspace can also end while the session lives on.
@@ -724,7 +720,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           return;
         }
         dropPending();
-        opened.current = {};
+        opened.current = { selection: {} };
         if (session) {
           setState({ kind: "offline" });
           return;
@@ -732,7 +728,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       }
       if (next.kind === "ready" && next.data.project) {
         const project = { spaceId: next.data.workspace.id, projectId: next.data.project.id };
-        opened.current = { ...chosen, ...project };
+        opened.current = { ...opened.current, selection: { ...chosen, ...project } };
         if (entered) entered.project = project;
         const { task, evidence } = next.data;
         if (
@@ -741,8 +737,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           evidence?.kind === "current" &&
           evidence.accepted
         ) {
-          // This read answers the accept, even one still on its way. Nothing of it may return after
-          // an undo.
           if (accepting.status.kind === "sending") pendingWrite.current = null;
           setAccepting(null);
         }
@@ -753,7 +747,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
   useEffect(() => {
-    opened.current = selection;
+    opened.current = request;
     if (!connection) return;
     let entered: RakazoVisit | null = null;
     const stop = watchProject(
@@ -761,18 +755,17 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         const owner = session ? session.resumeId : await readAccount(connection, signal);
         signal.throwIfAborted();
         entered = enter(owner, entered);
-        return entered && { client: entered.rakazo, selection };
+        return entered && { client: entered.rakazo, ...request };
       },
-      (next) => receive(next, selection, entered),
+      (next) => receive(next, request.selection, entered),
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
       (list) => setState((shown) => showList(shown, list)),
     );
-    const refocus = () => select({ ...opened.current });
-    // A project read can start after "offline" and set the flag again, so this clears it too.
-    const reconnect = () => select({ ...opened.current, taskDropped: false });
+    const refocus = () => setRequest({ ...opened.current });
+    const reconnect = () => setRequest({ selection: opened.current.selection });
     const disconnect = () => {
       stop();
-      receive({ kind: "offline" }, selection, entered);
+      receive({ kind: "offline" }, request.selection, entered);
     };
     window.addEventListener("focus", refocus);
     window.addEventListener("online", reconnect);
@@ -783,7 +776,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       window.removeEventListener("offline", disconnect);
       stop();
     };
-  }, [connection, session, selection]);
+  }, [connection, session, request]);
 
   const data = state.kind === "ready" ? state.data : null;
   const project = data?.project;
@@ -799,17 +792,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const hidden = tasks.filter(
     (row) => taskGroup(row.status) === "attention" && !matches.includes(row),
   ).length;
-  // An agent changes the task with every file it saves. Most reads are over before this shows.
+  // An agent changes the task with every file it saves.
   const updating = useDelayedStatus(
     selection.taskId ?? "",
     data?.outdated && task?.id === selection.taskId ? "outdated" : null,
     1_000,
   );
-  // The list is newer than an outdated task.
   const running = tasks.some((row) => row.id === task?.id && RUN_STATUSES.has(row.status));
   const activeReview = review && review.spaceId === data?.workspace.id ? review : null;
-  // An import is settled once its repository isn't offered as it was. A kept retry would restore a
-  // project that someone archived in the meantime.
   if (
     activeReview &&
     activeReview.status !== "sending" &&
@@ -824,8 +814,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     approving?.status.kind === "sending" ||
     accepting?.status.kind === "sending" ||
     switching?.status.kind === "sending";
-  // A lost approval can be retried while Rakazo still offers its plan. Once a grant has landed the
-  // task reads "stopped", and only an unchanged newest prompt shows that nothing went on since.
+  // Once a grant has landed the task reads "stopped", and only an unchanged newest prompt shows that
+  // nothing went on since.
   const retryStands =
     evidence?.kind === "plan" &&
     evidence.plan.version === approving?.approval.planVersion &&
@@ -843,7 +833,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const approval =
     offeredApproval ??
     (heldApproval && heldApproval.status.kind !== "rejected" ? heldApproval.approval : null);
-  // A refusal stays on its task until the next accept. A retry is offered only on its own change.
   const heldAccept =
     accepting &&
     accepting.taskId === task?.id &&
@@ -940,11 +929,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
             </Button>
           )}
           {(!rakazoDesktopUrl || signedIn) && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => select({ ...opened.current, taskDropped: false })}
-            >
+            <Button variant="outline" size="sm" onClick={() => select(opened.current.selection)}>
               <RefreshCwIcon className="hidden @max-lg/rakazo-header:block" />
               <span className="@max-lg/rakazo-header:sr-only">
                 <T>Refresh</T>
@@ -953,14 +938,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           )}
         </div>
       </WorkspacePageHeader>
-      {/* Takes focus when a control goes away, else the header's first one does and the next Space
-          signs a desktop user out and erases drafts. It never unmounts, so focus stays put. */}
       <div
         tabIndex={-1}
         data-workspace-focus-default
         onFocus={(event) => {
-          // A request moves focus once, or every return of the page would repeat it. This area holds
-          // focus while the page loads, so its own focus doesn't answer one.
           if (focusAfter && event.target !== event.currentTarget) setFocusAfter(null);
         }}
         className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both border-t p-4 outline-none md:p-6"
@@ -1006,8 +987,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                     >
                       <SelectValue placeholder={gt`Project`} />
                     </SelectTrigger>
-                    {/* Options are at least 20px wider than this full-width trigger, so a wider margin
-                        would cut them off. */}
                     <SelectPopup className="max-w-[calc(100vw-1rem)] wrap-anywhere">
                       {data.projects.map((p) => (
                         <SelectItem key={p.id} value={p.id}>
@@ -1564,7 +1543,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             </>
                           )
                         )}
-                        {/* Outside the change, since a refusal outlasts a reset of the task. */}
                         <WriteAction
                           status={heldAccept?.status}
                           offered={acceptTarget !== null}

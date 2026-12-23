@@ -82,10 +82,6 @@ type ServedProject = {
   repositoryKey: string;
   archivedAt?: string | null;
 };
-/** How each import ends. Rakazo saves the project unless it refuses. */
-type ServedImports = {
-  end: "saved" | "lost" | { code: string; status: number; message: string };
-};
 type ServedTask = {
   id: string;
   title: string;
@@ -94,17 +90,11 @@ type ServedTask = {
   phase: string;
   hasAnswer?: boolean;
   planVersion?: number;
-  /** The person wrote in the task's chat again. */
   promptedAgain?: boolean;
   version: number;
   botModel: { provider: string; modelId: string };
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
-  /**
-   * Rakazo lists it and answers this when it is opened. Null leaves that read unanswered, and "cut"
-   * loses its reply after the headers.
-   */
   failure?: { code: string; status: number; message: string } | "cut" | null | undefined;
-  /** The change under review, once it isn't the first. */
   change?: { id: string; sequence: number };
 };
 
@@ -112,24 +102,20 @@ type ServedTask = {
 function taskDetail(task: ServedTask) {
   const accepted = task.phase === "accepted";
   const planVersion = task.planVersion ?? 1;
-  const candidate =
-    task.phase === "plan_ready" ||
-    task.phase === "new" ||
-    task.phase === "asking" ||
-    task.phase === "stopped"
-      ? null
-      : {
-          id: "change",
-          taskId: task.id,
-          workspaceGeneration: 1,
-          sequence: 1,
-          patchText: "+export const minutes = 1;\n",
-          changedFiles: [{ path: "src/time.mjs" }],
-          acceptedRef: accepted ? "rakazo/fix-clock" : null,
-          acceptedCommit: accepted ? "abc1234def" : null,
-          acceptedAt: accepted ? "2026-12-20T00:00:00.000Z" : null,
-          ...task.change,
-        };
+  const candidate = ["plan_ready", "new", "asking", "stopped"].includes(task.phase)
+    ? null
+    : {
+        id: "change",
+        taskId: task.id,
+        workspaceGeneration: 1,
+        sequence: 1,
+        patchText: "+export const minutes = 1;\n",
+        changedFiles: [{ path: "src/time.mjs" }],
+        acceptedRef: accepted ? "rakazo/fix-clock" : null,
+        acceptedCommit: accepted ? "abc1234def" : null,
+        acceptedAt: accepted ? "2026-12-20T00:00:00.000Z" : null,
+        ...task.change,
+      };
   return {
     id: task.id,
     spaceId: "home",
@@ -189,7 +175,6 @@ function taskDetail(task: ServedTask) {
 const branchRefusal =
   'Branch "rakazo/fix-clock" is in the way, so nothing was accepted. Rename it, then accept again.';
 
-/** A request Rakazo never answers. It ends when the page gives up on it. */
 function unanswered(request: Request) {
   return new Promise<Response>((_, reject) => {
     request.signal.addEventListener("abort", () => reject(request.signal.reason));
@@ -204,7 +189,6 @@ function serveRakazo({
   savedTasks = [] as ServedTask[],
   botModel = { provider: "openai-compatible", modelId: opus },
   extraBot = false,
-  imports = { end: "saved" } as ServedImports,
 } = {}) {
   // Drafts and picks outlive the page on purpose, so each case starts as a fresh sign-in does.
   forgetVisit();
@@ -222,6 +206,9 @@ function serveRakazo({
   const updates = { hold: null as Promise<void> | null, lose: false };
   const approvals = { lose: false };
   const access = { readOnly: false };
+  const imports = {
+    end: "saved" as "saved" | "lost" | { code: string; status: number; message: string },
+  };
   // How each ask ends once Rakazo has saved its task.
   const asks = {
     end: "created" as "created" | "lost" | { code: string; status: number; message: string },
@@ -465,7 +452,6 @@ function serveRakazo({
     projects,
     bots,
     accepts,
-    /** The task has this change and it isn't accepted: the bot saved it, or someone undid it. */
     offerChange: (id: string, sequence: number) => {
       if (task) Object.assign(task, { phase: "changed", change: { id, sequence } });
     },
@@ -474,11 +460,11 @@ function serveRakazo({
     creates,
     writes,
     chatReads,
+    imports,
     asks,
     updates,
     approvals,
     access,
-    /** What happened to the asked task in Rakazo, for the page to find on its next read. */
     moveTask: (change: Partial<ServedTask>) => {
       if (task) Object.assign(task, change);
     },
@@ -515,7 +501,6 @@ it("imports a repository only after one confirmation and keeps the other on offe
   await expect.element(importRakazo).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Import… t3code" })).toBeVisible();
 
-  // A page that comes back must not repeat that focus. The next letter would switch the project.
   window.dispatchEvent(new Event("offline"));
   await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
   window.dispatchEvent(new Event("online"));
@@ -525,8 +510,7 @@ it("imports a repository only after one confirmation and keeps the other on offe
 });
 
 it("drops a reply for a workspace the person has left, even one with the same name", async () => {
-  const imports: ServedImports = { end: "saved" };
-  const rakazo = serveRakazo({ imports });
+  const rakazo = serveRakazo();
   await using screen = await render(<RakazoHome origin={origin} t3Models={noT3Models} />);
   await screen.getByRole("button", { name: "Import… t3code" }).click();
   await screen.getByRole("button", { name: "Import project" }).click();
@@ -542,13 +526,12 @@ it("drops a reply for a workspace the person has left, even one with the same na
   await expect.element(screen.getByRole("combobox", { name: "Project" })).not.toBeInTheDocument();
   expect(rakazo.creates).toEqual(["home"]);
 
-  // Rakazo saves this one, its reply is lost, and someone archives it before the page reads again.
   const archive = (archivedAt: string) => {
     for (const project of rakazo.projects) project.archivedAt = archivedAt;
   };
   const tryAgain = screen.getByRole("button", { name: "Try again" });
   const restore = screen.getByRole("button", { name: "Restore… t3code" });
-  imports.end = "lost";
+  rakazo.imports.end = "lost";
   await screen.getByRole("button", { name: "Import… t3code" }).click();
   await screen.getByRole("button", { name: "Import project" }).click();
   await expect.element(tryAgain).toBeVisible();
@@ -556,7 +539,6 @@ it("drops a reply for a workspace the person has left, even one with the same na
   await tryAgain.click();
   await expect.element(restore).toBeVisible();
 
-  // The same happens to a restore, and this time the page reads it first.
   await restore.click();
   await screen.getByRole("button", { name: "Restore project" }).click();
   await expect.element(tryAgain).toBeVisible();
@@ -565,7 +547,7 @@ it("drops a reply for a workspace the person has left, even one with the same na
   await expect.element(restore).toBeVisible();
 
   const message = 'Could not resolve Git base reference "main".';
-  imports.end = { code: "BAD_REQUEST", status: 400, message };
+  rakazo.imports.end = { code: "BAD_REQUEST", status: 400, message };
   await restore.click();
   await screen.getByRole("button", { name: "Restore project" }).click();
   await expect.element(screen.getByRole("alert")).toHaveTextContent(message);
@@ -597,20 +579,17 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
 
   const refresh = screen.getByRole("button", { name: "Refresh" });
   const tryAgain = screen.getByRole("button", { name: "Try again" });
-  // The list can say it before the task does, and only the task decides about a retry.
   const stopped = screen.getByText("Stopped").nth(1);
   rakazo.approvals.lose = true;
   await screen.getByRole("button", { name: "Approve plan v1" }).click();
   await expect.element(tryAgain).toBeVisible();
-  // The grant landed and nothing followed it, so the same approval is still needed.
   rakazo.moveTask({ phase: "stopped" });
   await refresh.click();
   await expect.element(stopped).toBeVisible();
   await tryAgain.click();
   await expect.poll(() => rakazo.writes).toHaveLength(3);
   await expect.element(tryAgain).toBeVisible();
-  // Rakazo would save a second go-ahead as the answer to the bot's question. The list alone has to
-  // stop it while the task can't be read.
+  // Rakazo would save a second go-ahead as the answer to the bot's question.
   rakazo.moveTask({ phase: "asking", promptedAgain: true, failure: null });
   await refresh.click();
   await expect.element(screen.getByText("Waiting for input").first()).toBeVisible();
@@ -619,7 +598,6 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   rakazo.moveTask({ failure: undefined });
   await refresh.click();
   await expect.element(tryAgain).not.toBeInTheDocument();
-  // That run ended, and the approval it overtook stays gone.
   rakazo.moveTask({ phase: "stopped" });
   await refresh.click();
   await expect.element(stopped).toBeVisible();
@@ -656,19 +634,17 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
 
   const accept = screen.getByRole("button", { name: "Accept on new branch" });
   rakazo.offerChange("second", 2);
-  await screen.getByRole("button", { name: "Refresh" }).click();
-  // Rakazo refuses, and the reply that says why is lost.
+  await refresh.click();
   rakazo.accepts.branchInTheWay = true;
   rakazo.accepts.lose = true;
   await accept.click();
   await expect.element(screen.getByText(/Rakazo didn't answer/)).toBeVisible();
   rakazo.accepts.lose = false;
-  await screen.getByRole("button", { name: "Try again" }).click();
+  await tryAgain.click();
   await expect.element(screen.getByText(/This change isn't accepted in Rakazo/)).toBeVisible();
   await accept.click();
   await expect.element(screen.getByText(branchRefusal, { exact: false })).toBeVisible();
 
-  // That refusal stays through a reset and beside the next change, under the revision it is about.
   const refusal = screen.getByText(/Revision 2.*is in the way/);
   rakazo.accepts.branchInTheWay = false;
   rakazo.moveTask({ phase: "stopped" });
@@ -682,17 +658,15 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   rakazo.accepts.lose = true;
   await accept.click();
   await expect.element(screen.getByText(/Rakazo didn't answer/)).toBeVisible();
-  // The retry of that lost accept never moves to the next change.
   rakazo.offerChange("fourth", 4);
   await refresh.click();
   await accept.click();
   await expect.element(screen.getByText(/Rakazo didn't answer/)).toBeVisible();
   rakazo.accepts.lose = false;
-  await screen.getByRole("button", { name: "Refresh" }).click();
+  await refresh.click();
   await expect.element(screen.getByText("rakazo/fix-clock")).toBeVisible();
-  // Undone in Rakazo, it is offered afresh. The lost accept was settled when it read as accepted.
   rakazo.offerChange("fourth", 4);
-  await screen.getByRole("button", { name: "Refresh" }).click();
+  await refresh.click();
   await accept.click();
   await expect.element(screen.getByText("rakazo/fix-clock")).toBeVisible();
   const [, ...accepted] = rakazo.writes
@@ -1079,8 +1053,6 @@ it("keeps the project it opened by default, and opens no other once that one is 
 
   window.dispatchEvent(new Event("offline"));
   await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
-  // Typing on while the page empties and returns must press nothing, and Tab must lead back into
-  // the page. On desktop the first header button is Sign out, which erases drafts.
   await expect.poll(() => document.activeElement).not.toBe(document.body);
   await expect.element(screen.getByRole("button", { name: "Refresh" })).not.toHaveFocus();
   const resting = document.activeElement;
@@ -1164,11 +1136,9 @@ it.each([
     const taskReads = () =>
       rakazo.requests.filter(({ path }) => path === "/rpc/devWorkspace/tasks/get").length;
     const readsBefore = taskReads();
-    // Going offline empties the page, so only the new read can bring the project back.
     window.dispatchEvent(new Event("offline"));
     await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
     window.dispatchEvent(new Event("online"));
-    // The outage may be why the task never arrived, so coming back asks for it again.
     await expect.poll(taskReads).toBeGreaterThan(readsBefore);
     await expect.element(screen.getByText(pane)).toBeVisible();
   }
