@@ -1017,7 +1017,7 @@ it.each([
   ["a bot's own model", anthropicModel, "Chief default · claude-opus-4-5"],
   ["the workspace's default model", { provider: null, modelId: null }, "Choose model"],
 ])(
-  "offers %s from another provider only while it can run, and lets a task go back to it",
+  "offers %s from another provider, never a workspace default that can't run, and lets a task go back to it",
   async (_, botModel, withoutDefault) => {
     const connections: unknown[] = [t3CodeConnection, workspaceDefault];
     const rakazo = serveRakazo({
