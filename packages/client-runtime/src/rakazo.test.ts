@@ -57,6 +57,7 @@ it("keeps a previous pass off a repair and refuses a detail that raced the list"
     projectId: "project",
     title: "Repair",
     phase: "changed",
+    hasAnswer: false,
     bot: { id: "bot", name: "Astra" },
     workspaceGeneration: 2,
     activeCandidateId: "repair",
@@ -115,6 +116,7 @@ it("only shows the current plan on the same task and worktree before a patch exi
     projectId: "project",
     title: "Time",
     phase: "plan_ready",
+    hasAnswer: false,
     bot: { id: "bot", name: "Atlas" },
     workspaceGeneration: 2,
     activePlanVersion: 3,
@@ -140,6 +142,7 @@ it("only shows the current plan on the same task and worktree before a patch exi
   expect(currentEvidence(row, detail)).toEqual({
     kind: "empty",
     interruptionReason: null,
+    hasAnswer: false,
     threadId: "thread",
     nextTurn: { version: 1, runs: null, own: null },
   });
@@ -651,6 +654,7 @@ const planRow = {
   projectId: "project",
   title: "Fix the clock",
   phase: "plan_ready",
+  hasAnswer: false,
   bot: { id: "chief", name: "Chief" },
   workspaceGeneration: 2,
   activePlanVersion: 3,
@@ -1028,7 +1032,7 @@ it("switches a task's next model with one write, and never one Rakazo dropped or
   await expect(change(opus)).rejects.toThrow();
 });
 
-it("shows a bot's reply on its own task only, and calls it an answer only while nothing came after", () => {
+it("shows a bot's reply on its own task only", () => {
   const expected = { spaceId: "home", threadId: "thread", botId: "chief" };
   const steps = { kind: "steps", steps: [{ label: "Read skill", count: 1, outcomes: {} }] };
   const answer = {
@@ -1039,15 +1043,9 @@ it("shows a bot's reply on its own task only, and calls it an answer only while 
   const thread = {
     ...expected,
     messages: [answer, { seq: 1, role: "user", blocks: [{ kind: "text", text: "Why?" }] }],
-    run: null,
     activeRuns: [],
   };
   expect(taskReply(expected, thread)).toEqual({
-    text: "The clock drifts in <b>src/time.mjs</b>.",
-    state: "answered",
-  });
-  const later = { seq: 3, role: "user", blocks: [{ kind: "text", text: "And the fix?" }] };
-  expect(taskReply(expected, { ...thread, messages: [...thread.messages, later] })).toEqual({
     text: "The clock drifts in <b>src/time.mjs</b>.",
     state: null,
   });
@@ -1057,7 +1055,6 @@ it("shows a bot's reply on its own task only, and calls it an answer only while 
   expect(taskReply(expected, { ...thread, activeRuns: [{ status: "waiting_input" }] })?.state).toBe(
     "asking",
   );
-  expect(taskReply(expected, { ...thread, run: { status: "failed" } })?.state).toBeNull();
   expect(taskReply(expected, { ...thread, messages: thread.messages.slice(1) })).toEqual({
     text: null,
     state: null,
@@ -1083,7 +1080,6 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     threadId: "thread",
     botId: "chief",
     messages: [{ seq: 0, role: "bot", blocks: [{ kind: "text", text: "It drifts." }] }],
-    run: null,
     activeRuns: [],
   };
   type Fields = { phase?: string; hasAnswer?: boolean };
@@ -1150,7 +1146,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   await expect(answered.data).resolves.toMatchObject({
     task: { id: "task" },
     evidence: { kind: "empty" },
-    reply: { text: "It drifts.", state: "answered" },
+    reply: { text: "It drifts.", state: null },
   });
   expect(answered.chatReads).toEqual([{ spaceId: "home", input: { devTaskId: "task" } }]);
   const failed = read(() => new Response(null, { status: 500 }));
@@ -1267,12 +1263,9 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   const cases: Array<[string, unknown, Fields, Fields | null, string]> = [
     ["unselected", chat, known, null, "answered"],
     ["unselected without an answer", chat, none, null, "new"],
-    ["unselected on an older server", chat, {}, null, "new"],
     ["selected", chat, known, known, "answered"],
     ["selected before its chat caught up", unanswered, known, known, "answered"],
     ["selected with an answer that no longer counts", chat, none, none, "new"],
-    ["selected on an older server", chat, {}, {}, "answered"],
-    ["selected on an older server after a new prompt", unanswered, {}, {}, "new"],
     ["answered between the two reads", chat, none, known, "answered"],
     ["asked again between the two reads", chat, known, none, "new"],
     ["moved on between the two reads", chat, known, { ...known, phase: "planning" }, "new"],

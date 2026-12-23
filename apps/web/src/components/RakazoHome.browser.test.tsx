@@ -123,7 +123,7 @@ function taskDetail(task: ServedTask) {
     title: task.title,
     bot: { id: task.botId, name: "Chief" },
     phase: task.phase,
-    hasAnswer: task.hasAnswer,
+    hasAnswer: task.hasAnswer ?? task.phase === "new",
     workspaceGeneration: 1,
     activeCandidateId: candidate?.id ?? null,
     activePlanVersion: planVersion,
@@ -424,7 +424,6 @@ function serveRakazo({
                 ? [{ seq: 3, role: "user", blocks: [{ kind: "text", text: "Carry on." }] }]
                 : []),
             ],
-            run: null,
             activeRuns: [],
           },
         });

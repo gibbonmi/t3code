@@ -67,8 +67,7 @@ const Task = Schema.Struct({
   title: Schema.String,
   bot: Schema.Struct({ id: Schema.String, name: Schema.String }),
   phase: Schema.String,
-  // Absent on an older Rakazo server, where only the task's own chat can tell.
-  hasAnswer: Schema.optional(Schema.Boolean),
+  hasAnswer: Schema.Boolean,
   workspaceGeneration: Schema.Number,
   activeCandidateId: Schema.NullOr(Schema.String),
   activePlanVersion: Schema.Number,
@@ -194,7 +193,6 @@ const isThread = Schema.is(
         blocks: Schema.Array(Schema.Unknown),
       }),
     ),
-    run: Schema.NullOr(Schema.Unknown),
     activeRuns: Schema.optional(Schema.Array(Schema.Struct({ status: Schema.String }))),
   }),
 );
@@ -543,10 +541,7 @@ function planInChat(
   return { ...evidence, approval, promptSeq };
 }
 
-/**
- * The bot's latest words in a task's own chat. They answer the task only while no run is open or
- * failed and nothing came after them. Null for a chat of another workspace, task or bot.
- */
+/** The bot's latest words in a task's own chat. Null for a chat of another workspace, task or bot. */
 export function taskReply(expected: ChatOwner, read: unknown) {
   const thread = taskChat(expected, read);
   if (!thread) return null;
@@ -565,9 +560,7 @@ export function taskReply(expected: ChatOwner, read: unknown) {
     ? "asking"
     : activeRuns.length
       ? "working"
-      : thread.run === null && reply !== undefined && reply === messages.at(-1)
-        ? "answered"
-        : null;
+      : null;
   return { text: reply ? textOf(reply) : null, state } as const;
 }
 
@@ -581,9 +574,8 @@ function taskStatus(
   if (row.phase === "accepted" && evidence?.kind === "current" && evidence.accepted?.branchGone)
     return "branch_removed";
   if (row.phase !== "new" || evidence?.kind === "changed") return row.phase;
-  if (chatState === "working" || chatState === "asking") return chatState;
-  const hasAnswer = evidence?.hasAnswer ?? row.hasAnswer ?? chatState === "answered";
-  return hasAnswer ? "answered" : "new";
+  if (chatState) return chatState;
+  return (evidence ?? row).hasAnswer ? "answered" : "new";
 }
 
 export type RakazoSelection = {
