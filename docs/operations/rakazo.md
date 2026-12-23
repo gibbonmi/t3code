@@ -56,7 +56,7 @@ The gateway reads T3's own provider list and settings for every request. A chang
 
 - It serves only Claude, because Claude Code can run with no tools. Codex and Antigravity always give the model tools of their own, which Rakazo cannot see or approve. No other provider has been checked.
 - It serves an instance that T3 shows as enabled, installed, signed in and ready. It leaves out the models hidden in T3.
-- It refuses an instance that sets environment variables or launch arguments, or that uses a Claude home other than the one T3 signed in from.
+- It refuses an instance that sets launch arguments or any environment variable except `CLAUDE_CODE_ENABLE_TODO_TOOLS`, or that uses a Claude home other than the one T3 signed in from.
 - `GET /v1/models` logs the models it serves and the reason for each instance it skips. A request for a model it does not serve gets the reason in the 404 response.
 
 The `dev:web` host reads the files that the installed T3 server saves under `~/.t3`. It sees a provider's state as T3 last saved it.
