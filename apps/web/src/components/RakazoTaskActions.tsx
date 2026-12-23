@@ -198,6 +198,18 @@ function Notice({ tone, children }: { tone: "error" | "warning"; children: React
   );
 }
 
+/** From the moment a message is sent until the page has read the turn it starts. */
+function useMessaging(visit: RakazoVisit, spaceId: string, detail: Detail) {
+  const message = useStore(
+    visit.replies,
+    (replies) => replies[replyKeyOf(spaceId, detail.id)]?.send?.status.kind,
+  );
+  const [messagedOn, setMessagedOn] = useState<Detail | null>(null);
+  if (message === "sending" && messagedOn !== detail) setMessagedOn(detail);
+  const wasLost = message === "failed";
+  return !wasLost && messagedOn === detail;
+}
+
 export function RakazoTaskActions({
   visit,
   controls,
@@ -243,15 +255,7 @@ export function RakazoTaskActions({
   const unread = attempts.some(({ read, status }) => status.kind !== "sending" && read === detail);
   const busy = writing || (recover?.waiting ?? false);
   const waiting = busy || outdated || unread;
-  const message = useStore(
-    visit.replies,
-    (replies) => replies[replyKeyOf(spaceId, detail.id)]?.send?.status.kind,
-  );
-  const [messagedOn, setMessagedOn] = useState<Detail | null>(null);
-  if (message === "sending" && messagedOn !== detail) setMessagedOn(detail);
-  // A message starts the bot's turn, which a recovery or a check would cut into. The page shows
-  // that turn only from its next read, and a lost message brings none.
-  const messaging = message !== "failed" && messagedOn === detail;
+  const messaging = useMessaging(visit, spaceId, detail);
   const held =
     !sent &&
     !stopping &&

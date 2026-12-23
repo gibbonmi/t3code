@@ -82,7 +82,6 @@ type ServedProject = {
   repositoryKey: string;
   archivedAt?: string | null;
 };
-/** A bot that names no model runs the workspace's default. */
 type BotModel = { provider: string | null; modelId: string | null };
 type ServedTask = {
   id: string;
@@ -1706,7 +1705,6 @@ it("runs and reruns the checks of the change on screen, and never shows a result
   rakazo.controls.holdReads = reread.promise;
   await button("Send").click();
   await expect.element(button("Run checks")).toHaveAttribute("aria-disabled", "true");
-  // Rakazo accepts the change on screen whatever the bot does next.
   await expect.element(button("Accept on new branch")).not.toHaveAttribute("aria-disabled");
   reply.resolve();
   await expect.element(button(/Sending/)).not.toBeInTheDocument();

@@ -237,7 +237,7 @@ export function RakazoChat({
   project,
   task,
   chat,
-  errorShown,
+  errorShownWithRetry,
   mustWait,
   taskUrl,
   onChanged,
@@ -248,9 +248,7 @@ export function RakazoChat({
   task: OpenTask;
   /** The newest read of this task's chat, or null when it failed or was not this chat. */
   chat: TaskChat | null;
-  /** Whether the page already shows the failed run's error, beside its retry. */
-  errorShown: boolean;
-  /** Whether a message must wait for something else this page is sending. */
+  errorShownWithRetry: boolean;
   mustWait: boolean;
   taskUrl: string;
   onChanged: () => void;
@@ -316,7 +314,7 @@ export function RakazoChat({
 
   const cards = items.flatMap((item) => cardOf(item, answers) ?? []);
   const messages = <Messages items={items} answers={answers} botName={botName} />;
-  const error = shown && !errorShown && chatError(shown);
+  const error = shown && !errorShownWithRetry && chatError(shown);
   const olderCursor = shown?.olderCursor ?? null;
 
   return (

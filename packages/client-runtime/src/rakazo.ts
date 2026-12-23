@@ -456,7 +456,6 @@ export type NextTurn = ReturnType<typeof nextTurnModel>;
 /** The next turn's model with its effort. Only the task's own choice or its bot can name one. */
 export function nextTurnShown({ runs, own }: NextTurn, botModel: TaskModel | null) {
   const chosen = own ?? botModel;
-  // Rakazo names no model for a task that follows the workspace's default.
   if (!runs) return chosen;
   return {
     ...runs,
@@ -609,7 +608,6 @@ function readModelConnections(client: Router, spaceId: string, signal: AbortSign
     .then(decodeConnections, projectsRefused);
 }
 
-/** What a bot without its own model runs. Rakazo shows it on the connection that serves it. */
 function workspaceDefault(connections: ReturnType<typeof decodeConnections> | null) {
   const main = connections?.find((connection) => connection.isDefault);
   return main?.modelId

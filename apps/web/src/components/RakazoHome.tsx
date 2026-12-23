@@ -1629,7 +1629,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             project={project}
                             task={task}
                             chat={data.chat}
-                            errorShown={Boolean(actions?.retry?.error)}
+                            errorShownWithRetry={Boolean(actions?.retry?.error)}
                             mustWait={
                               switchSending || taskControls.isSending(task.id, HOLDS_MESSAGES)
                             }
