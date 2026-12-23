@@ -143,7 +143,9 @@ function decide(files, packages, full) {
   const all = new Set(packages.map((pkg) => pkg.name));
   const roots = new Map(packages.map((pkg) => [pkg.dir, pkg]));
   let affected = new Set();
-  let everything = full || files === null;
+  // The fork pushes mostly docs to main, and a docs push has nothing for a full run to test.
+  const inert = files?.length > 0 && files.every((file) => ownersOf(file, roots)?.length === 0);
+  let everything = (full && !inert) || files === null;
   let rust = false;
 
   for (const file of files ?? []) {

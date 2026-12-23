@@ -51,7 +51,8 @@ runs:
           base=$BEFORE_SHA
           git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$base" \
             || fail_open "Could not fetch ${base}."
-          # main keeps a full run as the backstop for anything the gate misses.
+          # A push keeps a full run as the backstop for anything the gate misses,
+          # unless every changed file is inert.
           mode=(--full)
         fi
 
