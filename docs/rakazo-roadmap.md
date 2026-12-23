@@ -36,6 +36,8 @@ T3’s optional Rakazo client can import a repository, ask Chief, select a model
 
 - **R1 is done.** [Rakazo](https://github.com/gibbonmi/rakazo/pull/21) reports an optional `hasAnswer` fact beside the phase and sends no message text with it. [T3](https://github.com/gibbonmi/t3code/pull/2) reads it for rows, groups, counts and detail. T3 still infers an answer from the selected chat when an older server omits the fact. Delete that fallback once no supported server omits it.
 - **Rakazo main's `ci` passes.** Some workflows inherited from upstream still fail because the fork has no secrets for them, so main can still look red.
+- **Sign-in and slow replies are safer.** T3 keeps a Rakazo sign-in for up to 30 days of no use, through a crash or a paused workspace. The task list stays current while one task doesn't answer. A refused approval, acceptance or plan save now says why. Editing a plan keeps the detail of every step, and a bot that repeats the same tool call is stopped. These are T3 PRs [15](https://github.com/gibbonmi/t3code/pull/15) to [17](https://github.com/gibbonmi/t3code/pull/17) and Rakazo PRs [54](https://github.com/gibbonmi/rakazo/pull/54) and [58](https://github.com/gibbonmi/rakazo/pull/58) to [61](https://github.com/gibbonmi/rakazo/pull/61).
+- **The merged code is cleaned up.** [T3 PR 18](https://github.com/gibbonmi/t3code/pull/18) and Rakazo PRs [62](https://github.com/gibbonmi/rakazo/pull/62) and [63](https://github.com/gibbonmi/rakazo/pull/63) change no feature. [Issue 64](https://github.com/gibbonmi/rakazo/issues/64) lists what is left, to take along with later changes.
 - **Drafts, retries and reviews are safer.** Both forks keep drafts and retries with the right account and project, withdraw a lost approval once work has moved on, and refuse to accept a change whose review is incomplete.
 
 These changes were tested with synthetic replies and disposable data. They have not been proved in the packaged desktop app.
@@ -50,8 +52,8 @@ These changes were tested with synthetic replies and disposable data. They have 
 
 ### 2. Run the merged builds
 
-- **Done on 22 December.** The local Rakazo runs Rakazo main, after a backup.
-- **Still open.** Run the T3 build from `rakazo/desktop-0.1.16`. Its Rakazo page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work. New bot tasks start from a pinned commit that does not follow later merges, so each project needs a manual step after every update. The `t3code` project is still pinned to an older integration commit.
+- **Done on 22 December.** The local Rakazo runs Rakazo main, after a backup. `t3-rakazo` on the maintainer's machine serves the Rakazo page from `rakazo/desktop-0.1.16` to the installed desktop app. New tasks in the `Rakazo` project start from that day's main.
+- **Still open.** Use that page for one real task, which nobody has done yet. The page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work. New bot tasks start from a pinned commit that does not follow later merges, so each project needs a manual step after every update. The `t3code` project is still pinned to an older integration commit.
 - **Proof and recovery.** Repeat the [two-task case](rakazo/engineering-baseline.md#r1-reproduction) against the running pair, then one real Ask, approval and acceptance, and a desktop restart while signed in. Restore the previous checkout and its backup together. Never point the old build at a migrated database.
 
 ### 3. Bring both forks up to date
