@@ -59,7 +59,7 @@ These changes were tested with synthetic replies and disposable data. They have 
 ### 3. Bring both forks up to date
 
 - **Done on 23 December.** T3 is on v0.1.17, published as `rakazo/desktop-0.1.17`. Rakazo main is on v0.41.0 since [PR 65](https://github.com/gibbonmi/rakazo/pull/65). The live Rakazo runs it too, since the same day. An independent review caught one feature clash that no test covered: upstream reopened the last chat before the fork could open Projects.
-- **Still open.** Update the local Rakazo after a backup, with the API and worker stopped, because the database refuses new Projects tasks until its last migration has run. Then move the desktop app to v0.1.17 and its page to the new branch.
+- **Still open.** Move the desktop app to v0.1.17 and its page to the new branch.
 - **Scope.** Follow the `upstream-sync` skill. The two forks can go separately, and neither is blocked by unpublished work.
 - **Known trap.** Upstream's side chats migration redefines two `threads` constraints that the Projects migrations also changed. Git merges this cleanly, but the database would then reject new Projects tasks. The maintainer approved a fork migration that sorts last and allows both.
 - **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. For R6, preparing both syncs took about an hour of agent time and three short messages from the maintainer.
