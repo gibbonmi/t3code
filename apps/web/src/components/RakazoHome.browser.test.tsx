@@ -1217,41 +1217,52 @@ it("lists every project's pending decisions under Needs me, and no event moves t
   expect(rakazo.writes).toEqual([]);
 });
 
-it("resumes the last open task on its live state, and says when that is only the last known", async () => {
+it("resumes the last open task from any project on its live state, and says when that is only the last known", async () => {
   const planned = savedTask("planned", "Round the clock", "plan_ready", false);
   const rakazo = serveRakazo({ projectIn: ["home"], savedTasks: [planned] });
+  rakazo.projects.push({ id: "home-t3code", spaceId: "home", repositoryKey: "t3code" });
   await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
   const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
   const resume = screen.getByRole("button", { name: /^Resume/ });
+  const openTask = screen.getByRole("heading", { name: "Round the clock" });
   await prompt.fill("Check clock skew");
   await userEvent.keyboard("{ArrowLeft>10/}");
   await expect.element(resume).not.toBeInTheDocument();
   await screen.getByRole("button", { name: /^Round the clock/ }).click();
+  await expect.element(openTask).toBeVisible();
+  await screen.getByRole("button", { name: "Overview" }).click();
+  await expect.element(openTask).not.toBeInTheDocument();
   await screen.rerender(<></>);
   await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
   await expect
     .element(resume)
     .toMatchTextContent("Resume Round the clockNext: approve the plan · Plan ready");
 
-  planned.phase = "asking";
+  const project = screen.getByRole("combobox", { name: "Project" });
+  await project.click();
+  await page.getByRole("option", { name: "t3code" }).click();
+  await expect.element(screen.getByText("No project tasks yet")).toBeVisible();
+  planned.phase = "failed";
   rakazo.signal("runs");
-  await expect
-    .element(resume)
-    .toMatchTextContent("Next: answer the question in Rakazo · Waiting for input");
-  const openTask = screen.getByRole("heading", { name: "Round the clock" });
-  await screen.getByRole("button", { name: "Overview" }).click();
-  await expect.element(openTask).not.toBeInTheDocument();
+  await expect.element(resume).toMatchTextContent("Next: review and accept the change · Failed");
   resume.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(openTask).toBeVisible();
+  await expect.element(project).toMatchTextContent("rakazo");
   await expect.element(prompt).toHaveValue("Check clock skew");
   expect((prompt.element() as HTMLTextAreaElement).selectionStart).toBe(6);
 
+  await screen.getByRole("button", { name: /Workspace/ }).click();
+  await page.getByRole("menuitemradio", { name: "Personal" }).nth(1).click();
+  await expect.element(screen.getByRole("button", { name: /^Import… rakazo/ })).toBeVisible();
+  await expect.element(resume).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /Workspace/ }).click();
+  await page.getByRole("menuitemradio", { name: "Personal" }).nth(0).click();
+  await expect.element(resume).toMatchTextContent("Next: review and accept the change · Failed");
+
   window.dispatchEvent(new Event("offline"));
   await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
-  await expect
-    .element(resume)
-    .toMatchTextContent("Resume Round the clockLast known: Waiting for input");
+  await expect.element(resume).toMatchTextContent("Resume Round the clockLast known: Failed");
   await expect.element(resume).not.toMatchTextContent("Next:");
   expect(rakazo.writes).toEqual([]);
 });

@@ -1,5 +1,6 @@
 import type {
   AskRequest,
+  ListedTask,
   rakazoClient,
   RakazoSelection,
   TaskModelPick,
@@ -15,6 +16,11 @@ export type SavedAsk = {
   unsettled?: ReadonlyArray<{ request: AskRequest; clientNonce: string; answered: boolean }>;
 };
 
+export type LastTask = {
+  place: Required<RakazoSelection>;
+  seen: Pick<ListedTask, "title" | "status" | "activeCandidateId"> | null;
+};
+
 /** One account's use of one Rakazo, in memory only. Its client acts as that account or not at all. */
 export type RakazoVisit = {
   readonly origin: string;
@@ -24,6 +30,7 @@ export type RakazoVisit = {
   readonly asks: Map<string, SavedAsk>;
   /** What this account last opened, as ids only, so Rakazo decides again what they show. */
   place?: RakazoSelection;
+  lastTask?: LastTask | null;
   note?: string;
 };
 
@@ -42,6 +49,10 @@ export function openVisit(
 
 export function keepPlace(visit: RakazoVisit | null, place: RakazoSelection) {
   if (visit) visit.place = place;
+}
+
+export function keepLastTask(visit: RakazoVisit | null, lastTask: LastTask | null) {
+  if (visit) visit.lastTask = lastTask;
 }
 
 export function forgetVisit() {

@@ -51,7 +51,7 @@ import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import { NeedsMeList, NeedsMeToggle, useNeedsMe } from "./RakazoNeedsMe";
 import { RakazoNote } from "./RakazoNote";
-import { type LastTask, lastTaskAt, RakazoResume, type ResumeState } from "./RakazoResume";
+import { RakazoResume, resumeState, useLastTask } from "./RakazoResume";
 import { matchesSearch, RakazoTaskRows } from "./RakazoTaskRows";
 import { forgetVisit, keepPlace, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
@@ -460,7 +460,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   }, [origin]);
   const projects = data && projectTasks(data, workspaceTasks);
   const needsMe = useNeedsMe(visit, projects, selection.taskId);
-  const [lastTask, setLastTask] = useState<LastTask | null>(null);
+  const { lastTask, openLastTask, forgetLastTask } = useLastTask(
+    visit,
+    data?.workspace.id,
+    projects,
+  );
   const [accountChecked, setAccountChecked] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   // One import at a time, bound to the workspace it was reviewed in.
@@ -515,15 +519,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   }
   function selectInProject(next: RakazoSelection) {
     keepPlace(visit, next);
-    if (next.taskId && next.taskId !== lastTask?.place.taskId) setLastTask(lastTaskAt(next));
+    openLastTask(next);
     select(next);
-  }
-  function resumeTask({ place }: LastTask) {
-    if (data && data.project?.id !== place.projectId) {
-      setQuery("");
-      setState({ kind: "loading" });
-    }
-    selectInProject(place);
   }
   /** Opens a selection with nothing on screen left from the last one. */
   function openAt(next: RakazoSelection) {
@@ -536,7 +533,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     forgetVisit();
     await rakazoSessions(origin).save(next);
     setVisit(null);
-    setLastTask(null);
     setSession(next);
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
     setConnection(() => makeClient(origin, next.token));
@@ -545,7 +541,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   function disconnectSession(resumeId: string) {
     forgetVisit();
     setVisit(null);
-    setLastTask(null);
     setSession(undefined);
     setConnection(null);
     openAt({});
@@ -746,7 +741,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       dropPending();
       forgetVisit();
       setVisit(null);
-      setLastTask(null);
       setQuery("");
       opened.current = { selection: {} };
       setState({ kind: "denied", sessionEnded: true });
@@ -760,10 +754,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     });
     setVisit(next);
     setAccountChecked(true);
-    if (next !== current) {
-      setNoteOpen(false);
-      setLastTask(lastTaskAt(next.place));
-    }
+    if (next !== current) setNoteOpen(false);
     if (next === current || (!current && !next.place)) return next;
     // An account that comes back opens what it left. Another one starts on its own default.
     openAt({ ...next.place });
@@ -788,7 +779,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         if (chosen.spaceId !== undefined) {
           if (taskId !== undefined) {
             keepPlace(entered, taskProject);
-            setLastTask(null);
+            forgetLastTask();
           }
           openAt(taskId === undefined ? {} : taskProject);
           return;
@@ -890,34 +881,15 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const hidden = tasks.filter(
     (row) => taskGroup(row.status) === "attention" && !matches.includes(row),
   ).length;
-  const inLastProject =
-    lastTask?.place.spaceId === data?.workspace.id && lastTask?.place.projectId === project?.id;
-  const lastRow = inLastProject ? tasks.find((row) => row.id === lastTask?.place.taskId) : null;
-  const lastSeen = inLastProject ? (lastRow ?? null) : (lastTask?.seen ?? null);
-  if (
-    lastTask &&
-    (lastSeen?.title !== lastTask.seen?.title || lastSeen?.status !== lastTask.seen?.status)
-  )
-    setLastTask({ ...lastTask, seen: lastSeen });
-  function resumeState({ place }: LastTask): ResumeState {
-    const open = place.taskId === selection.taskId;
-    const read = data?.requestedId === place.taskId;
-    if (lastRow && !(open && read && !task)) {
-      const stoppedBy =
-        open && read && !data?.outdated && evidence && "interruptionReason" in evidence
-          ? evidence.interruptionReason
-          : null;
-      return { kind: "live", task: lastRow, stoppedBy };
-    }
-    if (lastSeen) return { kind: "lastKnown", task: lastSeen };
-    return { kind: data && open && !read ? "loading" : "unavailable" };
-  }
   const resumeRow = lastTask &&
     lastTask.place.spaceId === (data?.workspace.id ?? selection.spaceId) && (
       <RakazoResume
-        resume={resumeState(lastTask)}
+        resume={resumeState(lastTask, { data, projects, openTaskId: selection.taskId })}
         labels={labels}
-        onOpen={() => resumeTask(lastTask)}
+        onOpen={() => {
+          if (project?.id !== lastTask.place.projectId) setQuery("");
+          selectInProject(lastTask.place);
+        }}
       />
     );
   const needsMeList = needsMe.on && data && projects && (
@@ -1309,11 +1281,12 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 </ul>
               </section>
             )}
-            {projects && projects.length > 0 && (
-              <div className="mt-4 grid justify-items-start gap-3">
+            <div className="mt-4 grid justify-items-start gap-3 empty:hidden">
+              {resumeRow}
+              {projects && projects.length > 0 && (
                 <NeedsMeToggle projects={projects} on={needsMe.on} setOn={needsMe.setOn} />
-              </div>
-            )}
+              )}
+            </div>
             {needsMeList && !project ? (
               <div className="mt-4 space-y-4">{needsMeList}</div>
             ) : term && !roster.length && !tasks.length && !needsMeList ? (
@@ -1339,7 +1312,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
             ) : (
               <div className="mt-4 grid gap-5 md:grid-cols-[minmax(14rem,2fr)_minmax(0,3fr)]">
                 <div className="max-h-64 min-w-0 space-y-4 overflow-y-auto md:max-h-none md:overflow-visible">
-                  {resumeRow}
                   {needsMeList || (
                     <>
                       {hidden > 0 && (
