@@ -1,11 +1,10 @@
 import {
   acceptChange,
   approvePlan,
-  decisionRows,
   desktopSession,
   importRepository,
-  needsDecision,
   nextTurnShown,
+  projectTasks,
   rakazoClient,
   readAccount,
   sameModel,
@@ -24,6 +23,7 @@ import {
   type RakazoState,
   type ReadRequest,
   type TaskModelPick,
+  type WorkspaceTasks,
 } from "@t3tools/client-runtime/rakazo";
 import { T, useGT, useLocale } from "gt-react";
 import {
@@ -36,7 +36,6 @@ import {
   GitBranchIcon,
   GitCommitHorizontalIcon,
   LayersIcon,
-  ListFilterIcon,
   LogOutIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -50,8 +49,10 @@ import { cn, randomUUID } from "../lib/utils";
 import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import { NeedsMeList, NeedsMeToggle, useNeedsMe } from "./RakazoNeedsMe";
 import { RakazoNote } from "./RakazoNote";
 import { type LastTask, lastTaskAt, RakazoResume, type ResumeState } from "./RakazoResume";
+import { matchesSearch, RakazoTaskRows } from "./RakazoTaskRows";
 import { forgetVisit, keepPlace, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
@@ -70,7 +71,6 @@ import {
 import { SidebarInset } from "./ui/sidebar";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Spinner } from "./ui/spinner";
-import { Toggle } from "./ui/toggle";
 
 function useLabels(): Record<string, string> {
   const gt = useGT();
@@ -427,14 +427,15 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const gt = useGT();
   const labels = useLabels();
   const [state, setState] = useState<RakazoState>({ kind: "loading" });
+  const data = state.kind === "ready" ? state.data : null;
   const [request, setRequest] = useState<ReadRequest>({ selection: {} });
   const { selection } = request;
   const select = (next: RakazoSelection) => setRequest({ selection: next });
   // What the selection opened, so a reread keeps a default project when Rakazo's order changes.
   const opened = useRef(request);
   const [broken, setBroken] = useState<BrokenComputers | null>(null);
+  const [workspaceTasks, setWorkspaceTasks] = useState<WorkspaceTasks | null>(null);
   const [query, setQuery] = useState("");
-  const [needsMeOrder, setNeedsMeOrder] = useState<ReadonlyArray<string> | null>(null);
   const [session, setSession] = useState<DesktopSession | null>();
   // Only asks whose the session is. The visit's client does the rest.
   const [connection, setConnection] = useState(() => makeClient(origin));
@@ -457,6 +458,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       active = false;
     };
   }, [origin]);
+  const projects = data && projectTasks(data, workspaceTasks);
+  const needsMe = useNeedsMe(visit, projects, selection.taskId);
   const [lastTask, setLastTask] = useState<LastTask | null>(null);
   const [accountChecked, setAccountChecked] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -508,6 +511,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     queuedPick.current = null;
     setSwitching(null);
     setBroken(null);
+    setWorkspaceTasks(null);
   }
   function selectInProject(next: RakazoSelection) {
     keepPlace(visit, next);
@@ -758,7 +762,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setAccountChecked(true);
     if (next !== current) {
       setNoteOpen(false);
-      setNeedsMeOrder(null);
       setLastTask(lastTaskAt(next.place));
     }
     if (next === current || (!current && !next.place)) return next;
@@ -774,7 +777,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         setRequest(opened.current);
         return;
       }
-      if (next.kind === "offline") opened.current = { selection: opened.current.selection };
+      if (next.kind === "offline") {
+        opened.current = { selection: opened.current.selection };
+        setWorkspaceTasks(null);
+      }
       const { taskId, ...taskProject } = chosen;
       if (next.kind === "denied") {
         // Rakazo can refuse a task it lists and still allow its project. Membership of a chosen
@@ -839,6 +845,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
       (list) => setState((shown) => showList(shown, list)),
       setBroken,
+      setWorkspaceTasks,
     );
     const recheckAccount = (next: ReadRequest) => {
       stop();
@@ -862,7 +869,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     };
   }, [connection, session, request]);
 
-  const data = state.kind === "ready" ? state.data : null;
   const project = data?.project;
   const task = data?.task;
   const evidence = data?.evidence;
@@ -880,15 +886,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         ? { ...bot, state: "computer_broken" as const }
         : bot,
     );
-  const decisions = needsMeOrder && decisionRows(needsMeOrder, tasks, selection.taskId);
-  const decisionIds = decisions?.map((row) => row.id);
-  if (data && decisionIds && decisionIds.join() !== needsMeOrder?.join())
-    setNeedsMeOrder(decisionIds);
-  const railTasks = decisions ?? tasks;
-  const matches = railTasks.filter(
-    (row) => row.title.toLowerCase().includes(term) || row.bot.name.toLowerCase().includes(term),
-  );
-  const hidden = railTasks.filter(
+  const matches = tasks.filter((row) => matchesSearch(row, term));
+  const hidden = tasks.filter(
     (row) => taskGroup(row.status) === "attention" && !matches.includes(row),
   ).length;
   const inLastProject =
@@ -921,6 +920,23 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         onOpen={() => resumeTask(lastTask)}
       />
     );
+  const needsMeList = needsMe.on && data && projects && (
+    <NeedsMeList
+      projects={projects}
+      taskIds={needsMe.taskIds}
+      term={term}
+      openTaskId={selection.taskId}
+      labels={labels}
+      onClearSearch={() => setQuery("")}
+      onOpen={(row) =>
+        selectInProject({
+          spaceId: data.workspace.id,
+          projectId: row.projectId,
+          taskId: row.id,
+        })
+      }
+    />
+  );
   // An agent changes the task with every file it saves.
   const updating = useDelayedStatus(
     selection.taskId ?? "",
@@ -1293,7 +1309,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 </ul>
               </section>
             )}
-            {term && !roster.length && !tasks.length ? (
+            {projects && projects.length > 0 && (
+              <div className="mt-4 grid justify-items-start gap-3">
+                <NeedsMeToggle projects={projects} on={needsMe.on} setOn={needsMe.setOn} />
+              </div>
+            )}
+            {needsMeList && !project ? (
+              <div className="mt-4 space-y-4">{needsMeList}</div>
+            ) : term && !roster.length && !tasks.length && !needsMeList ? (
               <p className="py-6 text-muted-foreground text-sm">
                 <T>No matching bots</T>
               </p>
@@ -1309,7 +1332,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                   </p>
                 )
               )
-            ) : !tasks.length ? (
+            ) : !tasks.length && !needsMeList ? (
               <div className="mt-4 rounded-xl border border-dashed p-6 text-center text-muted-foreground text-sm">
                 <T>No project tasks yet</T>
               </div>
@@ -1317,88 +1340,45 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
               <div className="mt-4 grid gap-5 md:grid-cols-[minmax(14rem,2fr)_minmax(0,3fr)]">
                 <div className="max-h-64 min-w-0 space-y-4 overflow-y-auto md:max-h-none md:overflow-visible">
                   {resumeRow}
-                  <Toggle
-                    variant="outline"
-                    size="sm"
-                    pressed={decisions !== null}
-                    onPressedChange={(pressed) => setNeedsMeOrder(pressed ? [] : null)}
-                  >
-                    {decisions ? <CheckIcon /> : <ListFilterIcon />}
-                    <T>Needs me</T>{" "}
-                    <span className="tabular-nums">{tasks.filter(needsDecision).length}</span>
-                  </Toggle>
-                  {hidden > 0 && (
-                    <Button onClick={() => setQuery("")} variant="outline" size="sm">
-                      <T>Show hidden decisions</T> ({hidden})
-                    </Button>
-                  )}
-                  {!matches.length && (
-                    <p className="text-muted-foreground">
-                      {railTasks.length ? (
-                        <T>No matching tasks</T>
-                      ) : (
-                        gt`Nothing in ${{ project: project.name }} needs you.`
+                  {needsMeList || (
+                    <>
+                      {hidden > 0 && (
+                        <Button onClick={() => setQuery("")} variant="outline" size="sm">
+                          <T>Show hidden decisions</T> ({hidden})
+                        </Button>
                       )}
-                    </p>
-                  )}
-                  {(decisions
-                    ? (["decisions"] as const)
-                    : (["attention", "active", "tasks", "closed"] as const)
-                  ).map((group) => {
-                    const rows =
-                      group === "decisions"
-                        ? matches
-                        : matches.filter((row) => taskGroup(row.status) === group);
-                    if (!rows.length) return null;
-                    return (
-                      <section
-                        key={group}
-                        aria-label={group === "decisions" ? gt`Needs me` : undefined}
-                      >
-                        {group !== "decisions" && (
-                          <h2 className="mb-2 flex gap-2 font-medium text-sm">
-                            {group === "tasks" ? <T>Tasks</T> : labels[group]}{" "}
-                            <span className="text-muted-foreground">{rows.length}</span>
-                          </h2>
-                        )}
-                        <div className="@container divide-y overflow-hidden rounded-xl border">
-                          {rows.map((row) => (
-                            <button
-                              key={row.id}
-                              type="button"
-                              aria-pressed={selection.taskId === row.id}
-                              onClick={() =>
+                      {!matches.length && (
+                        <p className="text-muted-foreground">
+                          <T>No matching tasks</T>
+                        </p>
+                      )}
+                      {(["attention", "active", "tasks", "closed"] as const).map((group) => {
+                        const rows = matches.filter((row) => taskGroup(row.status) === group);
+                        if (!rows.length) return null;
+                        return (
+                          <section key={group}>
+                            <h2 className="mb-2 flex gap-2 font-medium text-sm">
+                              {group === "tasks" ? <T>Tasks</T> : labels[group]}{" "}
+                              <span className="text-muted-foreground">{rows.length}</span>
+                            </h2>
+                            <RakazoTaskRows
+                              rows={rows}
+                              stacked={group === "attention"}
+                              openTaskId={selection.taskId}
+                              labels={labels}
+                              onOpen={(row) =>
                                 selectInProject({
                                   spaceId: data.workspace.id,
                                   projectId: project.id,
                                   taskId: row.id,
                                 })
                               }
-                              className={
-                                group === "attention" || group === "decisions"
-                                  ? "grid w-full gap-1 px-3 py-2 text-start hover:bg-accent/50 aria-pressed:bg-accent border-s-2 border-s-transparent aria-pressed:border-s-primary"
-                                  : "grid w-full items-center gap-1 px-3 py-2 text-start hover:bg-accent/50 aria-pressed:bg-accent border-s-2 border-s-transparent aria-pressed:border-s-primary @xs:grid-cols-[minmax(0,1fr)_9rem]"
-                              }
-                            >
-                              <span className="wrap-anywhere font-medium text-sm">{row.title}</span>
-                              <span className="flex min-w-0 justify-between gap-2 text-muted-foreground text-xs">
-                                <span
-                                  className={
-                                    row.status === "check_failed" || row.status === "failed"
-                                      ? "text-destructive-foreground"
-                                      : undefined
-                                  }
-                                >
-                                  {labels[row.status] ?? gt`Unknown`}
-                                </span>
-                                <span className="wrap-anywhere text-end">{row.bot.name}</span>
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    );
-                  })}
+                            />
+                          </section>
+                        );
+                      })}
+                    </>
+                  )}
                 </div>
                 <section
                   aria-live="polite"

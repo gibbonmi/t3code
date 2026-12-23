@@ -332,6 +332,7 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
       () => {},
       () => {},
       () => {},
+      () => {},
     );
     return { stop, published, data: (await ready.promise).data };
   }
@@ -435,6 +436,7 @@ it("names the bots of each broken computer, keeps the last known answer when a r
       if (shown.length === 1) first.resolve();
       if (shown.length === 3) last.resolve();
     },
+    () => {},
   );
   await last.promise;
   await letQueuedChecksStart();
@@ -1235,6 +1237,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
       shown = showList(shown, list);
       moved.resolve();
     },
+    () => {},
     () => {},
   );
   await reread.promise;

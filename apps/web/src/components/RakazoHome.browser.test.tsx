@@ -222,7 +222,11 @@ function serveRakazo({
   const taskReply = Promise.withResolvers<void>();
   const updates = { hold: null as Promise<void> | null, lose: false };
   const approvals = { lose: false };
-  const access = { readOnly: false, refusedSpaces: [] as string[] };
+  const access = {
+    readOnly: false,
+    refusedSpaces: [] as string[],
+    unreadableProjects: [] as string[],
+  };
   const imports = {
     end: "saved" as "saved" | "lost" | { code: string; status: number; message: string },
   };
@@ -361,6 +365,11 @@ function serveRakazo({
       case "/rpc/models/credentials":
         return Response.json({ json: connections });
       case "/rpc/devWorkspace/tasks/list":
+        if (access.unreadableProjects.includes(sent.projectId ?? ""))
+          return Response.json(
+            { json: { defined: false, code: "SERVICE_UNAVAILABLE", status: 503, message: "" } },
+            { status: 503 },
+          );
         return Response.json({
           json: [...savedTasks, ...(task ? [task] : [])]
             .filter((served) => served.projectId === sent.projectId)
@@ -1134,20 +1143,25 @@ it("returns to the open task and the unsent prompt's caret after a visit to anot
   expect(rakazo.writes).toEqual([]);
 });
 
-it("lists only pending decisions under Needs me, and no event moves the open one", async () => {
+it("lists every project's pending decisions under Needs me, and no event moves the open one", async () => {
   const planned = savedTask("planned", "Round the clock", "plan_ready", false);
   const savedTasks = [
     savedTask("answered", "Which file formats bytes?", "new", true),
     savedTask("running", "Speed up the tests", "working", false),
+    savedTask("halted", "Rename the export", "stopped", false),
     planned,
     savedTask("checked", "Format byte counts", "verified", false),
+    { ...savedTask("elsewhere", "Raise the limit", "plan_ready", false), projectId: "home-t3code" },
   ];
   const rakazo = serveRakazo({ projectIn: ["home"], savedTasks });
+  rakazo.projects.push({ id: "home-t3code", spaceId: "home", repositoryKey: "t3code" });
   await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
   const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
   await prompt.fill("An unrelated thought");
-  const needsMe = screen.getByRole("button", { name: "Needs me 2" });
+  const needsMe = screen.getByRole("button", { name: "Needs me 3", exact: true });
   await expect.element(needsMe).toHaveAttribute("aria-pressed", "false");
+  await expect.element(screen.getByRole("heading", { name: "Needs you 3" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /^Rename the export/ })).toBeVisible();
   needsMe.element().focus();
   await userEvent.keyboard("{Enter}");
 
@@ -1159,7 +1173,11 @@ it("lists only pending decisions under Needs me, and no event moves the open one
       .map((row) => row.textContent);
   await expect
     .poll(rows)
-    .toEqual(["Round the clockPlan readyChief", "Format byte countsChecks passedChief"]);
+    .toEqual([
+      "Round the clockPlan readyrakazo · Chief",
+      "Format byte countsChecks passedrakazo · Chief",
+      "Raise the limitPlan readyt3code · Chief",
+    ]);
   await screen.getByRole("button", { name: /^Round the clock/ }).click();
   await expect.element(screen.getByRole("button", { name: "Approve plan v1" })).toBeVisible();
   await expect.element(needsMe).toBeVisible();
@@ -1171,18 +1189,31 @@ it("lists only pending decisions under Needs me, and no event moves the open one
   await expect
     .poll(rows)
     .toEqual([
-      "Round the clockWorkingChief",
-      "Format byte countsChecks passedChief",
-      "Name the new flagWaiting for inputChief",
+      "Round the clockWorkingrakazo · Chief",
+      "Format byte countsChecks passedrakazo · Chief",
+      "Raise the limitPlan readyt3code · Chief",
+      "Name the new flagWaiting for inputrakazo · Chief",
     ]);
   await expect.element(needsMe).toBeVisible();
   expect(document.activeElement).toBe(openRow);
   await expect.element(prompt).toHaveValue("An unrelated thought");
 
-  await screen.getByRole("button", { name: /^Format byte counts/ }).click();
-  await expect.poll(rows).toHaveLength(2);
-  await needsMe.click();
-  await expect.element(screen.getByRole("heading", { name: "In progress 2" })).toBeVisible();
+  const elsewhere = screen.getByRole("button", { name: /^Raise the limit/ });
+  await elsewhere.click();
+  await expect.element(screen.getByRole("heading", { name: "Raise the limit" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Project" }))
+    .toMatchTextContent("t3code");
+  await expect.element(elsewhere).toHaveFocus();
+  await expect.poll(rows).toHaveLength(3);
+
+  rakazo.access.unreadableProjects.push("home-rakazo");
+  rakazo.signal("runs");
+  await expect.element(screen.getByText("Couldn't read what needs you in rakazo.")).toBeVisible();
+  await expect.poll(rows).toEqual(["Raise the limitPlan readyt3code · Chief"]);
+  const partial = screen.getByRole("button", { name: "Needs me 1+", exact: true });
+  await partial.click();
+  await expect.element(screen.getByRole("heading", { name: "Needs you 1" })).toBeVisible();
   expect(rakazo.writes).toEqual([]);
 });
 

@@ -368,30 +368,84 @@ const ACCEPTABLE_PHASES = new Set([
   "failed",
 ]);
 
-type ListedTask = RakazoTask & { status: string };
+export type ListedTask = RakazoTask & { status: string };
 
-/** Whether the person must answer, approve or accept. */
+export function nextAction({
+  status,
+  activeCandidateId,
+}: Pick<ListedTask, "status" | "activeCandidateId">) {
+  if (activeCandidateId !== null && ACCEPTABLE_PHASES.has(status)) return "accept";
+  switch (status) {
+    case "asking":
+      return "answer";
+    case "plan_ready":
+      return "approve";
+    case "answered":
+      return "read";
+    case "planning":
+    case "working":
+    case "checking":
+      return "wait";
+    case "accepted":
+    case "archived":
+      return "none";
+    case "new":
+    case "stopped":
+    case "check_interrupted":
+    case "failed":
+    case "interrupted":
+    case "drifted":
+    case "branch_removed":
+      return "continue";
+    default:
+      return "inspect";
+  }
+}
+
 export function needsDecision(row: ListedTask) {
-  return (
-    row.status === "asking" ||
-    row.status === "plan_ready" ||
-    (row.activeCandidateId !== null && ACCEPTABLE_PHASES.has(row.status))
-  );
+  return ["answer", "approve", "accept"].includes(nextAction(row));
+}
+
+export type WorkspaceTasks = {
+  spaceId: string;
+  tasks: ReadonlyMap<string, ReadonlyArray<ListedTask> | "unreadable">;
+};
+export type ProjectTasks = { id: string; name: string } & (
+  | { state: "listed"; tasks: ReadonlyArray<ListedTask> }
+  | { state: "loading" | "unreadable" }
+);
+
+export function projectTasks(data: ProjectRead, read: WorkspaceTasks | null) {
+  return data.projects.map(({ id, name }): ProjectTasks => {
+    const tasks =
+      id === data.project?.id
+        ? data.tasks
+        : read?.spaceId === data.workspace.id
+          ? read.tasks.get(id)
+          : undefined;
+    if (!tasks) return { id, name, state: "loading" };
+    if (tasks === "unreadable") return { id, name, state: "unreadable" };
+    return { id, name, state: "listed", tasks };
+  });
 }
 
 /**
- * The tasks that need a decision, in the order the person first saw them. New ones go last and the
- * open task stays once it is settled, so no event moves what they are reading.
+ * The ids of the tasks that need a decision, in the order the person first saw them. New ones go
+ * last and the open task stays once it is settled, so no event moves what they are reading.
  */
-export function decisionRows<Row extends ListedTask>(
+export function decisionOrder(
   shownIds: ReadonlyArray<string>,
-  tasks: ReadonlyArray<Row>,
+  projects: ReadonlyArray<ProjectTasks>,
   openTaskId: string | undefined,
 ) {
-  const shown = shownIds.flatMap((id) => tasks.filter((row) => row.id === id));
+  const rows = projects.flatMap((project) => (project.state === "listed" ? project.tasks : []));
+  const loading = projects.some((project) => project.state === "loading");
   return [
-    ...shown.filter((row) => row.id === openTaskId || needsDecision(row)),
-    ...tasks.filter((row) => !shownIds.includes(row.id) && needsDecision(row)),
+    ...shownIds.filter((id) => {
+      const row = rows.find((listed) => listed.id === id);
+      return row ? id === openTaskId || needsDecision(row) : loading;
+    }),
+    ...rows.filter((row) => !shownIds.includes(row.id) && needsDecision(row)).map((row) => row.id),
   ];
 }
 
@@ -647,6 +701,8 @@ export type BrokenComputers = { spaceId: string; computers: ReadonlyArray<Broken
 // Browsers open six connections to a server at most, and the project's own reads need the rest.
 const COMPUTER_READS = 2;
 const COMPUTER_READ_TIMEOUT_MS = 10_000;
+const PROJECT_READS = 2;
+const PROJECT_READ_TIMEOUT_MS = 10_000;
 
 async function readBrokenComputers(
   client: Router,
@@ -694,6 +750,40 @@ type TaskRead = {
   requestedId: string | undefined;
 };
 const unread: TaskRead = { evidence: null, reply: null, requestedId: undefined };
+
+async function readTasks(
+  client: Router,
+  projectId: string,
+  options: { signal: AbortSignal; context: { spaceId: string } },
+) {
+  const rows = decodeTasks(await client.devWorkspace.tasks.list({ projectId }, options));
+  return rows
+    .filter((row) => row.projectId === projectId)
+    .map((row) => ({ ...row, status: taskStatus(row, null, null) }));
+}
+
+async function readWorkspaceTasks(
+  client: Router,
+  spaceId: string,
+  list: ProjectList,
+  signal: AbortSignal,
+): Promise<WorkspaceTasks> {
+  const tasks = new Map<string, ReadonlyArray<ListedTask> | "unreadable">();
+  if (list.project) tasks.set(list.project.id, list.tasks);
+  const queue = list.projects.filter(({ id }) => id !== list.project?.id).values();
+  async function readRest() {
+    for (const { id } of queue) {
+      if (signal.aborted) return;
+      const options = {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(PROJECT_READ_TIMEOUT_MS)]),
+        context: { spaceId },
+      };
+      tasks.set(id, await readTasks(client, id, options).catch(() => "unreadable" as const));
+    }
+  }
+  await Promise.all(Array.from({ length: PROJECT_READS }, readRest));
+  return { spaceId, tasks };
+}
 
 async function readList(
   client: Router,
@@ -746,12 +836,7 @@ async function readList(
     selection.projectId === undefined
       ? projects[0]
       : projects.find((p) => p.id === selection.projectId);
-  const rows = project
-    ? decodeTasks(await api.tasks.list({ projectId: project.id }, options)).filter(
-        (t) => t.projectId === project.id,
-      )
-    : [];
-  const tasks = rows.map((row) => ({ ...row, status: taskStatus(row, null, null) }));
+  const tasks = project ? await readTasks(client, project.id, options) : [];
   return {
     workspace: { id: navigation.current.id, name: navigation.current.name },
     workspaces: navigation.spaces,
@@ -1279,6 +1364,7 @@ export function watchProject(
   withdraw: (taskId: string) => void,
   showProject: (list: ProjectList) => void,
   showBroken: (broken: BrokenComputers) => void,
+  showTasks: (tasks: WorkspaceTasks) => void,
 ) {
   const stopped = new AbortController();
   const failed = new AbortController();
@@ -1317,6 +1403,8 @@ export function watchProject(
     const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
     let newestCheck = Promise.resolve();
     let checkWaiting = false;
+    let newestSweep = Promise.resolve();
+    let unswept: ProjectList | null = null;
     let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
     function refresh() {
       if (listWaiting) return;
@@ -1334,6 +1422,18 @@ export function watchProject(
         if (!signal.aborted) showBroken({ spaceId, computers });
       });
     }
+    function listWorkspace(list: ProjectList) {
+      const waiting = unswept !== null;
+      unswept = list;
+      if (waiting) return;
+      newestSweep = newestSweep.then(async () => {
+        const newest = unswept;
+        unswept = null;
+        if (!newest || signal.aborted) return;
+        const tasks = await readWorkspaceTasks(client, spaceId, newest, signal);
+        if (!signal.aborted) showTasks(tasks);
+      });
+    }
     async function refreshList() {
       listWaiting = false;
       if (signal.aborted) return;
@@ -1341,6 +1441,7 @@ export function watchProject(
       const list = await readList(client, selection, signal, authorized, connections);
       if (signal.aborted) return;
       bots = list.bots;
+      listWorkspace(list);
       if (selection.projectId === undefined && list.project)
         selection = { spaceId, projectId: list.project.id };
       const task = skipTask ? undefined : list.task;
