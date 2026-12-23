@@ -263,7 +263,7 @@ export function chatItems(chat: TaskChat): ChatItem[] {
   );
 }
 
-export const MESSAGE_LIMIT = 100_000;
+const MESSAGE_LIMIT = 100_000;
 
 /** Why Rakazo would not take this message now. It takes one in any other state, also mid-run. */
 export function messageRefusal(phase: string, chat: TaskChat | null, text: string) {
