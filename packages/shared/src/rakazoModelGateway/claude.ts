@@ -74,6 +74,7 @@ const claudeArguments = (chat: ChatRequest) => [
   "-p",
   "--output-format",
   "json",
+  "--verbose", // Prints every message of the turn, not only the result.
   "--json-schema",
   JSON.stringify(replySchema(chat)),
   "--model",
@@ -222,6 +223,36 @@ function runCommand(input: {
   return promise;
 }
 
+const hasCalls = (output: unknown) =>
+  isObject(output) && Array.isArray(output.tool_calls) && output.tool_calls.length > 0;
+
+/**
+ * The first message in which the model called a tool by its own name, in the shape of `replySchema`.
+ * Claude Code has only StructuredOutput and refuses any other call, so later text answers that
+ * refusal and not the caller.
+ */
+function readDirectCalls(messages: ReadonlyArray<unknown>) {
+  const blocks = messages.flatMap((entry) => {
+    const message = isObject(entry) && entry.type === "assistant" ? entry.message : undefined;
+    if (!isObject(message) || !Array.isArray(message.content)) return [];
+    return message.content.filter(isObject).map((block) => ({ messageId: message.id, block }));
+  });
+  const isDirectCall = ({ block }: (typeof blocks)[number]) =>
+    block.type === "tool_use" && block.name !== "StructuredOutput";
+  const first = blocks.find(isDirectCall);
+  if (first === undefined) return undefined;
+  // Claude Code prints one event for each block of a message.
+  const said = blocks.filter(({ messageId }) => messageId === first.messageId);
+  return {
+    content: said.flatMap(({ block }) => (block.type === "text" ? [block.text] : [])).join("\n"),
+    tool_calls: said.filter(isDirectCall).map(({ block: { name, input } }) => {
+      // Haiku at times wraps the arguments the way StructuredOutput takes them.
+      const isWrapped = isObject(input) && input.name === name && "arguments_json" in input;
+      return { name, arguments_json: isWrapped ? input.arguments_json : JSON.stringify(input) };
+    }),
+  };
+}
+
 const tokens = (value: unknown) => (typeof value === "number" ? value : 0);
 
 function parseClaudeResult(
@@ -251,9 +282,12 @@ function parseClaudeResult(
   if (result.structured_output === undefined) {
     throw new GatewayError(502, "provider_invalid_reply", "provider returned no structured output");
   }
+  const direct = hasCalls(result.structured_output)
+    ? undefined
+    : readDirectCalls(Array.isArray(printed) ? printed : []);
   const usage = isObject(result.usage) ? result.usage : {};
   return {
-    output: result.structured_output,
+    output: direct ?? result.structured_output,
     usage: {
       promptTokens:
         tokens(usage.input_tokens) +

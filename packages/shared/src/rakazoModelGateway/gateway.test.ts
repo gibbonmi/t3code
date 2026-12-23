@@ -197,7 +197,6 @@ const functionTool = (name: string) => ({
   function: { name, parameters: { type: "object", properties: {} } },
 });
 
-/** The events of a turn in which the model called `name` itself, was refused, and gave up in text. */
 const refusedCallOutput = (name: string, input: object) => {
   const reply = { content: "I couldn't read README.md.", tool_calls: [] };
   const say = (id: string, ...content: ReadonlyArray<object>) => ({
@@ -514,23 +513,23 @@ describe("completions", () => {
 
   it("returns an offered tool the model called by its own name, not its text about the refusal", async () => {
     await using fixture = await startFixture();
-    await fixture.setReply({
-      stdout: refusedCallOutput("workspace_read_file", { path: "README.md" }),
-    });
-    const response = await fixture.complete({ tools: [functionTool("workspace_read_file")] });
-    expect(await response.json()).toMatchObject({
-      choices: [
-        {
-          finish_reason: "tool_calls",
-          message: {
-            content: "Reading it.",
-            tool_calls: [
-              { function: { name: "workspace_read_file", arguments: '{"path":"README.md"}' } },
-            ],
+    const name = "workspace_read_file";
+    const callArguments = '{"path":"README.md"}';
+    for (const input of [{ path: "README.md" }, { name, arguments_json: callArguments }]) {
+      await fixture.setReply({ stdout: refusedCallOutput(name, input) });
+      const response = await fixture.complete({ tools: [functionTool(name)] });
+      expect(await response.json()).toMatchObject({
+        choices: [
+          {
+            finish_reason: "tool_calls",
+            message: {
+              content: "Reading it.",
+              tool_calls: [{ function: { name, arguments: callArguments } }],
+            },
           },
-        },
-      ],
-    });
+        ],
+      });
+    }
     expect(fixture.readRun().argv).toContain("--verbose");
   });
 
