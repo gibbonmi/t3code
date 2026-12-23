@@ -197,6 +197,32 @@ const functionTool = (name: string) => ({
   function: { name, parameters: { type: "object", properties: {} } },
 });
 
+/** The events of a turn in which the model called `name` itself, was refused, and gave up in text. */
+const refusedCallOutput = (name: string, input: object) => {
+  const reply = { content: "I couldn't read README.md.", tool_calls: [] };
+  const say = (id: string, ...content: ReadonlyArray<object>) => ({
+    type: "assistant",
+    message: { id, role: "assistant", content },
+  });
+  const answer = (content: object) => ({
+    type: "user",
+    message: { role: "user", content: [{ type: "tool_result", ...content }] },
+  });
+  return JSON.stringify([
+    { type: "system", subtype: "init", tools: ["StructuredOutput"] },
+    say("msg_1", { type: "text", text: "Reading it." }),
+    say("msg_1", { type: "tool_use", id: "toolu_1", name, input }),
+    answer({
+      tool_use_id: "toolu_1",
+      is_error: true,
+      content: `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>`,
+    }),
+    say("msg_2", { type: "tool_use", id: "toolu_2", name: "StructuredOutput", input: reply }),
+    answer({ tool_use_id: "toolu_2", content: "Structured output provided successfully" }),
+    { ...claudeReply, structured_output: reply, modelUsage: { "claude-opus-5-5": {} } },
+  ]);
+};
+
 const eventsOf = (body: string) =>
   body
     .split("\n\n")
@@ -484,6 +510,39 @@ describe("completions", () => {
       ],
       usage: { prompt_tokens: 15, completion_tokens: 3, total_tokens: 18 },
     });
+  });
+
+  it("returns an offered tool the model called by its own name, not its text about the refusal", async () => {
+    await using fixture = await startFixture();
+    await fixture.setReply({
+      stdout: refusedCallOutput("workspace_read_file", { path: "README.md" }),
+    });
+    const response = await fixture.complete({ tools: [functionTool("workspace_read_file")] });
+    expect(await response.json()).toMatchObject({
+      choices: [
+        {
+          finish_reason: "tool_calls",
+          message: {
+            content: "Reading it.",
+            tool_calls: [
+              { function: { name: "workspace_read_file", arguments: '{"path":"README.md"}' } },
+            ],
+          },
+        },
+      ],
+    });
+    expect(fixture.readRun().argv).toContain("--verbose");
+  });
+
+  it("fails the turn when Claude Code refused a tool that was not offered", async () => {
+    await using fixture = await startFixture();
+    await fixture.setReply({ stdout: refusedCallOutput("Read", { file_path: "README.md" }) });
+    for (const tools of [[functionTool("run_check")], []]) {
+      expect(await errorOf(await fixture.complete({ tools }))).toMatchObject({
+        status: 502,
+        code: "provider_invalid_reply",
+      });
+    }
   });
 
   it("streams the role, text, tool call, finish, usage and end", async () => {
