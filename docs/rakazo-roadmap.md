@@ -24,11 +24,13 @@ This fork brings Rakazo’s persistent teammates into T3’s development environ
 
 **Put the merged work into daily use, then bring both forks up to date.** As of 22 December 2026 the first three changes are merged, and Rakazo refuses a bot's plan until the bot has loaded `poteto-mode`. None of this has been proved in real use.
 
+**First, since 23 December: do a whole task without opening Rakazo.** The maintainer does not want to open the Rakazo web app at all. [Next change 5](#5-do-a-whole-task-without-opening-rakazo) therefore goes before the return trial.
+
 Keep Rakazo Projects responsible for a Projects change from request through branch creation. Keep T3 responsible for native coding sessions. Do not give both systems write access to the same working tree. Ordinary T3 must work with the integration switched off.
 
 **Scope for the first release:** local development on desktop and web, one active Rakazo workspace at a time, ordinary T3 always available. The existing local Git Projects path stays on web and desktop. New shared functionality needs a decision for both mobile clients. Defer a marketplace, autonomous merges and new bot roles until the core workflow works. Keep Projects in Labs.
 
-This roadmap lives on T3 fork main. The integration lives on `rakazo/desktop-0.1.17`, and `rakazo/desktop-0.1.16` stays as the rollback until the desktop app has moved. All Rakazo Projects work is on Rakazo main since [PR 52](https://github.com/gibbonmi/rakazo/pull/52).
+This roadmap lives on T3 fork main. The integration lives on `rakazo/desktop-0.1.17`, and `rakazo/desktop-0.1.16` stays as the rollback until the Rakazo page on the new branch has carried one real task. All Rakazo Projects work is on Rakazo main since [PR 52](https://github.com/gibbonmi/rakazo/pull/52).
 
 ## What works now
 
@@ -60,7 +62,8 @@ These changes were tested with synthetic replies and disposable data. They have 
 ### 3. Bring both forks up to date
 
 - **Done on 23 December.** T3 is on v0.1.17, published as `rakazo/desktop-0.1.17`. Rakazo main is on v0.41.0 since [PR 65](https://github.com/gibbonmi/rakazo/pull/65). The live Rakazo runs it too, since the same day. An independent review caught one feature clash that no test covered: upstream reopened the last chat before the fork could open Projects.
-- **Still open.** Move the desktop app to v0.1.17 and its page to the new branch.
+- **Page moved on 23 December.** The installed desktop app already ran v0.1.17. The checkout that `t3-rakazo` serves the Rakazo page from now sits on the `rakazo/desktop-0.1.17` commit, detached, because the branch itself is checked out in the integration worktree. The page answered the desktop app's origin check from there. Go back with `git switch rakazo/desktop-0.1.16` and a reinstall in that checkout.
+- **Still open.** Nobody has used the page from the new branch in the desktop app.
 - **Scope.** Follow the `upstream-sync` skill. The two forks can go separately, and neither is blocked by unpublished work.
 - **Known trap.** Upstream's side chats migration redefines two `threads` constraints that the Projects migrations also changed. Git merges this cleanly, but the database would then reject new Projects tasks. The maintainer approved a fork migration that sorts last and allows both.
 - **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. For R6, preparing both syncs took about an hour of agent time and three short messages from the maintainer.
@@ -72,13 +75,26 @@ These changes were tested with synthetic replies and disposable data. They have 
 - **Done on 23 December.** The scoring kit follows those rules. A visit that needed a hint counts as a wrong return, a missed decision stops the whole trial, and a rehearsal never names a winner. The kit stays outside the repository, with the private study notes.
 - **B is half built.** It restores the open task and the draft cursor, and it adds a private note. It has no **Needs me** filter and no **Resume** row. Its tip is archived at `refs/archive/2026-12-23/rakazo/return-trial-b`, on integration commit `46f63e8af`.
 - **Next.** Run one practice pair with one person, to prove the kit before six people give their time. Both builds are checked out and start against the kit's stand-in Rakazo. Finish B before the six real pairs.
+- **B's first full build was not safe for testers.** It added the filter and the row on 23 December, archived at `refs/archive/2026-12-23/rakazo/return-trial-b-full`. An independent review ran the filter's rule over the kit's scenarios: the plan that waits for approval is always in the other project, and the filter read only the open project, so it hid the one decision a tester must find. A workspace-wide filter also fails the kit's check that every task list is for one project, so the kit must change with it.
+- **The trial now waits for change 5.** That change alters the page both variants are built on.
+
+### 5. Do a whole task without opening Rakazo
+
+- **Why.** The T3 page covers the simple path: import, ask, approve the first plan, read the diff and accept. Anything conversational or corrective still sends the person to Rakazo. A read of both codebases on 23 December found that the Rakazo route already exists for almost every gap, and that the development relay refuses most of them.
+- **First, the task's conversation.** Read the chat of the open task, send a follow-up, answer a bot's question, and approve a revised plan when a change already exists. Today T3 shows "Waiting for input" without the question, and hides the bot's latest reply once a plan or a change exists.
+- **Second, the run controls.** Stop, retry, recover an interrupted task, run or rerun checks, and undo an acceptance.
+- **Later.** Edit a plan, comment on a line, a per-file diff, project settings such as the required skill, model connections, restarting a bot's computer, and sign-in from a standalone browser. Creating an account, creating a bot and adding an unlisted repository stay outside T3 for now.
+- **Risk.** The relay refused free-text sends on purpose. It may pass a send or an answer only for the chat of one Projects task in the workspace the request names, never for a bot or group chat.
+- **Proof.** One real task from first message to accepted change, with a follow-up and an answered question, with the Rakazo web app closed. Neither mobile client has the Rakazo page, so this is web and desktop work.
 
 ## Open decisions
 
-These belong to the maintainer. Nothing here is approved yet.
+These belong to the maintainer. Both were decided on 23 December, and no new one is open.
 
-1. Choose when to fix the two answer cases in [R3](#r3--share-work-without-duplicating-it). The Stop case and the frozen writer are fixed.
-2. Choose whether the next T3 sync moves the T3 integration onto T3 fork main, so that both forks have one long-lived branch.
+1. Fix the two answer cases in [R3](#r3--share-work-without-duplicating-it) now, before any R3 automation, because the Projects screen can reach one of them today. The Stop case and the frozen writer are fixed.
+2. The next T3 sync does not move the T3 integration onto T3 fork main. Each release keeps its own `rakazo/desktop-<version>` branch, so that the previous one stays as the rollback. Fork main keeps the docs.
+
+The thirteen older prototype archives under `refs/archive/2026-12-22/` stay off the public fork. They are in a local bundle on the maintainer's machine.
 
 ## Delivery sequence
 
