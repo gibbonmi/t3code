@@ -117,10 +117,7 @@ export function taskChat(expected: ChatOwner, read: unknown): TaskChat | null {
 /** The most messages Rakazo sends in one read of a chat. */
 const PAGE_SIZE = 100;
 
-/**
- * The newest read, with the older messages already held in front of it. Holds no more than `pages`
- * pages: the newest and each older one asked for. What drops off can be asked for again.
- */
+/** Holds at most `pages` pages: the newest and each older one asked for. */
 export function joinChat(held: TaskChat | null, latest: TaskChat, pages: number): TaskChat {
   const oldest = latest.messages[0];
   const newestHeld = held?.messages.at(-1);
