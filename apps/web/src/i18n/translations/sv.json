@@ -10215,6 +10215,8 @@
   "9f848e19184d1f12": "En skrivning avbröts halvvägs.",
   "b1164886907fe6f7": "Filer ändrades utanför agenten.",
   "74924280a7e2fa6c": "Uppgiften ändrades, så inget skickades. Kontrollera den och välj sedan igen.",
+  "a04372bdb4012cfa": "Rakazo kan inte avgöra om filerna har ändrats, så inget skickades. Kontrollera uppgiften och välj sedan igen.",
+  "1c8537e407f76c41": "Sidan kan inte avgöra vilken körning som pågår. Uppdatera innan du stoppar den.",
   "e486a5892cbb3221": "Tillgängligt när det pågående arbetet är klart.",
   "b7bea9c95d5949d8": "Börja om…",
   "a1d1f5cb764b60ec": "Börjar om…",

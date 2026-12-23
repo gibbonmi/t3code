@@ -1503,7 +1503,9 @@ it("retries a failed run, and says why when Rakazo won't", async () => {
 it("recovers an interrupted task three ways, and starts over only once confirmed", async () => {
   await using page = await openTask({
     phase: "interrupted",
-    detail: { reconciliation: { driftDetected: true, interrupted: true } },
+    detail: {
+      reconciliation: { driftDetected: true, interrupted: true, currentTreeDigest: "tree" },
+    },
   });
   const { rakazo, screen, task, button } = page;
   await expect.element(screen.getByText("A write stopped partway.")).toBeVisible();
@@ -1524,7 +1526,9 @@ it("recovers an interrupted task three ways, and starts over only once confirmed
     Object.assign(task, {
       phase: "drifted",
       version: 2,
-      detail: { reconciliation: { driftDetected: true, interrupted: false } },
+      detail: {
+        reconciliation: { driftDetected: true, interrupted: false, currentTreeDigest: "tree" },
+      },
     });
   await button("Resume").click();
   await expect.element(screen.getByText("Files changed outside the agent.")).toBeVisible();

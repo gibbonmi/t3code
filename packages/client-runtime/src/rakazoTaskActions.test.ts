@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import type { Detail, TaskRun } from "./rakazo.ts";
-import { stillOffered, taskActions } from "./rakazoTaskActions.ts";
+import { stillOffered, taskActions, withdrawal } from "./rakazoTaskActions.ts";
 
 const candidate = {
   id: "change",
@@ -135,6 +135,28 @@ it("offers each task action only where Rakazo does, and only for the state it wa
     stillOffered(taskActions({ ...interrupted, reconciliation: edited }, null), startOver),
   ).toBe(false);
 
+  // Without a digest, two reads that look the same can still hold different files.
+  const withdrawnByNextRead = (currentTreeDigest: string | null) => {
+    const read = (): Detail => ({
+      ...interrupted,
+      reconciliation: { driftDetected: true, interrupted: true, currentTreeDigest },
+    });
+    const opened = read();
+    const request = taskActions(opened, null).recover!.startOver;
+    const lapsed = (detail: Detail) =>
+      withdrawal(taskActions(detail, null), detail, { request, read: opened });
+    expect(lapsed(opened)).toBeNull();
+    return lapsed(read());
+  };
+  expect(withdrawnByNextRead(null)).toBe("unknown");
+  expect(withdrawnByNextRead("tree")).toBeNull();
+
+  const working = { ...task, phase: "working" };
+  const running = { ...failedRun, status: "running", error: null };
+  expect(taskActions(working, running).stop).toMatchObject({ request: { runId: "run" } });
+  expect(taskActions(working, null).stop).toEqual({ request: null });
+  expect(taskActions(working, failedRun).stop).toEqual({ request: null });
+
   const first = taskActions(task, null);
   const ran = taskActions(
     {
@@ -148,28 +170,26 @@ it("offers each task action only where Rakazo does, and only for the state it wa
     null,
   );
   expect(first.checks).toMatchObject({
-    pending: {
-      candidateId: "change",
-      missingGrants: [],
-      checkNames: ["unit", "lint"],
-    },
+    pending: [
+      { candidateId: "change", missingGrants: [], checkName: "unit" },
+      { candidateId: "change", missingGrants: [], checkName: "lint" },
+    ],
     again: [],
   });
   expect(ran.checks).toMatchObject({
-    pending: { checkNames: ["lint"] },
+    pending: [{ checkName: "lint" }],
     again: [
       {
         checkName: "unit",
-        request: {
-          missingGrants: [{ operation: "workspace.check", operationKey: "approve:v4:g3:check" }],
-          checkNames: ["unit"],
-        },
+        missingGrants: [{ operation: "workspace.check", operationKey: "approve:v4:g3:check" }],
       },
     ],
   });
-  const rerun = ran.checks!.again[0]!.request;
-  expect(stillOffered(ran, rerun)).toBe(true);
-  expect(stillOffered(first, rerun)).toBe(false);
+  const [rerun] = ran.checks!.again;
+  expect(stillOffered(ran, rerun!)).toBe(true);
+  expect(stillOffered(first, rerun!)).toBe(false);
+  // The result for unit leaves a lost request for lint standing, so its repeat keeps its key.
+  expect(first.checks!.pending.map((request) => stillOffered(ran, request))).toEqual([false, true]);
 
   const undoOf = (changes: object) =>
     taskActions({ ...task, activeCandidate: { ...accepted, ...changes } }, null).undo;

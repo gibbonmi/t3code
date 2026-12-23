@@ -33,7 +33,7 @@ type AcceptedBranch = {
   branch: string;
   state: "present" | "moved" | "gone" | "leftover";
 };
-type StopTarget = { kind: "stop"; taskId: string };
+type StopTarget = { kind: "stop"; taskId: string; runId: string };
 type RetryTarget = { kind: "retry"; taskId: string; runId: string };
 type RecoverTarget = {
   kind: "recover";
@@ -41,15 +41,15 @@ type RecoverTarget = {
   action: RecoveryAction;
   operationKey: string;
 };
-type ChecksTarget = CandidateTarget & {
-  kind: "checks";
+type CheckTarget = CandidateTarget & {
+  kind: "check";
   planVersion: number;
   workspaceGeneration: number;
   missingGrants: Grants;
-  checkNames: ReadonlyArray<string>;
+  checkName: string;
 };
 type UndoTarget = CandidateTarget & AcceptedBranch & { kind: "undo" };
-type TaskTarget = StopTarget | RetryTarget | RecoverTarget | ChecksTarget | UndoTarget;
+type TaskTarget = StopTarget | RetryTarget | RecoverTarget | CheckTarget | UndoTarget;
 /** An action on the state `seen` names. Once the task has left that state, it is never sent. */
 type Offer<Target extends TaskTarget> = Target & { seen: string };
 export type TaskOffer = Offer<TaskTarget>;
@@ -63,10 +63,9 @@ function lastCheck(detail: Detail, candidateId: string, checkName: string) {
 }
 
 /** The facts that say which state an action is about, as the person sees them. */
-function stateSeen(detail: Detail, run: TaskRun | null, target: TaskTarget) {
+function stateSeen(detail: Detail, target: TaskTarget) {
   switch (target.kind) {
     case "stop":
-      return [run?.id];
     case "retry":
       return [target.runId];
     case "recover": {
@@ -81,15 +80,13 @@ function stateSeen(detail: Detail, run: TaskRun | null, target: TaskTarget) {
         currentTreeDigest,
       ];
     }
-    case "checks":
+    case "check":
       return [
         target.candidateId,
         target.planVersion,
         target.workspaceGeneration,
-        target.checkNames.map((name) => [
-          name,
-          lastCheck(detail, target.candidateId, name)?.createdAt,
-        ]),
+        target.checkName,
+        lastCheck(detail, target.candidateId, target.checkName)?.createdAt,
       ];
     case "undo": {
       const { acceptedAt, acceptedCommit } = detail.activeCandidate ?? {};
@@ -132,9 +129,9 @@ function checksToRun(detail: Detail, offer: MakeOffer) {
       saved.status === "approved",
   );
   if (!plan?.namedChecks.length || !candidate) return null;
-  const offerTo = (checkNames: ReadonlyArray<string>) =>
+  const offerTo = (checkName: string) =>
     offer({
-      kind: "checks",
+      kind: "check",
       taskId: detail.id,
       candidateId: candidate.id,
       planVersion: plan.version,
@@ -142,16 +139,15 @@ function checksToRun(detail: Detail, offer: MakeOffer) {
       missingGrants: missingGrants(detail, plan).grants.filter(
         ({ operation }) => operation === "workspace.check",
       ),
-      checkNames,
+      checkName,
     });
   const ran = plan.namedChecks.filter((name) => {
     const last = lastCheck(detail, candidate.id, name);
     return last !== undefined && last.status !== "interrupted";
   });
-  const pending = plan.namedChecks.filter((name) => !ran.includes(name));
   return {
-    pending: pending.length > 0 ? offerTo(pending) : null,
-    again: ran.map((checkName) => ({ checkName, request: offerTo([checkName]) })),
+    pending: plan.namedChecks.filter((name) => !ran.includes(name)).map(offerTo),
+    again: ran.map(offerTo),
   };
 }
 
@@ -170,7 +166,7 @@ function acceptance(detail: Detail, offer: MakeOffer) {
 export function taskActions(detail: Detail, run: TaskRun | null) {
   const offer = <Target extends TaskTarget>(target: Target): Offer<Target> => ({
     ...target,
-    seen: JSON.stringify([detail.id, target.kind, ...stateSeen(detail, run, target)]),
+    seen: JSON.stringify([detail.id, target.kind, ...stateSeen(detail, target)]),
   });
   const turn = TURN_BY_PHASE[detail.phase];
   const needsRecovery = recovering(detail);
@@ -178,7 +174,13 @@ export function taskActions(detail: Detail, run: TaskRun | null) {
   return {
     stop:
       turn === "agent" && detail.phase !== "checking"
-        ? offer({ kind: "stop", taskId: detail.id })
+        ? {
+            // Rakazo stops whatever is running, so a stop is offered only for an open run on screen.
+            request:
+              run && run.status !== "failed"
+                ? offer({ kind: "stop", taskId: detail.id, runId: run.id })
+                : null,
+          }
         : null,
     retry:
       turn && run?.status === "failed" && run.trigger === "user" && run.retryable
@@ -199,15 +201,29 @@ export function stillOffered(
   { seen }: TaskOffer,
 ) {
   return [
-    stop,
+    stop?.request,
     retry?.request,
     recover?.keepEdits,
     recover?.resume,
     recover?.startOver,
-    checks?.pending,
-    ...(checks?.again.map(({ request }) => request) ?? []),
+    ...(checks?.pending ?? []),
+    ...(checks?.again ?? []),
     undo,
   ].some((offer) => offer?.seen === seen);
+}
+
+export type Confirmation = { request: TaskOffer; read: Detail };
+
+export function withdrawal(
+  actions: TaskActions,
+  detail: Detail,
+  { request, read }: Confirmation,
+): "changed" | "unknown" | null {
+  if (!stillOffered(actions, request)) return "changed";
+  // Rakazo sends no digest for a patch over its size limit or for files it can't read.
+  const filesUnknown =
+    request.kind === "recover" && detail.reconciliation.currentTreeDigest == null;
+  return filesUnknown && read !== detail ? "unknown" : null;
 }
 
 /** Rakazo replays the saved result of a key it has seen, so `key` is repeated only for a lost request. */
@@ -235,15 +251,14 @@ export async function runTaskAction(
         await api.workspace.recover({ taskId, action, operationKey }, options);
         return { kind: "done" } as const;
       }
-      case "checks": {
-        const { candidateId, planVersion, workspaceGeneration } = request;
+      case "check": {
+        const { candidateId, planVersion, workspaceGeneration, checkName } = request;
         for (const grant of request.missingGrants)
           await api.plans.approve({ taskId, planVersion, workspaceGeneration, ...grant }, options);
-        for (const checkName of request.checkNames)
-          await api.checks.run(
-            { taskId, candidateId, checkName, operationKey: `check:${key}:${checkName}` },
-            options,
-          );
+        await api.checks.run(
+          { taskId, candidateId, checkName, operationKey: `check:${key}` },
+          options,
+        );
         return { kind: "done" } as const;
       }
       case "undo": {

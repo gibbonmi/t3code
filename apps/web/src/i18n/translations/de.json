@@ -10352,6 +10352,8 @@
   "9f848e19184d1f12": "Ein Schreibvorgang wurde mittendrin abgebrochen.",
   "b1164886907fe6f7": "Dateien wurden außerhalb des Agenten geändert.",
   "74924280a7e2fa6c": "Die Aufgabe hat sich geändert, daher wurde nichts gesendet. Prüfe sie und wähle dann erneut.",
+  "a04372bdb4012cfa": "Rakazo kann nicht feststellen, ob sich die Dateien geändert haben, daher wurde nichts gesendet. Prüfe die Aufgabe und wähle dann erneut.",
+  "1c8537e407f76c41": "Diese Seite kann nicht erkennen, welcher Lauf gerade läuft. Aktualisiere sie, bevor du ihn stoppst.",
   "e486a5892cbb3221": "Verfügbar, sobald die laufende Arbeit endet.",
   "b7bea9c95d5949d8": "Neu beginnen…",
   "a1d1f5cb764b60ec": "Wird neu begonnen…",

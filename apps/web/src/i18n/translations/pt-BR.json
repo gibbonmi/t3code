@@ -10295,6 +10295,8 @@
   "9f848e19184d1f12": "Uma gravação parou no meio.",
   "b1164886907fe6f7": "Arquivos mudaram fora do agente.",
   "74924280a7e2fa6c": "A tarefa mudou, então nada foi enviado. Verifique-a e escolha novamente.",
+  "a04372bdb4012cfa": "O Rakazo não consegue saber se os arquivos mudaram, então nada foi enviado. Verifique a tarefa e escolha novamente.",
+  "1c8537e407f76c41": "Esta página não consegue saber qual execução está em andamento. Atualize antes de pará-la.",
   "e486a5892cbb3221": "Disponível quando o trabalho atual terminar.",
   "b7bea9c95d5949d8": "Recomeçar…",
   "a1d1f5cb764b60ec": "Recomeçando…",

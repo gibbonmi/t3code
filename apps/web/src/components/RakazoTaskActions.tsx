@@ -3,6 +3,8 @@ import {
   runTaskAction,
   stillOffered,
   taskActions,
+  withdrawal,
+  type Confirmation,
   type RecoverOffer,
   type TaskActionOutcome,
   type TaskOffer,
@@ -57,8 +59,13 @@ export function useRakazoTaskActions(
       const actions = taskActions(detail, run);
       const current = attempts.flatMap((attempt) => {
         if (attempt.request.taskId !== detail.id) return [attempt];
-        if (attempt.status.kind !== "sending")
-          return stillOffered(actions, attempt.request) ? [attempt] : [];
+        if (attempt.status.kind !== "sending") {
+          const lostWhileAnotherRuns =
+            detail.phase === "checking" &&
+            attempt.request.kind === "check" &&
+            attempt.status.kind === "failed";
+          return lostWhileAnotherRuns || stillOffered(actions, attempt.request) ? [attempt] : [];
+        }
         return [attempt.read === detail ? attempt : { ...attempt, read: detail }];
       });
       if (
@@ -72,39 +79,55 @@ export function useRakazoTaskActions(
       inFlight.current.clear();
       setAttempts([]);
     },
-    send(spaceId: string, read: Detail, request: TaskOffer) {
-      const slot = request.taskId + (request.kind === "stop" ? ":stop" : "");
-      if (!client || inFlight.current.has(slot)) return;
+    send(spaceId: string, read: Detail, requests: ReadonlyArray<TaskOffer>) {
+      const [first] = requests;
+      if (!client || !first) return;
+      const { taskId } = first;
+      const slot = taskId + (first.kind === "stop" ? ":stop" : "");
+      if (inFlight.current.has(slot)) return;
       const run = new AbortController();
       inFlight.current.set(slot, run);
-      const lost = attempts.find(
-        ({ request: { seen }, status }) => seen === request.seen && status.kind === "failed",
-      );
-      const key = lost?.key ?? randomUUID();
+      const isLost = (attempt: Attempt, { seen }: TaskOffer) =>
+        attempt.request.seen === seen && attempt.status.kind === "failed";
+      const sending = requests.map((request) => ({
+        request,
+        key: attempts.find((attempt) => isLost(attempt, request))?.key ?? randomUUID(),
+        read,
+        status: { kind: "sending" } as const,
+      }));
       setAttempts((shown) => [
         ...shown.filter(
           (attempt) =>
-            attempt !== lost &&
-            (attempt.request.taskId !== request.taskId ||
-              attempt.status.kind === "sending" ||
-              attempt.status.kind === "failed"),
+            attempt.request.taskId !== taskId ||
+            attempt.status.kind === "sending" ||
+            (attempt.status.kind === "failed" &&
+              !requests.some((request) => isLost(attempt, request))),
         ),
-        { request, key, read, status: { kind: "sending" } },
+        ...sending,
       ]);
-      void runTaskAction(client, spaceId, request, key, run.signal)
-        .catch(() => ({ kind: "failed" }) as const)
-        .then((status) => {
-          if (inFlight.current.get(slot) !== run) return;
-          inFlight.current.delete(slot);
-          setAttempts((shown) =>
-            shown.map((attempt) =>
-              attempt.request === request ? { ...attempt, status } : attempt,
-            ),
+      void (async () => {
+        for (const { request, key } of sending) {
+          const status = await runTaskAction(client, spaceId, request, key, run.signal).catch(
+            () => ({ kind: "failed" }) as const,
           );
+          if (inFlight.current.get(slot) !== run) return;
+          const ended = status.kind !== "done" || request === requests.at(-1);
+          setAttempts((shown) =>
+            shown.flatMap((attempt) => {
+              if (attempt.request === request) return [{ ...attempt, status }];
+              const unsent =
+                ended && attempt.status.kind === "sending" && requests.includes(attempt.request);
+              return unsent ? [] : [attempt];
+            }),
+          );
+          if (!ended) continue;
+          inFlight.current.delete(slot);
           if (request.kind === "stop" && status.kind === "done")
             toastManager.add({ type: "success", title: gt`Run stopped` });
           onAnswered();
-        });
+          return;
+        }
+      })();
     },
   };
 }
@@ -190,14 +213,16 @@ export function RakazoTaskActions({
 }) {
   const gt = useGT();
   const reasonId = useId();
+  const stopReasonId = useId();
   const confirmReasonId = useId();
-  const [confirming, setConfirming] = useState<TaskOffer | null>(null);
-  const [withdrawn, setWithdrawn] = useState(false);
+  const [confirming, setConfirming] = useState<Confirmation | null>(null);
+  const [withdrawn, setWithdrawn] = useState<ReturnType<typeof withdrawal>>(null);
   const actions = taskActions(detail, run);
   const { stop, retry, recover, checks, undo } = actions;
-  if (confirming && !stillOffered(actions, confirming)) {
+  const lapsed = confirming && withdrawal(actions, detail, confirming);
+  if (lapsed) {
     setConfirming(null);
-    setWithdrawn(true);
+    setWithdrawn(lapsed);
   }
   const attempts = controls.attempts.filter(({ request }) => request.taskId === detail.id);
   const sent = attempts.find(
@@ -214,19 +239,19 @@ export function RakazoTaskActions({
     !stopping &&
     (writing || recover?.waiting) &&
     Boolean(retry ?? recover ?? checks ?? undo);
+  const runUnknown = stop?.request === null && !stopping;
   const shared = { waiting, reasonId: held ? reasonId : undefined };
-  const send = (request: TaskOffer) => {
-    setWithdrawn(false);
-    controls.send(spaceId, detail, request);
+  const send = (...requests: ReadonlyArray<TaskOffer>) => {
+    setWithdrawn(null);
+    controls.send(spaceId, detail, requests);
   };
   const confirm = (request: TaskOffer) => {
-    setWithdrawn(false);
-    setConfirming(request);
+    setWithdrawn(null);
+    setConfirming({ request, read: detail });
   };
   const isRecovering = (action: RecoverOffer["action"]) =>
     sent?.kind === "recover" && sent.action === action;
-  const isRerunning = (checkName: string) =>
-    sent?.kind === "checks" && sent.checkNames.length === 1 && sent.checkNames[0] === checkName;
+  const isRerunning = (checkName: string) => sent?.kind === "check" && sent.checkName === checkName;
   const rerunning = checks?.again.some(({ checkName }) => isRerunning(checkName)) ?? false;
 
   function failureOf({ request, status }: Attempt) {
@@ -253,7 +278,7 @@ export function RakazoTaskActions({
     gone: gt`Clear acceptance`,
     leftover: gt`Remove branch`,
   };
-  const undoing = confirming?.kind === "undo" ? confirming : null;
+  const undoing = confirming?.request.kind === "undo" ? confirming.request : null;
   const confirmLabel = undoing ? undoLabels[undoing.state] : gt`Start over`;
   function undoConsequence(state: keyof typeof undoLabels, branch: string) {
     switch (state) {
@@ -302,8 +327,20 @@ export function RakazoTaskActions({
       ))}
       {withdrawn && (
         <Notice tone="error">
-          <T>The task changed, so nothing was sent. Check it, then choose again.</T>
+          {withdrawn === "changed" ? (
+            <T>The task changed, so nothing was sent. Check it, then choose again.</T>
+          ) : (
+            <T>
+              Rakazo can't tell whether the files changed, so nothing was sent. Check the task, then
+              choose again.
+            </T>
+          )}
         </Notice>
+      )}
+      {runUnknown && (
+        <p id={stopReasonId} className="text-muted-foreground text-sm">
+          <T>This page can't tell which run is going. Refresh before you stop it.</T>
+        </p>
       )}
       {held && (
         <p id={reasonId} className="text-muted-foreground text-sm">
@@ -351,25 +388,25 @@ export function RakazoTaskActions({
               onPress={() => undo && confirm(undo)}
             />
           )}
-          {checks?.again.map(({ checkName, request }) => (
+          {checks?.again.map((request) => (
             <ActionButton
               {...shared}
-              key={checkName}
+              key={request.checkName}
               icon={<RotateCcwIcon />}
-              label={gt`Run ${{ check: checkName }} again`}
+              label={gt`Run ${{ check: request.checkName }} again`}
               busyLabel={<T>Running checks…</T>}
-              sending={isRerunning(checkName)}
+              sending={isRerunning(request.checkName)}
               onPress={() => send(request)}
             />
           ))}
-          {(checks?.pending || (sent?.kind === "checks" && !rerunning)) && (
+          {(checks?.pending.length || (sent?.kind === "check" && !rerunning)) && (
             <ActionButton
               {...shared}
               icon={<PlayIcon />}
               label={<T>Run checks</T>}
               busyLabel={<T>Running checks…</T>}
-              sending={sent?.kind === "checks" && !rerunning}
-              onPress={() => checks?.pending && send(checks.pending)}
+              sending={sent?.kind === "check" && !rerunning}
+              onPress={() => checks && send(...checks.pending)}
             />
           )}
           {(retry || sent?.kind === "retry") && (
@@ -384,12 +421,13 @@ export function RakazoTaskActions({
           )}
           {(stop || stopping) && (
             <ActionButton
-              waiting={unread}
+              waiting={unread || !stop?.request}
+              reasonId={runUnknown ? stopReasonId : undefined}
               icon={<CircleStopIcon />}
               label={<T>Stop run</T>}
               busyLabel={<T>Stopping…</T>}
               sending={stopping}
-              onPress={() => stop && send(stop)}
+              onPress={() => stop?.request && send(stop.request)}
             />
           )}
         </div>
@@ -431,7 +469,7 @@ export function RakazoTaskActions({
               onClick={() => {
                 if (waiting || !confirming) return;
                 setConfirming(null);
-                send(confirming);
+                send(confirming.request);
               }}
             >
               {confirmLabel}
