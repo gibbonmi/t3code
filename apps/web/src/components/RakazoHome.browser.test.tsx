@@ -82,7 +82,6 @@ type ServedProject = {
   repositoryKey: string;
   archivedAt?: string | null;
 };
-type BotModel = { provider: string | null; modelId: string | null };
 type ServedTask = {
   id: string;
   title: string;
@@ -93,7 +92,7 @@ type ServedTask = {
   planVersion?: number;
   promptedAgain?: boolean;
   version: number;
-  botModel: BotModel;
+  botModel: { provider: string; modelId: string };
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
   failure?: { code: string; status: number; message: string } | "cut" | null | undefined;
   change?: { id: string; sequence: number } & Record<string, unknown>;
@@ -206,7 +205,7 @@ function serveRakazo({
   connections = [] as unknown[],
   askedPhase = "plan_ready",
   savedTasks = [] as ServedTask[],
-  botModel = { provider: "openai-compatible", modelId: opus } as BotModel,
+  botModel = { provider: "openai-compatible", modelId: opus },
   extraBot = false,
 } = {}) {
   // Drafts and picks outlive the page on purpose, so each case starts as a fresh sign-in does.
@@ -996,53 +995,42 @@ it("keeps the task's real model on screen when a switch fails or Rakazo dropped 
   ]);
 });
 
-const anthropicModel = { provider: "anthropic", modelId: "claude-opus-4-5" };
-it.each([
-  ["a bot's own model", anthropicModel, []],
-  [
-    "the workspace's default model",
-    { provider: null, modelId: null },
-    [{ ...anthropicModel, label: "Anthropic", isDefault: true }],
-  ],
-])(
-  "offers %s from another provider, and lets a task go back to it",
-  async (_, botModel, others) => {
-    const rakazo = serveRakazo({
-      projectIn: ["home"],
-      connections: [t3CodeConnection, ...others],
-      askedPhase: "new",
-      botModel,
-    });
-    await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
-    const askModel = screen.getByRole("button", { name: /^Model for Chief/ });
-    await expect
-      .element(askModel)
-      .toHaveAccessibleName("Model for Chief: Chief default · claude-opus-4-5");
-    await askModel.click();
-    await page.getByPlaceholder("Search models...").fill("gpt");
-    await userEvent.keyboard("{Enter}");
-    await userEvent.keyboard("{Escape}");
-    await screen.getByRole("textbox", { name: "Ask Chief" }).fill("Why does the clock drift?");
-    await screen.getByRole("button", { name: "Ask Chief" }).click();
-    rakazo.releaseTask();
+it("offers a bot's own model from another provider, and lets a task go back to following it", async () => {
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    connections: [t3CodeConnection],
+    askedPhase: "new",
+    botModel: { provider: "anthropic", modelId: "claude-opus-4-5" },
+  });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const askModel = screen.getByRole("button", { name: /^Model for Chief/ });
+  await expect
+    .element(askModel)
+    .toHaveAccessibleName("Model for Chief: Chief default · claude-opus-4-5");
+  await askModel.click();
+  await page.getByPlaceholder("Search models...").fill("gpt");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("{Escape}");
+  await screen.getByRole("textbox", { name: "Ask Chief" }).fill("Why does the clock drift?");
+  await screen.getByRole("button", { name: "Ask Chief" }).click();
+  rakazo.releaseTask();
 
-    const nextModel = screen.getByRole("button", { name: /^Model for the next turn/ });
-    await expect.element(nextModel).toHaveAccessibleName(/GPT-5.5 · Codex, Medium$/);
-    await nextModel.click();
-    await page.getByPlaceholder("Search models...").fill("default");
-    await userEvent.keyboard("{Enter}");
-    await userEvent.keyboard("{Escape}");
-    await expect
-      .element(nextModel)
-      .toHaveAccessibleName("Model for the next turn: Chief default · claude-opus-4-5");
-    await expect.poll(() => rakazo.writes.length).toBe(2);
-    expect(rakazo.writes[1]).toEqual({
-      path: "/rpc/devWorkspace/tasks/update",
-      spaceId: "home",
-      input: { taskId: "task", modelProvider: null, modelId: null, thinkingLevel: null },
-    });
-  },
-);
+  const nextModel = screen.getByRole("button", { name: /^Model for the next turn/ });
+  await expect.element(nextModel).toHaveAccessibleName(/GPT-5.5 · Codex, Medium$/);
+  await nextModel.click();
+  await page.getByPlaceholder("Search models...").fill("default");
+  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(nextModel)
+    .toHaveAccessibleName("Model for the next turn: Chief default · claude-opus-4-5");
+  await expect.poll(() => rakazo.writes.length).toBe(2);
+  expect(rakazo.writes[1]).toEqual({
+    path: "/rpc/devWorkspace/tasks/update",
+    spaceId: "home",
+    input: { taskId: "task", modelProvider: null, modelId: null, thinkingLevel: null },
+  });
+});
 
 it("names a model T3 or Rakazo can't run now and asks nothing until another is picked", async () => {
   const connections = [{ ...t3CodeConnection }];
