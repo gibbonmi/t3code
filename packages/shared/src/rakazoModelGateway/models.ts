@@ -51,6 +51,11 @@ export interface GatewayModels {
 const CLAUDE_MODEL_ID = /^claude-[A-Za-z0-9._:[\]-]{1,120}$/;
 const OPUS_MODEL_ID = /^claude-opus-/;
 
+/** Cannot change the account, endpoint, model or tools of a run. The gateway passes none of them. */
+const HARMLESS_VARIABLES: ReadonlySet<string> = new Set([
+  "CLAUDE_CODE_ENABLE_TODO_TOOLS", // Adds to-do tools, which `--tools ""` leaves out anyway.
+]);
+
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 
 const expandHome = (path: string, home: string) =>
@@ -93,8 +98,9 @@ function resolveInstance(
   ) {
     return "the instance is not ready in T3";
   }
-  if (instance?.environment?.length) {
-    return "the instance sets environment variables, which the gateway does not read";
+  const unknownVariable = instance?.environment?.find(({ name }) => !HARMLESS_VARIABLES.has(name));
+  if (unknownVariable !== undefined) {
+    return `the instance sets ${unknownVariable.name}, which the gateway does not read`;
   }
   const config = Option.getOrUndefined(decodeClaudeSettings(instance?.config ?? {}));
   if (config === undefined) return "the instance's settings are not readable";
