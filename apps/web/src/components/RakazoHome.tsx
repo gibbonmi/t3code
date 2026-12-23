@@ -46,7 +46,9 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { cn, randomUUID } from "../lib/utils";
 import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import { modelName, type T3Catalog } from "./RakazoAsk.logic";
+import { RakazoChat } from "./RakazoChat";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import { RakazoPlan } from "./RakazoPlan";
 import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
@@ -818,7 +820,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const project = data?.project;
   const task = data?.task;
   const evidence = data?.evidence;
-  const reply = data?.reply;
+  const planned = evidence && "approval" in evidence ? evidence : null;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();
   const brokenComputers = broken && broken.spaceId === data?.workspace.id ? broken.computers : [];
@@ -863,22 +865,27 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   // Once a grant has landed the task reads "stopped", and only an unchanged newest prompt shows that
   // nothing went on since.
   const retryStands =
-    evidence?.kind === "plan" &&
-    evidence.plan.version === approving?.approval.planVersion &&
-    (evidence.approval !== null ||
+    planned?.plan != null &&
+    planned.plan.version === approving?.approval.planVersion &&
+    (planned.approval !== null ||
       (task?.status === "stopped" &&
-        evidence.promptSeq !== null &&
-        evidence.promptSeq === approving.approval.promptSeq));
+        planned.promptSeq !== null &&
+        planned.promptSeq === approving.approval.promptSeq));
   const heldApproval =
     task &&
     approving?.approval.taskId === task.id &&
     (approving.status.kind !== "failed" || retryStands)
       ? approving
       : null;
-  const offeredApproval = evidence?.kind === "plan" ? evidence.approval : null;
+  const offeredApproval = planned?.approval ?? null;
   const approval =
     offeredApproval ??
     (heldApproval && heldApproval.status.kind !== "rejected" ? heldApproval.approval : null);
+  // Beside a change, only a plan still to be approved says something the change doesn't.
+  const shownPlan =
+    planned?.kind === "plan" || planned?.plan?.status === "draft" || heldApproval
+      ? planned?.plan
+      : null;
   const heldAccept =
     accepting &&
     accepting.taskId === task?.id &&
@@ -892,6 +899,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       : evidence?.kind === "current"
         ? evidence.accept
         : null;
+  const taskUrl =
+    project && task
+      ? `${origin}/app/projects/${encodeURIComponent(project.id)}/tasks/${encodeURIComponent(task.id)}`
+      : "";
   const nextTurn = evidence && "nextTurn" in evidence ? evidence.nextTurn : null;
   const taskBot = data?.bots.find((bot) => bot.id === task?.bot.id);
   const taskOffer = t3CodeModels(data?.modelConnections ?? null, t3Models, taskBot?.model ?? null);
@@ -1302,13 +1313,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                           className="inline-flex items-center gap-1 text-sm underline"
                           target="_blank"
                           rel="noreferrer"
-                          href={
-                            origin +
-                            "/app/projects/" +
-                            encodeURIComponent(project.id) +
-                            "/tasks/" +
-                            encodeURIComponent(task.id)
-                          }
+                          href={taskUrl}
                         >
                           <T>Open in Rakazo</T>
                           <ArrowUpRightIcon className="size-3.5" />
@@ -1437,51 +1442,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                               {evidence.interruptionReason}
                             </p>
                           )}
-                        {evidence?.kind === "changed" ? (
-                          <T>Task changed. Refresh to review.</T>
-                        ) : evidence?.kind === "plan" ? (
-                          <div className="space-y-4 wrap-anywhere text-sm">
-                            <p>{evidence.plan.summary}</p>
-                            <ol className="list-decimal space-y-2 pl-5 marker:text-muted-foreground">
-                              {evidence.plan.planSteps.map((step) => (
-                                <li key={step.id}>
-                                  {step.title}
-                                  {step.detail && step.detail !== step.title && (
-                                    <p className="text-muted-foreground">{step.detail}</p>
-                                  )}
-                                </li>
-                              ))}
-                            </ol>
-                            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-t pt-3">
-                              {evidence.plan.writeScope.length > 0 && (
-                                <>
-                                  <dt className="text-muted-foreground">
-                                    <T>Files</T>
-                                  </dt>
-                                  <dd>
-                                    {evidence.plan.writeScope.map((path) => (
-                                      <code key={path} className="block">
-                                        {path}
-                                      </code>
-                                    ))}
-                                  </dd>
-                                </>
-                              )}
-                              {evidence.plan.namedChecks.length > 0 && (
-                                <>
-                                  <dt className="text-muted-foreground">
-                                    <T>Checks</T>
-                                  </dt>
-                                  <dd>
-                                    {evidence.plan.namedChecks.map((name) => (
-                                      <code key={name} className="block">
-                                        {name}
-                                      </code>
-                                    ))}
-                                  </dd>
-                                </>
-                              )}
-                            </dl>
+                        {shownPlan && (
+                          <RakazoPlan plan={shownPlan}>
                             <WriteAction
                               status={heldApproval?.status}
                               offered={approval !== null}
@@ -1499,15 +1461,12 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                 approval && approve(data.workspace.id, project, approval)
                               }
                             />
-                          </div>
+                          </RakazoPlan>
+                        )}
+                        {evidence?.kind === "changed" ? (
+                          <T>Task changed. Refresh to review.</T>
                         ) : evidence?.kind === "empty" ? (
-                          reply?.text ? (
-                            <p className="wrap-anywhere whitespace-pre-wrap text-sm">
-                              {reply.text}
-                            </p>
-                          ) : (
-                            <T>No patch yet</T>
-                          )
+                          !evidence.hasAnswer && <T>No patch yet</T>
                         ) : (
                           evidence?.kind === "current" && (
                             <>
@@ -1624,6 +1583,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             )
                           }
                         />
+                        {visit && (
+                          <RakazoChat
+                            key={task.id}
+                            visit={visit}
+                            workspaceId={data.workspace.id}
+                            project={project}
+                            task={task}
+                            chat={data.chat}
+                            taskUrl={taskUrl}
+                            onChanged={retry}
+                          />
+                        )}
                       </>
                     )
                   )}

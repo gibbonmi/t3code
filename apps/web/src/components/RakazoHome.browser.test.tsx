@@ -96,26 +96,40 @@ type ServedTask = {
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
   failure?: { code: string; status: number; message: string } | "cut" | null | undefined;
   change?: { id: string; sequence: number };
+  /** The change stays while a revised plan waits for approval. */
+  revised?: boolean;
 };
+type ServedMessage = {
+  id: string;
+  seq: number;
+  role: string;
+  runId?: string;
+  blocks: ReadonlyArray<Record<string, unknown>>;
+};
+
+function said(seq: number, role: "user" | "bot", text: string): ServedMessage {
+  return { id: `message-${seq}`, seq, role, blocks: [{ kind: "text", text }] };
+}
 
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
 function taskDetail(task: ServedTask) {
   const accepted = task.phase === "accepted";
   const planVersion = task.planVersion ?? 1;
-  const candidate = ["plan_ready", "new", "asking", "stopped"].includes(task.phase)
-    ? null
-    : {
-        id: "change",
-        taskId: task.id,
-        workspaceGeneration: 1,
-        sequence: 1,
-        patchText: "+export const minutes = 1;\n",
-        changedFiles: [{ path: "src/time.mjs" }],
-        acceptedRef: accepted ? "rakazo/fix-clock" : null,
-        acceptedCommit: accepted ? "abc1234def" : null,
-        acceptedAt: accepted ? "2026-12-20T00:00:00.000Z" : null,
-        ...task.change,
-      };
+  const candidate =
+    !task.revised && ["plan_ready", "new", "asking", "stopped"].includes(task.phase)
+      ? null
+      : {
+          id: "change",
+          taskId: task.id,
+          workspaceGeneration: 1,
+          sequence: 1,
+          patchText: "+export const minutes = 1;\n",
+          changedFiles: [{ path: "src/time.mjs" }],
+          acceptedRef: accepted ? "rakazo/fix-clock" : null,
+          acceptedCommit: accepted ? "abc1234def" : null,
+          acceptedAt: accepted ? "2026-12-20T00:00:00.000Z" : null,
+          ...task.change,
+        };
   return {
     id: task.id,
     spaceId: "home",
@@ -224,6 +238,17 @@ function serveRakazo({
     as: string | null;
   }> = [];
   const chatReads: Write[] = [];
+  const chat = {
+    /** Replaces Chief's usual answer once it holds something. */
+    messages: [] as ServedMessage[],
+    earlier: [] as ServedMessage[],
+    threadId: "thread",
+    run: null as { id: string; status: string; error: string | null } | null,
+    activeRuns: [] as Array<{ id: string; status: string }>,
+    lose: false,
+    refuse: null as { code: string; status: number; message: string } | null,
+    nonces: new Set<string | undefined>(),
+  };
   // Rakazo saves an accept's key before it looks at the branch, so a repeat only returns the task.
   const accepts = { keys: new Set<string | undefined>(), branchInTheWay: false, lose: false };
   let task: ServedTask | null = null;
@@ -253,7 +278,7 @@ function serveRakazo({
         { json: { defined: false, code: "UNAUTHORIZED", status: 401, message: "Unauthorized" } },
         { status: 401 },
       );
-    if (/create|update|approve|send|accept/.test(request.url)) {
+    if (/create|update|approve|send|accept|answer/.test(request.url)) {
       writes.push({ path, spaceId: requested, input: sent });
       if (access.readOnly)
         return Response.json(
@@ -408,27 +433,49 @@ function serveRakazo({
         return Response.json({
           json: chatTask && {
             spaceId,
-            threadId: "thread",
+            threadId: chat.threadId,
             botId: chatTask.botId,
-            messages: [
-              { seq: 1, role: "user", blocks: [{ kind: "text", text: "Why does it drift?" }] },
-              {
-                seq: 2,
-                role: "bot",
-                blocks: [
-                  { kind: "steps", steps: [{ label: "Read skill", count: 1, outcomes: {} }] },
-                  { kind: "text", text: "It rounds in <b>src/time.mjs</b>." },
+            olderCursor: chat.earlier.length ? (chat.messages[0]?.seq ?? null) : null,
+            run: chat.run,
+            messages: chat.messages.length
+              ? chat.messages
+              : [
+                  said(1, "user", "Why does it drift?"),
+                  {
+                    ...said(2, "bot", ""),
+                    blocks: [
+                      { kind: "steps", steps: [{ label: "Read skill", count: 1, outcomes: {} }] },
+                      { kind: "text", text: "It rounds in <b>src/time.mjs</b>." },
+                    ],
+                  },
+                  ...(chatTask.promptedAgain ? [said(3, "user", "Carry on.")] : []),
                 ],
-              },
-              ...(chatTask.promptedAgain
-                ? [{ seq: 3, role: "user", blocks: [{ kind: "text", text: "Carry on." }] }]
-                : []),
-            ],
-            activeRuns: [],
+            activeRuns: chat.activeRuns,
           },
         });
       }
+      case "/rpc/threads/messages":
+        chatReads.push({ path, spaceId: requested, input: sent });
+        return Response.json({
+          json: { threadId: chat.threadId, messages: chat.earlier, olderCursor: null },
+        });
+      case "/rpc/threads/answer":
+      case "/rpc/threads/answerToolQuestion":
+        if (chat.refuse)
+          return Response.json(
+            { json: { defined: false, ...chat.refuse } },
+            { status: chat.refuse.status },
+          );
+        return Response.json({ json: { ok: true } });
       case "/rpc/threads/send":
+        if (sent.clientNonce?.startsWith("t3:")) {
+          // Rakazo keeps one message for each key.
+          if (!chat.nonces.has(sent.clientNonce))
+            chat.messages.push(said(100 + chat.nonces.size, "user", sent.text ?? ""));
+          chat.nonces.add(sent.clientNonce);
+          if (chat.lose) throw new TypeError("Failed to fetch");
+          return Response.json({ json: { seq: 100 } });
+        }
         // Chief finishes the approved plan and its check passes.
         if (task) task.phase = "verified";
         return Response.json({ json: {} });
@@ -477,6 +524,7 @@ function serveRakazo({
     requests,
     creates,
     writes,
+    chat,
     chatReads,
     imports,
     asks,
@@ -1010,25 +1058,17 @@ it("shows Chief's answer to a question that needs no change, read from that task
 });
 
 it("keeps a known answer in every place that names it while another task is open", async () => {
-  const savedTask = (id: string, title: string, phase: string, hasAnswer: boolean) => ({
-    id,
-    title,
-    projectId: "home-rakazo",
-    botId: "home-chief",
-    phase,
-    hasAnswer,
-    version: 1,
-    botModel: { provider: "openai-compatible", modelId: opus },
-    model: { provider: null, modelId: null, thinkingLevel: null },
+  const answered = savedTask("answered", "Which file formats bytes?", {
+    phase: "new",
+    hasAnswer: true,
   });
-  const answered = savedTask("answered", "Which file formats bytes?", "new", true);
   const rakazo = serveRakazo({
     projectIn: ["home"],
     savedTasks: [
       answered,
-      savedTask("asked", "Why does the clock drift?", "new", false),
-      savedTask("planned", "Round the clock", "plan_ready", true),
-      savedTask("running", "Speed up the tests", "working", true),
+      savedTask("asked", "Why does the clock drift?", { phase: "new", hasAnswer: false }),
+      savedTask("planned", "Round the clock", { phase: "plan_ready", hasAnswer: true }),
+      savedTask("running", "Speed up the tests", { phase: "working", hasAnswer: true }),
     ],
   });
   await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
@@ -1370,4 +1410,199 @@ it("says why Rakazo refused an ask, never that it didn't answer, and keeps its k
   await expect.element(prompt).toHaveValue("");
   expect(rakazo.writes).toHaveLength(3);
   expect(rakazo.writes[2]).toEqual(rakazo.writes[0]);
+});
+
+/** One saved task of Chief's in the home workspace. */
+function savedTask(id: string, title: string, change: Partial<ServedTask>): ServedTask {
+  return {
+    id,
+    title,
+    projectId: "home-rakazo",
+    botId: "home-chief",
+    phase: "changed",
+    version: 1,
+    botModel: { provider: "openai-compatible", modelId: opus },
+    model: { provider: null, modelId: null, thinkingLevel: null },
+    ...change,
+  };
+}
+
+it("shows a task's whole conversation beside its change, and never another chat's words", async () => {
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    savedTasks: [savedTask("clock", "Fix the clock", {})],
+  });
+  rakazo.chat.earlier = [said(1, "user", "The clock is slow."), said(2, "bot", "I will look.")];
+  rakazo.chat.messages = Array.from({ length: 30 }, (_, index) =>
+    said(10 + index, index % 2 ? "bot" : "user", `Line ${index}\nand its detail`),
+  );
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await screen.getByRole("button", { name: /^Fix the clock/ }).click();
+  const log = screen.getByRole("log", { name: "Messages with Chief" });
+  await expect.element(screen.getByText("Remote CI unavailable")).toBeVisible();
+  await expect.element(log.getByText(/Line 29/)).toBeVisible();
+  expect(rakazo.chatReads.map(({ path }) => path)).not.toContain("/rpc/threads/messages");
+  await log.getByRole("button", { name: "Show older messages" }).click();
+  await expect.element(log).toMatchTextContent(/You\s*The clock is slow\.\s*Chief\s*I will look\./);
+  expect(rakazo.chatReads.at(-1)?.input).toEqual({ devTaskId: "clock", before: 10 });
+
+  rakazo.chat.messages = [...rakazo.chat.messages.slice(1), said(40, "bot", "All done.")];
+  rakazo.chat.run = { id: "run", status: "failed", error: "The model is out of credit" };
+  rakazo.signal("runs");
+  await expect.element(screen.getByText("The model is out of credit")).toBeVisible();
+  await expect.element(log).toMatchTextContent(/The clock is slow.*Line 0.*All done\./s);
+
+  rakazo.chat.threadId = "other";
+  rakazo.chat.messages = [said(50, "bot", "Somebody else's words")];
+  rakazo.signal("runs");
+  await expect.element(screen.getByText(/This conversation couldn't be read/)).toBeVisible();
+  await expect.element(screen.getByText("Somebody else's words")).not.toBeInTheDocument();
+});
+
+it("sends a follow-up once, keeps each task's draft, and says when a task takes none", async () => {
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    savedTasks: [
+      savedTask("clock", "Fix the clock", {}),
+      savedTask("tests", "Speed up the tests", { phase: "archived" }),
+    ],
+  });
+  rakazo.chat.messages = [said(1, "user", "The clock is slow.")];
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const clock = screen.getByRole("button", { name: /^Fix the clock/ });
+  const composer = screen.getByRole("textbox", { name: "Message Chief" });
+  await clock.click();
+  await composer.fill("Keep the seconds.");
+  rakazo.chat.messages.push(said(2, "bot", "Rounded to minutes."));
+  rakazo.signal("runs");
+  await expect.element(screen.getByText("Rounded to minutes.")).toBeVisible();
+  await expect.element(composer).toHaveValue("Keep the seconds.");
+  await expect.element(composer).toHaveFocus();
+
+  await screen.getByRole("button", { name: /^Speed up the tests/ }).click();
+  await expect.element(screen.getByText(/This task is archived/)).toBeVisible();
+  await expect.element(composer).toHaveValue("");
+  await clock.click();
+  await expect.element(composer).toHaveValue("Keep the seconds.");
+
+  rakazo.chat.lose = true;
+  await composer.click();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await expect.element(screen.getByText(/A retry won't send it twice/)).toBeVisible();
+  await expect.element(composer).toHaveValue("Keep the seconds.");
+  rakazo.chat.lose = false;
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(composer).toHaveValue("");
+  await expect
+    .element(screen.getByRole("log"))
+    .toMatchTextContent(/Rounded to minutes\.\s*You\s*Keep the seconds\.$/);
+  expect(rakazo.writes).toHaveLength(2);
+  expect(rakazo.writes[1]).toEqual(rakazo.writes[0]);
+  expect(rakazo.writes[0]).toMatchObject({
+    path: "/rpc/threads/send",
+    spaceId: "home",
+    input: { devTaskId: "clock", expectedThreadId: "thread", text: "Keep the seconds." },
+  });
+});
+
+it("answers a bot's question in the person's words or its choices, and keeps a refused answer", async () => {
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    savedTasks: [savedTask("clock", "Fix the clock", { phase: "asking" })],
+  });
+  const question = {
+    kind: "ask",
+    text: "Which clock?",
+    status: "pending",
+    actions: [
+      { id: "choice-1", label: "The one in the header" },
+      { id: "choice-2", label: "The one in the footer" },
+    ],
+  };
+  const asked = { id: "question", seq: 2, role: "bot", runId: "run", blocks: [question] };
+  const form = {
+    id: "form",
+    seq: 3,
+    role: "bot",
+    runId: "tool",
+    blocks: [
+      {
+        kind: "tool_question",
+        status: "pending",
+        question: {
+          source: "Calendar",
+          message: "How long is the meeting?",
+          fields: [
+            { name: "minutes", label: "Minutes", type: "number", integer: true, required: true },
+          ],
+        },
+      },
+    ],
+  };
+  rakazo.chat.messages = [said(1, "user", "Fix it."), asked, form];
+  rakazo.chat.activeRuns = [
+    { id: "run", status: "waiting_input" },
+    { id: "tool", status: "running" },
+  ];
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await screen.getByRole("button", { name: /^Fix the clock/ }).click();
+  const words = screen.getByRole("textbox", { name: "Your answer" });
+  await words.fill("Both of them");
+  rakazo.chat.refuse = {
+    code: "CONFLICT",
+    status: 409,
+    message: "This prompt is no longer awaiting an answer",
+  };
+  await screen.getByRole("button", { name: "Answer" }).click();
+  await expect.element(screen.getByText(rakazo.chat.refuse.message)).toBeVisible();
+  await expect.element(words).toHaveValue("Both of them");
+
+  rakazo.chat.refuse = null;
+  await screen.getByRole("button", { name: "The one in the footer" }).click();
+  await expect.element(words).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("textbox", { name: "Message Chief" })).toHaveFocus();
+  await screen.getByRole("spinbutton", { name: "Minutes" }).fill("30");
+  await screen.getByRole("button", { name: "Accept" }).click();
+  await expect.element(screen.getByRole("spinbutton")).not.toBeInTheDocument();
+  const task = { devTaskId: "clock", expectedThreadId: "thread" };
+  const answer = { ...task, runId: "run", messageId: "question" };
+  expect(rakazo.writes.map(({ path, input }) => [path, input])).toEqual([
+    ["/rpc/threads/answer", { ...answer, answer: "Both of them" }],
+    ["/rpc/threads/answer", { ...answer, answer: "choice-2" }],
+    [
+      "/rpc/threads/answerToolQuestion",
+      { devTaskId: "clock", messageId: "form", action: "accept", values: { minutes: 30 } },
+    ],
+  ]);
+
+  rakazo.chat.messages[1] = {
+    ...asked,
+    blocks: [{ ...question, status: "answered", answer: "choice-2" }],
+  };
+  rakazo.signal("runs");
+  await expect.element(screen.getByText("Answered: The one in the footer")).toBeVisible();
+});
+
+it("offers a revised plan for approval beside the change it would replace", async () => {
+  const revised = savedTask("clock", "Fix the clock", {
+    phase: "plan_ready",
+    planVersion: 2,
+    revised: true,
+  });
+  const rakazo = serveRakazo({ projectIn: ["home"], savedTasks: [revised] });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await screen.getByRole("button", { name: /^Fix the clock/ }).click();
+  await expect.element(screen.getByRole("heading", { name: "Plan v2" })).toBeVisible();
+  await expect.element(screen.getByText("Round the clock to minutes")).toBeVisible();
+  await expect.element(screen.getByText("+export const minutes = 1;")).toBeVisible();
+  await screen.getByRole("button", { name: "Approve plan v2" }).click();
+  await expect
+    .poll(() => rakazo.writes.map(({ path }) => path))
+    .toEqual(["/rpc/devWorkspace/plans/approve", "/rpc/threads/send"]);
+  expect(rakazo.writes[0]?.input).toMatchObject({ taskId: "clock", planVersion: 2 });
+
+  revised.phase = "changed";
+  rakazo.signal("projects");
+  await expect.element(screen.getByRole("heading", { name: "Plan v2" })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("+export const minutes = 1;")).toBeVisible();
 });

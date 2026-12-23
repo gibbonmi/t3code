@@ -2,6 +2,15 @@ import { type Client, createORPCClient, ORPCError } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import { Schema } from "effect";
 
+import {
+  chatState,
+  type FormValues,
+  olderPage,
+  type Question,
+  taskChat,
+  type TaskChat,
+} from "./rakazoChat.ts";
+
 const decodeRoster = Schema.decodeUnknownSync(
   Schema.Array(
     Schema.Struct({
@@ -180,23 +189,6 @@ const decodeConnections = Schema.decodeUnknownSync(
     }),
   ),
 );
-// Only what shows a bot's answer. Steps, tool calls and the rest of the chat stay in Rakazo.
-const isThread = Schema.is(
-  Schema.Struct({
-    spaceId: Schema.String,
-    threadId: Schema.String,
-    botId: Schema.String,
-    messages: Schema.Array(
-      Schema.Struct({
-        seq: Schema.Number,
-        role: Schema.String,
-        blocks: Schema.Array(Schema.Unknown),
-      }),
-    ),
-    activeRuns: Schema.optional(Schema.Array(Schema.Struct({ status: Schema.String }))),
-  }),
-);
-const isTextBlock = Schema.is(Schema.Struct({ kind: Schema.Literal("text"), text: Schema.String }));
 const Workspace = Schema.Struct({ id: Schema.String, name: Schema.String });
 // Rakazo calls a workspace a Space. `current` is the one the request acted in, with its roster.
 const decodeNavigation = Schema.decodeUnknownSync(
@@ -279,7 +271,21 @@ type Router = {
   };
   threads: {
     get: Call<{ devTaskId: string }>;
+    messages: Call<{ devTaskId: string; before: number }>;
     send: Call<{ devTaskId: string; expectedThreadId: string; text: string; clientNonce: string }>;
+    answer: Call<{
+      devTaskId: string;
+      expectedThreadId: string;
+      runId: string;
+      messageId: string;
+      answer: string;
+    }>;
+    answerToolQuestion: Call<{
+      devTaskId: string;
+      messageId: string;
+      action: "accept" | "decline";
+      values?: FormValues;
+    }>;
   };
   models: { credentials: Call<undefined> };
   computer: { status: Call<{ botId: string }> };
@@ -451,14 +457,14 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
   }
   const { interruptionReason, hasAnswer } = detail;
   const nextTurn = nextTurnModel(detail);
+  const plan = detail.plans.find(
+    (plan) =>
+      plan.taskId === row.id &&
+      plan.workspaceGeneration === row.workspaceGeneration &&
+      plan.version === row.activePlanVersion &&
+      (plan.status === "draft" || plan.status === "approved"),
+  );
   if (!candidate) {
-    const plan = detail.plans.find(
-      (plan) =>
-        plan.taskId === row.id &&
-        plan.workspaceGeneration === row.workspaceGeneration &&
-        plan.version === row.activePlanVersion &&
-        (plan.status === "draft" || plan.status === "approved"),
-    );
     if (plan)
       return {
         kind: "plan",
@@ -492,6 +498,10 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
   const { acceptedRef, acceptedCommit, acceptedAt, acceptedRefState } = candidate;
   return {
     kind: "current",
+    /** The plan that led to this change, or a revised one that would replace it. */
+    plan: plan ?? null,
+    approval: plan ? planApproval(detail, plan) : null,
+    threadId: detail.threadId,
     sequence: candidate.sequence,
     patch: candidate.patchText,
     checks: [...checks.values()],
@@ -512,26 +522,8 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
   } as const;
 }
 
-type ChatOwner = { spaceId: string; threadId: string; botId: string };
-
-function taskChat(expected: ChatOwner, thread: unknown) {
-  if (
-    !isThread(thread) ||
-    thread.spaceId !== expected.spaceId ||
-    thread.threadId !== expected.threadId ||
-    thread.botId !== expected.botId
-  )
-    return null;
-  return thread;
-}
-
-function planInChat(
-  { spaceId, botId }: Omit<ChatOwner, "threadId">,
-  evidence: ReturnType<typeof currentEvidence>,
-  thread: unknown,
-) {
-  if (evidence.kind !== "plan") return evidence;
-  const chat = taskChat({ spaceId, threadId: evidence.threadId, botId }, thread);
+function withChat(evidence: ReturnType<typeof currentEvidence>, chat: TaskChat | null) {
+  if (evidence.kind !== "plan" && evidence.kind !== "current") return evidence;
   const openRuns = chat?.activeRuns?.length;
   const prompts = chat?.messages.filter((message) => message.role === "user") ?? [];
   const promptSeq =
@@ -541,40 +533,17 @@ function planInChat(
   return { ...evidence, approval, promptSeq };
 }
 
-/** The bot's latest words in a task's own chat. Null for a chat of another workspace, task or bot. */
-export function taskReply(expected: ChatOwner, read: unknown) {
-  const thread = taskChat(expected, read);
-  if (!thread) return null;
-  const messages = [...thread.messages].sort((left, right) => left.seq - right.seq);
-  const textOf = (message: (typeof messages)[number]) =>
-    message.blocks
-      .filter(isTextBlock)
-      .map((block) => block.text)
-      .join("\n\n")
-      .trim();
-  const reply = messages.findLast((message) => message.role === "bot" && textOf(message));
-  const activeRuns = thread.activeRuns ?? [];
-  const state = activeRuns.some(
-    (run) => run.status === "waiting_input" || run.status === "waiting_takeover",
-  )
-    ? "asking"
-    : activeRuns.length
-      ? "working"
-      : null;
-  return { text: reply ? textOf(reply) : null, state } as const;
-}
-
 // Rakazo keeps a task it only answered "new", so no other phase can read as answered.
 function taskStatus(
   row: RakazoTask,
   evidence: ReturnType<typeof currentEvidence> | null,
-  chatState: NonNullable<ReturnType<typeof taskReply>>["state"],
+  state: ReturnType<typeof chatState>,
 ) {
   // The list says accepted either way. Only the open task says whether its branch still exists.
   if (row.phase === "accepted" && evidence?.kind === "current" && evidence.accepted?.branchGone)
     return "branch_removed";
   if (row.phase !== "new" || evidence?.kind === "changed") return row.phase;
-  if (chatState) return chatState;
+  if (state) return state;
   return (evidence ?? row).hasAnswer ? "answered" : "new";
 }
 
@@ -662,11 +631,11 @@ async function readBrokenComputers(
 type ProjectList = Awaited<ReturnType<typeof readList>>;
 type ProjectRead = ReturnType<typeof withTask>;
 type TaskRead = {
-  evidence: ReturnType<typeof planInChat> | null;
-  reply: ReturnType<typeof taskReply>;
+  evidence: ReturnType<typeof withChat> | null;
+  chat: TaskChat | null;
   requestedId: string | undefined;
 };
-const unread: TaskRead = { evidence: null, reply: null, requestedId: undefined };
+const unread: TaskRead = { evidence: null, chat: null, requestedId: undefined };
 
 async function readList(
   client: Router,
@@ -756,28 +725,27 @@ async function readTask(
         return unavailable;
       },
     ),
-    // The reply only adds to the task, so a failed read leaves the rest in place.
+    // The chat only adds to the task, so a failed read leaves the rest in place.
     client.threads.get({ devTaskId: row.id }, options).catch(() => null),
   ]);
-  const evidence = opened && planInChat({ spaceId, botId: row.bot.id }, opened, thread);
-  const reply =
-    evidence?.kind === "empty"
-      ? taskReply({ spaceId, threadId: evidence.threadId, botId: row.bot.id }, thread)
+  const chat =
+    opened && opened.kind !== "changed"
+      ? taskChat({ spaceId, threadId: opened.threadId, botId: row.bot.id }, thread)
       : null;
-  return { evidence, reply, requestedId: row.id };
+  return { evidence: opened && withChat(opened, chat), chat, requestedId: row.id };
 }
 
-function withTask(list: ProjectList, { evidence, reply, requestedId }: TaskRead) {
+function withTask(list: ProjectList, { evidence, chat, requestedId }: TaskRead) {
   const task =
     list.task && evidence
-      ? { ...list.task, status: taskStatus(list.task, evidence, reply?.state ?? null) }
+      ? { ...list.task, status: taskStatus(list.task, evidence, chatState(chat)) }
       : undefined;
   return {
     ...list,
     tasks: task ? list.tasks.map((row) => (row.id === task.id ? task : row)) : list.tasks,
     task,
     evidence,
-    reply,
+    chat,
     requestedId,
     outdated: false,
     wentOn: false,
@@ -1139,6 +1107,74 @@ export async function approvePlan(
   return { kind: "approved" } as const;
 }
 
+type ChatTarget = { spaceId: string; taskId: string; threadId: string };
+
+/** Says something in a task's own chat. The same clientNonce never says it twice. */
+export async function sendMessage(
+  client: Router,
+  { spaceId, taskId, threadId }: ChatTarget,
+  text: string,
+  clientNonce: string,
+) {
+  try {
+    await client.threads.send(
+      { devTaskId: taskId, expectedThreadId: threadId, text, clientNonce },
+      { context: { spaceId } },
+    );
+  } catch (error) {
+    return refusal(error);
+  }
+  return { kind: "sent" } as const;
+}
+
+/** What answers a question: a prompt's words or choice, or a tool's form filled in or turned down. */
+export type Answer =
+  | { kind: "words"; text: string }
+  | { kind: "accept"; values: FormValues }
+  | { kind: "decline" };
+
+export async function answerQuestion(
+  client: Router,
+  { spaceId, taskId, threadId }: ChatTarget,
+  { messageId, runId }: Pick<Question, "messageId" | "runId">,
+  answer: Answer,
+) {
+  const options = { context: { spaceId } };
+  try {
+    if (answer.kind === "words")
+      await client.threads.answer(
+        { devTaskId: taskId, expectedThreadId: threadId, runId, messageId, answer: answer.text },
+        options,
+      );
+    else
+      await client.threads.answerToolQuestion(
+        {
+          devTaskId: taskId,
+          messageId,
+          action: answer.kind,
+          ...(answer.kind === "accept" ? { values: answer.values } : {}),
+        },
+        options,
+      );
+  } catch (error) {
+    return refusal(error);
+  }
+  return { kind: "sent" } as const;
+}
+
+export async function readOlderMessages(
+  client: Router,
+  { spaceId, taskId, threadId }: ChatTarget,
+  before: number,
+) {
+  const page = olderPage(
+    threadId,
+    await client.threads.messages({ devTaskId: taskId, before }, { context: { spaceId } }),
+  );
+  if (!page) throw new Error("Rakazo answered with another chat");
+  return page;
+}
+
 /**
  * Rakazo saves the key before it accepts, so a retry with the same key never accepts twice and may
  * only report that nothing was accepted.
@@ -1210,7 +1246,7 @@ export type RakazoState =
 
 export function withdrawTask(shown: RakazoState, taskId: string): RakazoState {
   if (shown.kind !== "ready" || shown.data.task?.id !== taskId) return shown;
-  return { kind: "ready", data: { ...shown.data, task: undefined, evidence: null, reply: null } };
+  return { kind: "ready", data: { ...shown.data, task: undefined, evidence: null, chat: null } };
 }
 
 function sameRow(before: RakazoTask, now: RakazoTask) {
