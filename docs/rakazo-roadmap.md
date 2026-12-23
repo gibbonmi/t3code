@@ -34,8 +34,9 @@ This roadmap lives on T3 fork main. The integration lives on `rakazo/desktop-0.1
 
 T3’s optional Rakazo client can import a repository, ask Chief, select a model, review, approve and accept.
 
-- **R1 is done.** [Rakazo](https://github.com/gibbonmi/rakazo/pull/21) reports an optional `hasAnswer` fact beside the phase and sends no message text with it. [T3](https://github.com/gibbonmi/t3code/pull/2) reads it for rows, groups, counts and detail. T3 still infers an answer from the selected chat when an older server omits the fact. Delete that fallback once no supported server omits it.
-- **Rakazo main's `ci` passes.** Some workflows inherited from upstream still fail because the fork has no secrets for them, so main can still look red.
+- **R1 is done.** [Rakazo](https://github.com/gibbonmi/rakazo/pull/21) reports an optional `hasAnswer` fact beside the phase and sends no message text with it. [T3](https://github.com/gibbonmi/t3code/pull/2) reads it for rows, groups, counts and detail. Since 23 December T3 no longer infers an answer from the selected chat, because every supported server sends the fact. A server that omits it reads as unreadable, never as answered or new.
+- **Rakazo main's `ci` passes.** Seventeen workflows inherited from upstream are off, because the fork has no secrets or no use for them. The mobile and desktop builds and releases are among them, because T3 is the frontend. The last ten went off on 23 December. Turn one back on with `gh workflow enable`. The dependency audit passes again since [PR 68](https://github.com/gibbonmi/rakazo/pull/68).
+- **A project task refuses a model that cannot run.** Since [PR 70](https://github.com/gibbonmi/rakazo/pull/70), a task refuses a model that the person's connections do not offer, and an effort that the model does not support. Known flaw: an effort saved on a task that names no model of its own is stored, but no run reads it.
 - **Sign-in and slow replies are safer.** T3 keeps a Rakazo sign-in for up to 30 days of no use, through a crash or a paused workspace. The task list stays current while one task doesn't answer. A refused approval, acceptance or plan save now says why. Editing a plan keeps the detail of every step, and a bot that repeats the same tool call is stopped. These are T3 PRs [15](https://github.com/gibbonmi/t3code/pull/15) to [17](https://github.com/gibbonmi/t3code/pull/17) and Rakazo PRs [54](https://github.com/gibbonmi/rakazo/pull/54) and [58](https://github.com/gibbonmi/rakazo/pull/58) to [61](https://github.com/gibbonmi/rakazo/pull/61).
 - **The merged code is cleaned up.** [T3 PR 18](https://github.com/gibbonmi/t3code/pull/18) and Rakazo PRs [62](https://github.com/gibbonmi/rakazo/pull/62) and [63](https://github.com/gibbonmi/rakazo/pull/63) change no feature. [Issue 64](https://github.com/gibbonmi/rakazo/issues/64) lists what is left, to take along with later changes.
 - **Drafts, retries and reviews are safer.** Both forks keep drafts and retries with the right account and project, withdraw a lost approval once work has moved on, and refuse to accept a change whose review is incomplete.
@@ -53,7 +54,7 @@ These changes were tested with synthetic replies and disposable data. They have 
 ### 2. Run the merged builds
 
 - **Done on 22 December.** The local Rakazo runs Rakazo main, after a backup. `t3-rakazo` on the maintainer's machine serves the Rakazo page from `rakazo/desktop-0.1.16` to the installed desktop app. New tasks in the `Rakazo` project start from that day's main.
-- **Still open.** Use that page for one real task, which nobody has done yet. The page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work. New bot tasks start from a pinned commit that does not follow later merges, so each project needs a manual step after every update. The `t3code` project is still pinned to an older integration commit.
+- **Still open.** Use that page for one real task, which nobody has done yet. The page also needs the model gateway running and the T3 Code model connection added to the maintainer's Rakazo account, or Ask will not work. New bot tasks start from a pinned commit that does not follow later merges, so each project needs a manual step after every update. [PR 69](https://github.com/gibbonmi/rakazo/pull/69) makes that step one admin command, `space projects <spaceId> move-base`. It is merged, but the live Rakazo does not run it yet and nobody has used it on a real project. The `t3code` project is still pinned to an older integration commit.
 - **Proof and recovery.** Repeat the [two-task case](rakazo/engineering-baseline.md#r1-reproduction) against the running pair, then one real Ask, approval and acceptance, and a desktop restart while signed in. Restore the previous checkout and its backup together. Never point the old build at a migrated database.
 
 ### 3. Bring both forks up to date
@@ -68,12 +69,15 @@ These changes were tested with synthetic replies and disposable data. They have 
 
 - **Evidence.** An independent review found that the scoring could name a winner even when every visit needed a hint.
 - **Scope and proof.** Measure the decision independently of cursor position, give no hints, stop on a missed approval, and put the same merged fixes in both variants. Agent and browser runs can rehearse the kit but cannot pick a winner. Remove the experiment on a tie.
+- **Done on 23 December.** The scoring kit follows those rules. A visit that needed a hint counts as a wrong return, a missed decision stops the whole trial, and a rehearsal never names a winner. The kit stays outside the repository, with the private study notes.
+- **B is half built.** It restores the open task and the draft cursor, and it adds a private note. It has no **Needs me** filter and no **Resume** row. Its tip is archived at `refs/archive/2026-12-23/rakazo/return-trial-b`, on integration commit `46f63e8af`.
+- **Next.** Run one practice pair with one person, to prove the kit before six people give their time. Both builds are checked out and start against the kit's stand-in Rakazo. Finish B before the six real pairs.
 
 ## Open decisions
 
 These belong to the maintainer. Nothing here is approved yet.
 
-1. Turn off the other inherited Rakazo workflows that cannot pass on the fork, or leave them failing. The mobile and desktop builds and releases went off on 23 December, because T3 is the frontend.
+1. Choose when to fix the two answer cases in [R3](#r3--share-work-without-duplicating-it). The Stop case and the frozen writer go first.
 2. Choose whether the next T3 sync moves the T3 integration onto T3 fork main, so that both forks have one long-lived branch.
 
 ## Delivery sequence
@@ -189,7 +193,7 @@ The IDs below are stable references for tasks, PRs and pstack handoffs. Each mil
 
 ### R2 · Return without reconstructing the day
 
-**Status:** startup, reconnection and draft fixes are merged. Prototypes that restore the open task and cursor, and a private unsent note, pass browser tests but stay unreleased. No person has tried them.
+**Status:** startup, reconnection and draft fixes are merged. Prototypes that restore the open task and cursor, and a private unsent note, pass browser tests but stay unreleased. No person has tried them. They are the half-built B of [the return trial](#4-make-the-return-trial-fair-then-run-it-with-people).
 
 First verify a clean startup, understandable connection errors and recovery. Compare existing T3 defaults with a temporary Resume row and Needs me filter. Test capture independently so one improvement cannot conceal another regression. The smallest useful change might be a better default or a clearer task label.
 
@@ -198,6 +202,15 @@ First verify a clean startup, understandable connection errors and recovery. Com
 ### R3 · Share work without duplicating it
 
 **Status:** a [manual check](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.17/docs/operations/rakazo.md#check-for-overlapping-work) is in the runbook. Match on the complete issue, PR or branch reference, because shortened numbers and bot names give false matches. Prove no duplicate writer before automating suggestions.
+
+**Measured on 23 December against Rakazo main `3eb5afcc0`.** Two starts at the same instant gave one writer on all twelve paths tried, in 60 of 60 runs each. Four other paths gave one task two writers in every run:
+
+- A person answers a waiting run while a helper's result run works. The Projects screen can do this today.
+- A reaction does the same. Only the API sends a reaction for a task.
+- A person presses Stop while the run is inside an edit. The edit saves its change after the next run is live.
+- A writer process freezes past its 30 second lease. It wakes and writes its file after a second writer took over.
+
+A fix for the Stop case and the frozen writer is in progress. The two answer cases are an [open decision](#open-decisions). Until all four pass, "one writer" holds only for simultaneous starts.
 
 Use a real cross-fork change. Let one engineer investigate the producer while a second reviews the consumer. Start with existing project links and thread groups. Show ownership before starting related work. Simultaneous claims on one task and overlapping paths on separate tasks require different treatment.
 
@@ -222,6 +235,12 @@ Give Chief responsibility for coordinating outcomes, Engineer for scoped impleme
 ### R6 · Have the workspace help maintain its forks
 
 **Status:** a daily read-only sync report runs, and the CI baseline is recorded. Finish [the first sync](#3-bring-both-forks-up-to-date), then count active human minutes, repeated failures and deletable code.
+
+**First digests, 23 December.** One digest for each fork led to three reversible changes. Their observed cost is still to measure.
+
+- T3 skips the full run for a push to `main` that changes only docs. Eleven of the last twelve pushes were docs. The digest infers 52 to 59 job minutes saved for each one. Revert the commit on the first failure that a full run would have caught.
+- T3 runs CI on pushes to the integration branch, which had none.
+- Rakazo's `preview-build` is off for the next ten merged PRs. It built an image on 10 of 11 PRs and none was deployed. The digest infers about 11 job minutes saved for each PR.
 
 Run a read-only maintenance review covering one upstream change and one source of CI waste. Ask whether upstream now provides a feature this fork maintains. Prefer deleting redundant custom code when behavior and upgrade tests agree. If a routine repeatedly produces empty or unactionable reports, reduce its frequency or retire it.
 
@@ -259,7 +278,7 @@ Record each trial with the [private friction record](rakazo/dogfooding.md#record
 
 Both forks already classify changes and cancel superseded PR runs. Inspect [Rakazo CI](https://github.com/gibbonmi/rakazo/blob/main/.github/workflows/ci.yml) and [T3 CI](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.17/.github/workflows/ci.yml) before adding another filter. Rakazo's changed-areas.sh and T3's ci-changes.cjs cover different dependency graphs. Keep each repo's own policy.
 
-1. Start from the [CI baseline](rakazo/engineering-baseline.md#ci-evidence), which covers ten Rakazo PRs. T3 cost is still unknown. Sum job time for cost across every attempt and measure elapsed time separately. Mark missing data unknown.
+1. Start from the [CI baseline](rakazo/engineering-baseline.md#ci-evidence), which covers ten Rakazo PRs. A full T3 run costs about 65 job minutes and 9 minutes of waiting, measured on one run of the landed commits. No T3 pull request has run CI yet, so that cost is unknown. Sum job time for cost across every attempt and measure elapsed time separately. Mark missing data unknown.
 2. Pick the largest evidenced waste. Examples include duplicate runs for one change, repeated setup or broad suites triggered by unrelated inputs. Check the dependency and required-check rules before suggesting a skip.
 3. Replay a proposed rule against historical diffs and deliberately affected fixtures. Compare it with full validation in shadow mode on a bounded sample. Include unknown paths and classifier failures. Fall back to full validation on uncertainty. Preserve required checks and main/release coverage.
 4. Ship one reversible change only if the avoided work is measurable. Compare like-for-like runner minutes per merged PR and time to first meaningful failure. Revert for any missed affected failure, lost required check or materially worse feedback.
