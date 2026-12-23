@@ -94,6 +94,7 @@ const Detail = Schema.Struct({
   effectiveModel: Schema.Struct({
     provider: Schema.NullOr(Schema.String),
     modelId: Schema.NullOr(Schema.String),
+    source: Schema.optional(Schema.String),
   }),
   reconciliation: Schema.Struct({
     driftDetected: Schema.Boolean,
@@ -186,7 +187,9 @@ const decodeConnections = Schema.decodeUnknownSync(
       provider: Schema.String,
       label: Schema.String,
       isDefault: Schema.optional(Schema.Boolean),
+      reconnectRequired: Schema.optional(Schema.Boolean),
       modelId: Schema.optional(Schema.String),
+      displayOnlyModelId: Schema.optional(Schema.String),
       enabledModelIds: Schema.optional(Schema.Array(Schema.String)),
       apiProtocol: Schema.optional(Schema.String),
       thinkingLevel: Schema.optional(Schema.NullOr(Schema.String)),
@@ -439,6 +442,11 @@ export type PlanApproval = NonNullable<ReturnType<typeof planApproval>> & {
   promptSeq: number | null;
 };
 
+/** Rakazo names its deployment's default without looking for the workspace's, which runs first. */
+function isDeploymentDefault({ source }: Detail["effectiveModel"]) {
+  return source === "deployment_default";
+}
+
 /** What the task's next turn runs on, and the task's own choice; without one it follows its bot. */
 function nextTurnModel(detail: Detail) {
   const { effectiveModel, modelProvider, modelId, thinkingLevel } = detail;
@@ -448,15 +456,19 @@ function nextTurnModel(detail: Detail) {
       effectiveModel.provider && effectiveModel.modelId
         ? { provider: effectiveModel.provider, modelId: effectiveModel.modelId }
         : null,
+    deploymentDefault: isDeploymentDefault(effectiveModel),
     own: modelProvider && modelId ? { provider: modelProvider, modelId, thinkingLevel } : null,
   };
 }
 export type NextTurn = ReturnType<typeof nextTurnModel>;
 
 /** The next turn's model with its effort. Only the task's own choice or its bot can name one. */
-export function nextTurnShown({ runs, own }: NextTurn, botModel: TaskModel | null) {
+export function nextTurnShown(
+  { runs, own, deploymentDefault }: NextTurn,
+  botModel: TaskModel | null,
+) {
   const chosen = own ?? botModel;
-  if (!runs) return chosen;
+  if (!runs || (deploymentDefault && chosen)) return chosen;
   return {
     ...runs,
     thinkingLevel: sameModel(chosen, runs) ? (chosen?.thinkingLevel ?? null) : null,
@@ -608,15 +620,16 @@ function readModelConnections(client: Router, spaceId: string, signal: AbortSign
     .then(decodeConnections, projectsRefused);
 }
 
+/** Rakazo keeps marking a default it can't run, after a lost sign-in or once its model is removed. */
 function workspaceDefault(connections: ReturnType<typeof decodeConnections> | null) {
   const main = connections?.find((connection) => connection.isDefault);
-  return main?.modelId
-    ? {
-        provider: main.provider,
-        modelId: main.modelId,
-        thinkingLevel: main.thinkingLevel ?? null,
-      }
-    : null;
+  if (!main?.modelId || main.reconnectRequired || main.displayOnlyModelId === main.modelId)
+    return null;
+  return {
+    provider: main.provider,
+    modelId: main.modelId,
+    thinkingLevel: main.thinkingLevel ?? null,
+  };
 }
 
 type BotName = { id: string; name: string };
@@ -1070,6 +1083,7 @@ export async function askBot(
 /** The model Rakazo runs in place of the named one, such as a workspace's fixed model. */
 function substituteFor(model: ModelRef, { effectiveModel: runs }: Detail) {
   return runs.modelId === null ||
+    isDeploymentDefault(runs) ||
     (runs.provider === model.provider && runs.modelId === model.modelId)
     ? null
     : runs;
