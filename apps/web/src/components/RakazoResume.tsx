@@ -3,7 +3,6 @@ import type { RakazoVisit } from "./RakazoVisit";
 
 type SeenTask = { title: string; status: string };
 
-/** The task the person last had open, and its row as this page last read it. */
 export type LastTask = {
   place: Required<NonNullable<RakazoVisit["place"]>>;
   seen: SeenTask | null;
@@ -76,7 +75,6 @@ export function RakazoResume({
       onClick={onOpen}
       className="grid w-full gap-1 rounded-xl border px-3 py-2 text-start hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      {/* One line each, so news about the task never moves the rows below. */}
       <span className="truncate text-sm">
         <span className="text-muted-foreground">
           <T context="verb, go back to the last task">Resume</T>

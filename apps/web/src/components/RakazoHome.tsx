@@ -434,8 +434,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const opened = useRef(request);
   const [broken, setBroken] = useState<BrokenComputers | null>(null);
   const [query, setQuery] = useState("");
-  // The rows "Needs me" shows, in order. Null while it is off.
-  const [decisionIds, setDecisionIds] = useState<ReadonlyArray<string> | null>(null);
+  const [needsMeOrder, setNeedsMeOrder] = useState<ReadonlyArray<string> | null>(null);
   const [session, setSession] = useState<DesktopSession | null>();
   // Only asks whose the session is. The visit's client does the rest.
   const [connection, setConnection] = useState(() => makeClient(origin));
@@ -759,7 +758,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setAccountChecked(true);
     if (next !== current) {
       setNoteOpen(false);
-      setDecisionIds(null);
+      setNeedsMeOrder(null);
       setLastTask(lastTaskAt(next.place));
     }
     if (next === current || (!current && !next.place)) return next;
@@ -881,9 +880,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         ? { ...bot, state: "computer_broken" as const }
         : bot,
     );
-  const decisions = decisionIds && decisionRows(decisionIds, tasks, selection.taskId);
-  if (data && decisions && decisions.map((row) => row.id).join() !== decisionIds.join())
-    setDecisionIds(decisions.map((row) => row.id));
+  const decisions = needsMeOrder && decisionRows(needsMeOrder, tasks, selection.taskId);
+  const decisionIds = decisions?.map((row) => row.id);
+  if (data && decisionIds && decisionIds.join() !== needsMeOrder?.join())
+    setNeedsMeOrder(decisionIds);
   const railTasks = decisions ?? tasks;
   const matches = railTasks.filter(
     (row) => row.title.toLowerCase().includes(term) || row.bot.name.toLowerCase().includes(term),
@@ -894,7 +894,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const inLastProject =
     lastTask?.place.spaceId === data?.workspace.id && lastTask?.place.projectId === project?.id;
   const lastRow = inLastProject ? tasks.find((row) => row.id === lastTask?.place.taskId) : null;
-  // The list names every task of its project, so a missing one is gone and keeps no title.
   const lastSeen = inLastProject ? (lastRow ?? null) : (lastTask?.seen ?? null);
   if (
     lastTask &&
@@ -1322,7 +1321,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                     variant="outline"
                     size="sm"
                     pressed={decisions !== null}
-                    onPressedChange={(pressed) => setDecisionIds(pressed ? [] : null)}
+                    onPressedChange={(pressed) => setNeedsMeOrder(pressed ? [] : null)}
                   >
                     {decisions ? <CheckIcon /> : <ListFilterIcon />}
                     <T>Needs me</T>{" "}

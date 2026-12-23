@@ -1148,7 +1148,7 @@ it("lists only pending decisions under Needs me, and no event moves the open one
   await prompt.fill("An unrelated thought");
   const needsMe = screen.getByRole("button", { name: "Needs me 2" });
   await expect.element(needsMe).toHaveAttribute("aria-pressed", "false");
-  (needsMe.element() as HTMLElement).focus();
+  needsMe.element().focus();
   await userEvent.keyboard("{Enter}");
 
   const rows = () =>
@@ -1210,7 +1210,7 @@ it("resumes the last open task on its live state, and says when that is only the
   const openTask = screen.getByRole("heading", { name: "Round the clock" });
   await screen.getByRole("button", { name: "Overview" }).click();
   await expect.element(openTask).not.toBeInTheDocument();
-  (resume.element() as HTMLElement).focus();
+  resume.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(openTask).toBeVisible();
   await expect.element(prompt).toHaveValue("Check clock skew");

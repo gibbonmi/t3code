@@ -370,7 +370,7 @@ const ACCEPTABLE_PHASES = new Set([
 
 type ListedTask = RakazoTask & { status: string };
 
-/** Whether the person must answer, approve or accept. A failed run without a change offers none. */
+/** Whether the person must answer, approve or accept. */
 export function needsDecision(row: ListedTask) {
   return (
     row.status === "asking" ||
