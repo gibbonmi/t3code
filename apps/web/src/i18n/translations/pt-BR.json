@@ -23348,7 +23348,7 @@
   "4b4347a583a51a97": "Precisa de você",
   "9f6c523d5c8281ea": "Em andamento",
   "93222917228e794b": "Planejando",
-  "468e50a12afd4450": "O computador precisa ser recuperado",
+  "786bc6e85de826d4": "O computador não está funcionando",
   "851798a4c85015c2": "Verificando",
   "2d84f2abd5fe5225": "Plano pronto",
   "0475363ab0dea4b0": "Nova",
@@ -23362,16 +23362,7 @@
   "512c0fd8ae5f4b68": "Arquivada",
   "5fd3e9d8430ef53c": "Na fila",
   "90ccec40604a0e75": "Aprovada",
-  "efe0d6d784ad26ea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["names"], " não pode usar o próprio computador até que ele seja recuperado."],
-        "other": [["names"], " não podem usar o computador deles até que ele seja recuperado."]
-      }
-    ]
-  ],
+  "2ee06bcf59ac13f7": ["O computador usado por ", ["names"], " não está funcionando."],
   "213efa35475e8b90": "Projetos do Rakazo",
   "661057e38ec78d73": "Buscar tarefa ou bot",
   "ffcfc3d5389fdadb": "Abrir chat",
@@ -23457,6 +23448,7 @@
   "1e3d0484912fe886": "Esta alteração não está aceita no Rakazo. Confira-a antes de aceitar novamente.",
   "28bbfdc488dba5a8": ["Aprovar plano v", ["version"]],
   "eafd43ccc01b3a32": "O Rakazo não respondeu. Tentar novamente repete a mesma solicitação.",
+  "9013ea51bac3b063": "Abra o computador no Rakazo e restaure o último estado salvo.",
   "30ff41e82482fa32": "Aprovando…",
   "3e2e8cd2c3060d01": "Verificações locais",
   "c1fa59116f36c02c": "CI remoto indisponível",

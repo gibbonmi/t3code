@@ -533,15 +533,13 @@ it("names the bots of a broken computer until it is recovered, and never in anot
   rakazo.computer.state = "error";
   rakazo.botStatus.Builder = "running";
   await using screen = await render(<RakazoHome origin={origin} t3Models={noT3Models} />);
-  const notice = screen.getByText(
-    "Chief and Builder can't use their computer until it is recovered.",
-  );
+  const notice = screen.getByText("The computer used by Chief and Builder isn't working.");
   const chief = screen.getByRole("link", { name: /^Chief/ });
   await expect.element(notice).toBeVisible();
   await expect
     .element(screen.getByRole("link", { name: "Open in Rakazo" }))
     .toHaveAttribute("href", origin + "/app/home-chief");
-  await expect.element(chief).toMatchTextContent("Computer needs recovery");
+  await expect.element(chief).toMatchTextContent("Computer not working");
   await expect
     .element(screen.getByRole("link", { name: /^Builder/ }))
     .toMatchTextContent("Working");

@@ -23,7 +23,7 @@ import {
   type ReadRequest,
   type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
-import { part, plural, T, useGT, useLocale } from "gt-react";
+import { T, useGT, useLocale } from "gt-react";
 import {
   ArchiveRestoreIcon,
   ArrowUpRightIcon,
@@ -49,7 +49,7 @@ import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
-import { Alert, AlertAction, AlertTitle } from "./ui/alert";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 import { Input } from "./ui/input";
@@ -75,7 +75,7 @@ function useLabels(): Record<string, string> {
     planning: gt`Planning`,
     working: gt`Working`,
     idle: gt`Idle`,
-    computer_broken: gt`Computer needs recovery`,
+    computer_broken: gt`Computer not working`,
     checking: gt`Checking`,
     plan_ready: gt`Plan ready`,
     new: gt`New`,
@@ -209,14 +209,11 @@ function BrokenComputerNotice({ origin, bots }: { origin: string; bots: BrokenCo
     <Alert variant="warning" role="status">
       <CircleAlertIcon />
       <AlertTitle className="wrap-anywhere">
-        {gt`${plural(
-          { count: bots.length },
-          {
-            one: part`${{ names }} can't use its computer until it is recovered.`,
-            other: part`${{ names }} can't use their computer until it is recovered.`,
-          },
-        )}`}
+        {gt`The computer used by ${{ names }} isn't working.`}
       </AlertTitle>
+      <AlertDescription>
+        <T>Open the computer in Rakazo and restore its last save.</T>
+      </AlertDescription>
       <AlertAction>
         <a
           className="inline-flex items-center gap-1 underline"

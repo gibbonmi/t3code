@@ -23339,7 +23339,7 @@
   "4b4347a583a51a97": "Te necesita",
   "9f6c523d5c8281ea": "En curso",
   "93222917228e794b": "Planificando",
-  "468e50a12afd4450": "Hay que recuperar el equipo",
+  "786bc6e85de826d4": "El equipo no funciona",
   "851798a4c85015c2": "Comprobando",
   "2d84f2abd5fe5225": "Plan listo",
   "0475363ab0dea4b0": "Nueva",
@@ -23353,16 +23353,7 @@
   "512c0fd8ae5f4b68": "Archivada",
   "5fd3e9d8430ef53c": "En cola",
   "90ccec40604a0e75": "Superada",
-  "efe0d6d784ad26ea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["names"], " no puede usar su equipo hasta que se recupere."],
-        "other": [["names"], " no pueden usar su equipo hasta que se recupere."]
-      }
-    ]
-  ],
+  "2ee06bcf59ac13f7": ["El equipo que usa ", ["names"], " no funciona."],
   "213efa35475e8b90": "Proyectos de Rakazo",
   "661057e38ec78d73": "Buscar tarea o bot",
   "ffcfc3d5389fdadb": "Abrir chat",
@@ -23448,6 +23439,7 @@
   "1e3d0484912fe886": "Este cambio no está aceptado en Rakazo. Revísalo antes de volver a aceptarlo.",
   "28bbfdc488dba5a8": ["Aprobar plan v", ["version"]],
   "eafd43ccc01b3a32": "Rakazo no respondió. Reintentar repite la misma solicitud.",
+  "9013ea51bac3b063": "Abre el equipo en Rakazo y restaura su última copia guardada.",
   "30ff41e82482fa32": "Aprobando…",
   "3e2e8cd2c3060d01": "Comprobaciones locales",
   "c1fa59116f36c02c": "CI remota no disponible",
