@@ -289,8 +289,16 @@ describe("models", () => {
     ["the instance is disabled in T3", [{}, { enabled: false }]],
     ["T3 now runs another provider under this instance", [{}, { driver: "codex" }]],
     [
-      "the instance sets environment variables, which the gateway does not read",
-      [{}, { environment: [{ name: "EXAMPLE", value: "placeholder", sensitive: false }] }],
+      "the instance sets EXAMPLE, which the gateway does not read",
+      [
+        {},
+        {
+          environment: [
+            { name: "CLAUDE_CODE_ENABLE_TODO_TOOLS", value: "1", sensitive: false },
+            { name: "EXAMPLE", value: "placeholder", sensitive: false },
+          ],
+        },
+      ],
     ],
     [
       "the instance sets launch arguments, which could give the model tools",
@@ -436,6 +444,16 @@ describe("completions", () => {
     ]);
     expect(cwdEntries).toEqual([]);
     expect(NodeFS.existsSync(cwd)).toBe(false);
+  });
+
+  it("serves an instance that turns on the to-do tools, without passing the variable on", async () => {
+    await using fixture = await startFixture();
+    await fixture.saveSettings(
+      {},
+      { environment: [{ name: "CLAUDE_CODE_ENABLE_TODO_TOOLS", value: "1", sensitive: false }] },
+    );
+    expect((await fixture.complete()).status).toBe(200);
+    expect(fixture.readRun().environment).not.toHaveProperty("CLAUDE_CODE_ENABLE_TODO_TOOLS");
   });
 
   it("returns a tool call for Rakazo to run", async () => {
