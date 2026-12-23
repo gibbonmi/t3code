@@ -51,7 +51,6 @@ function AskedBefore({ question }: { question: Question }) {
   );
 }
 
-/** One task's conversation, its open questions and the composer. */
 export function RakazoChat({
   visit,
   workspaceId,

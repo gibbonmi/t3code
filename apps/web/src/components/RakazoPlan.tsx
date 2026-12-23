@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 
 type Plan = Extract<ReturnType<typeof currentEvidence>, { kind: "plan" }>["plan"];
 
-/** A plan's steps, files and checks, with what the person can do about it as children. */
 export function RakazoPlan({ plan, children }: { plan: Plan; children: ReactNode }) {
   const gt = useGT();
   return (

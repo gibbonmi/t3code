@@ -498,7 +498,6 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
   const { acceptedRef, acceptedCommit, acceptedAt, acceptedRefState } = candidate;
   return {
     kind: "current",
-    /** The plan that led to this change, or a revised one that would replace it. */
     plan: plan ?? null,
     approval: plan ? planApproval(detail, plan) : null,
     threadId: detail.threadId,
@@ -1127,7 +1126,6 @@ export async function sendMessage(
   return { kind: "sent" } as const;
 }
 
-/** What answers a question: a prompt's words or choice, or a tool's form filled in or turned down. */
 export type Answer =
   | { kind: "words"; text: string }
   | { kind: "accept"; values: FormValues }
