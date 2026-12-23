@@ -43,7 +43,6 @@ export function openVisit(
   return kept;
 }
 
-/** Takes one step on a task's reply and returns it as it was and as it is. */
 export function changeReply(
   { replies }: RakazoVisit,
   replyKey: string,

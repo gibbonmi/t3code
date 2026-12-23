@@ -16,9 +16,8 @@ export type Reply = {
   text: string;
   /** The last message sent. The same words replay its key, so they can't arrive twice. */
   send: { text: string; clientNonce: string; status: Unsettled } | null;
-  /** What is typed for each question, by the message that asks. */
+  /** Both by the message that asks. */
   forms: Readonly<Record<string, FormDraft>>;
-  /** How each question's answer stands, by the message that asks. */
   answers: Readonly<Record<string, Attempt>>;
 };
 
@@ -44,12 +43,11 @@ export function settleSend(reply: Reply, clientNonce: string, outcome: Outcome):
   return { ...reply, text: reply.text.trim() === send.text ? "" : reply.text, send: null };
 }
 
-/** How the typed words stand. A message in flight counts whatever is typed. */
 export function sendStatus({ text, send }: Reply) {
   return send && (send.status.kind === "sending" || send.text === text.trim()) ? send.status : null;
 }
 
-/** Unchanged when this question's answer is in flight or in. Other questions don't wait for it. */
+/** Rakazo takes each question's answer on its own, so none waits for another. */
 export function startAnswer(reply: Reply, messageId: string): Reply {
   const kind = reply.answers[messageId]?.kind;
   if (kind === "sending" || kind === "sent") return reply;

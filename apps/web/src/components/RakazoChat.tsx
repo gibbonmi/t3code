@@ -186,7 +186,6 @@ function speakerOf(item: ChatItem | undefined) {
   return item.kind === "said" ? item.by : "bot";
 }
 
-/** The question of an item that shows as a card instead of in the log. */
 function cardOf(item: ChatItem, answers: Reply["answers"]) {
   return item.kind === "question" && hasCard(item.question.state, answers[item.question.messageId])
     ? item.question
@@ -223,7 +222,7 @@ function Messages({
   });
 }
 
-/** Kept with the chat, so typing doesn't work through every message again. */
+/** React Compiler doesn't cache this in render, where typing would work through every message. */
 function withItems(shown: TaskChat | null) {
   return { shown, items: shown ? chatItems(shown) : [] };
 }
@@ -301,7 +300,6 @@ export function RakazoChat({
     onChanged();
   }
 
-  /** The card is about to go, and its focus would go with it. */
   function leaveCard(card: HTMLElement | null) {
     if (card?.contains(document.activeElement)) composer.current?.focus({ preventScroll: true });
   }
@@ -379,7 +377,7 @@ export function RakazoChat({
             botName={botName}
             project={project}
             taskUrl={taskUrl}
-            current={chat !== null}
+            canAnswer={chat !== null}
             draft={forms[messageId]}
             answer={answers[messageId]}
             onDraft={(draft) =>
