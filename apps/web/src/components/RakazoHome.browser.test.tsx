@@ -232,6 +232,7 @@ function serveRakazo({
   const accepts = { keys: new Set<string | undefined>(), branchInTheWay: false, lose: false };
   const controls = {
     hold: null as Promise<void> | null,
+    holdReads: null as Promise<void> | null,
     lose: false,
     refuse: null as string | null,
     land: () => {},
@@ -358,6 +359,7 @@ function serveRakazo({
             .map(taskDetail),
         });
       case "/rpc/devWorkspace/tasks/get": {
+        await controls.holdReads;
         const opened = findTask(sent.taskId);
         if (opened?.failure === null) return unanswered(request);
         if (opened?.failure === "cut") {
@@ -1433,9 +1435,25 @@ async function openTask(state: Partial<ServedTask>) {
   };
 }
 
-it("stops a running task once and says what comes next", async () => {
-  await using page = await openTask({ phase: "working" });
+it("stops the run on screen once, never repeats a lost stop, and says what comes next", async () => {
+  const run = { id: "first", status: "running", trigger: "user", error: null };
+  await using page = await openTask({ phase: "working", run });
   const { rakazo, screen, task, button } = page;
+  const reread = Promise.withResolvers<void>();
+  rakazo.controls.holdReads = reread.promise;
+  rakazo.controls.lose = true;
+  await button("Stop run").click();
+  const lost = screen.getByText(/this run may still be going/);
+  await expect.element(lost).toBeVisible();
+  await expect.element(button("Stop run")).toHaveAttribute("aria-disabled", "true");
+  await button("Stop run").click({ force: true });
+  task.run = { ...run, id: "second" };
+  reread.resolve();
+  await expect.element(lost).not.toBeInTheDocument();
+  await expect.element(button("Stop run")).not.toHaveAttribute("aria-disabled");
+  expect(rakazo.writes).toHaveLength(1);
+  rakazo.controls.lose = false;
+
   const answer = Promise.withResolvers<void>();
   rakazo.controls.hold = answer.promise;
   rakazo.controls.land = () => Object.assign(task, { phase: "stopped" });
@@ -1448,6 +1466,7 @@ it("stops a running task once and says what comes next", async () => {
     .toBeVisible();
   await expect.element(button(/Stop run|Stopping/)).not.toBeInTheDocument();
   expect(rakazo.writes).toEqual([
+    { path: "/rpc/threads/stop", spaceId: "home", input: { devTaskId: "task" } },
     { path: "/rpc/threads/stop", spaceId: "home", input: { devTaskId: "task" } },
   ]);
 });
@@ -1466,6 +1485,9 @@ it("retries a failed run, and says why when Rakazo won't", async () => {
   rakazo.controls.refuse = "This reply can no longer be retried.";
   await button("Retry run").click();
   await expect.element(screen.getByText(rakazo.controls.refuse)).toBeVisible();
+  task.run = { ...run, id: "newer-run" };
+  rakazo.signal("runs");
+  await expect.element(screen.getByText(rakazo.controls.refuse)).not.toBeInTheDocument();
   rakazo.controls.refuse = null;
   rakazo.controls.land = () => Object.assign(task, { phase: "working", run: null });
   await button("Retry run").click();
@@ -1474,7 +1496,7 @@ it("retries a failed run, and says why when Rakazo won't", async () => {
   await expect.element(screen.getByText(run.error)).not.toBeInTheDocument();
   expect(rakazo.writes.map(({ input }) => input)).toEqual([
     { devTaskId: "task", runId: "failed-run" },
-    { devTaskId: "task", runId: "failed-run" },
+    { devTaskId: "task", runId: "newer-run" },
   ]);
 });
 
@@ -1508,9 +1530,30 @@ it("recovers an interrupted task three ways, and starts over only once confirmed
   await expect.element(screen.getByText("Files changed outside the agent.")).toBeVisible();
   await expect.element(button("Resume")).not.toBeInTheDocument();
 
-  rakazo.controls.land = () => Object.assign(task, { phase: "new", version: 3, detail: {} });
   await button("Start over…").click();
-  await confirmByKeyboard(dialog);
+  await expect.element(dialog).toBeVisible();
+  task.version = 3;
+  rakazo.signal("projects");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/The task changed, so nothing was sent/)).toBeVisible();
+
+  await button("Start over…").click();
+  const confirm = dialog.getByRole("button", { name: "Start over" });
+  await expect.element(confirm).not.toHaveAttribute("aria-disabled");
+  task.phase = "working";
+  rakazo.signal("runs");
+  await expect.element(confirm).toHaveAttribute("aria-disabled", "true");
+  await expect.element(dialog.getByText("Available when the current work ends.")).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await userEvent.keyboard("{Tab}{Enter}");
+  await expect.element(confirm).toHaveFocus();
+  expect(rakazo.writes).toHaveLength(2);
+  task.phase = "drifted";
+  rakazo.signal("runs");
+  await expect.element(confirm).not.toHaveAttribute("aria-disabled");
+
+  rakazo.controls.land = () => Object.assign(task, { phase: "new", version: 4, detail: {} });
+  await userEvent.keyboard("{Enter}");
   await expect.element(button("Start over…")).not.toBeInTheDocument();
   const [lost, ...sent] = rakazo.writes.map(({ input }) => input);
   expect(sent).toEqual([
@@ -1555,6 +1598,12 @@ it("runs and reruns the checks of the change on screen, and never shows a result
   rakazo.controls.land = finish(2, "passed", "1 passed");
   await button("Run unit again").click();
   await expect.element(screen.getByText("1 passed")).toBeVisible();
+  // Rakazo lists only a task's latest checks, so an old result can leave the page.
+  task.detail = { ...task.detail, checks: [] };
+  await button("Refresh").click();
+  rakazo.controls.land = finish(3, "passed", "2 passed");
+  await button("Run checks").click();
+  await expect.element(screen.getByText("2 passed")).toBeVisible();
   rakazo.controls.refuse = "Checks must target the active candidate.";
   await button("Run unit again").click();
   await expect.element(screen.getByText(rakazo.controls.refuse)).toBeVisible();
@@ -1563,10 +1612,10 @@ it("runs and reruns the checks of the change on screen, and never shows a result
   await button("Refresh").click();
   await expect.element(button("Run checks")).toBeVisible();
   await expect.element(screen.getByText("No checks yet")).toBeVisible();
-  expect(screen.getByText("1 passed").query()).toBeNull();
+  expect(screen.getByText("2 passed").query()).toBeNull();
   expect(screen.getByText(rakazo.controls.refuse).query()).toBeNull();
   const keys = rakazo.writes.map(({ input }) => input.operationKey);
-  expect(new Set(keys).size).toBe(3);
+  expect(new Set(keys).size).toBe(4);
 });
 
 it("undoes an acceptance only once confirmed, and says why when Rakazo leaves the branch", async () => {
@@ -1579,12 +1628,20 @@ it("undoes an acceptance only once confirmed, and says why when Rakazo leaves th
   await expect.element(dialog).not.toBeInTheDocument();
   expect(rakazo.writes).toEqual([]);
 
+  await button("Undo acceptance").click();
+  await expect.element(dialog).toBeVisible();
+  task.change = { id: "change", sequence: 1, acceptedAt: "2026-12-21T00:00:00.000Z" };
+  rakazo.signal("projects");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/The task changed, so nothing was sent/)).toBeVisible();
+  expect(rakazo.writes).toEqual([]);
+
   rakazo.controls.refuse = 'Branch "rakazo/fix-clock" is checked out, so it was left in place.';
   await button("Undo acceptance").click();
   await confirmByKeyboard(dialog);
   await expect.element(screen.getByText(rakazo.controls.refuse)).toBeVisible();
   rakazo.controls.refuse = null;
-  rakazo.controls.land = () => Object.assign(task, { phase: "verified" });
+  rakazo.controls.land = () => Object.assign(task, { phase: "verified", change: undefined });
   await button("Undo acceptance").click();
   await confirmByKeyboard(dialog);
   await expect.element(button("Accept on new branch")).toBeVisible();

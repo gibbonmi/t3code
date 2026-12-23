@@ -86,7 +86,11 @@ const Detail = Schema.Struct({
     provider: Schema.NullOr(Schema.String),
     modelId: Schema.NullOr(Schema.String),
   }),
-  reconciliation: Schema.Struct({ driftDetected: Schema.Boolean, interrupted: Schema.Boolean }),
+  reconciliation: Schema.Struct({
+    driftDetected: Schema.Boolean,
+    interrupted: Schema.Boolean,
+    currentTreeDigest: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
   grants: Schema.Array(
     Schema.Struct({
       planVersion: Schema.Number,

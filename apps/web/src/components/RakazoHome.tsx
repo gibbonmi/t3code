@@ -821,6 +821,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const project = data?.project;
   const task = data?.task;
   const evidence = data?.evidence;
+  if (data && evidence && "detail" in evidence) taskControls.settle(evidence.detail, data.run);
   const reply = data?.reply;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();

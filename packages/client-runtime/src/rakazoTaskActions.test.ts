@@ -80,7 +80,7 @@ const check = (candidateId: string, checkName: string, createdAt: string, status
   createdAt,
 });
 
-it("offers each task action only where Rakazo does, under a key that moves with what it acts on", () => {
+it("offers each task action only where Rakazo does, and only for the state it was offered on", () => {
   const offered = (changes: Partial<Detail>, run: TaskRun | null = null) =>
     Object.entries(taskActions({ ...task, ...changes }, run))
       .filter(([, offer]) => offer !== null)
@@ -114,17 +114,27 @@ it("offers each task action only where Rakazo does, under a key that moves with 
   for (const [name, actions, changes, run] of cases)
     expect([name, offered(changes, run)]).toEqual([name, actions]);
 
-  const { recover } = taskActions(
-    { ...task, phase: "interrupted", reconciliation: { driftDetected: false, interrupted: true } },
-    null,
-  );
+  const interrupted = {
+    ...task,
+    phase: "interrupted",
+    reconciliation: { driftDetected: false, interrupted: true, currentTreeDigest: "tree" },
+  };
+  const { recover } = taskActions(interrupted, null);
   expect(recover).toMatchObject({
     keepEdits: null,
     resume: { action: "clear_interruption", operationKey: "recover:clear_interruption:g3:v9" },
     startOver: { action: "reset_to_base", operationKey: "recover:reset_to_base:g3" },
   });
 
-  // Rakazo answers a used key with the old result, so only a finished run may change it.
+  // Start over throws away whatever is there, so newer work in the same generation withdraws it.
+  const { startOver } = recover!;
+  expect(stillOffered(taskActions(interrupted, null), startOver)).toBe(true);
+  expect(stillOffered(taskActions({ ...interrupted, version: 10 }, null), startOver)).toBe(false);
+  const edited = { ...interrupted.reconciliation, driftDetected: true, currentTreeDigest: "newer" };
+  expect(
+    stillOffered(taskActions({ ...interrupted, reconciliation: edited }, null), startOver),
+  ).toBe(false);
+
   const first = taskActions(task, null);
   const ran = taskActions(
     {
@@ -141,21 +151,18 @@ it("offers each task action only where Rakazo does, under a key that moves with 
     pending: {
       candidateId: "change",
       missingGrants: [],
-      runs: [
-        { checkName: "unit", operationKey: "check:change:unit:first" },
-        { checkName: "lint", operationKey: "check:change:lint:first" },
-      ],
+      checkNames: ["unit", "lint"],
     },
     again: [],
   });
   expect(ran.checks).toMatchObject({
-    pending: { runs: [{ operationKey: "check:change:lint:first" }] },
+    pending: { checkNames: ["lint"] },
     again: [
       {
         checkName: "unit",
         request: {
           missingGrants: [{ operation: "workspace.check", operationKey: "approve:v4:g3:check" }],
-          runs: [{ operationKey: "check:change:unit:2026-12-21T00:00:00Z" }],
+          checkNames: ["unit"],
         },
       },
     ],
@@ -169,4 +176,13 @@ it("offers each task action only where Rakazo does, under a key that moves with 
   expect(undoOf({})).toMatchObject({ branch: "rakazo/fix-clock", state: "present" });
   expect(undoOf({ acceptedRefState: "gone" })).toMatchObject({ state: "gone" });
   expect(undoOf({ acceptedAt: null })).toMatchObject({ state: "leftover" });
+  const undoneFrom = (changes: object) =>
+    stillOffered(
+      taskActions({ ...task, activeCandidate: { ...accepted, ...changes } }, null),
+      undoOf({})!,
+    );
+  expect(undoneFrom({})).toBe(true);
+  expect(undoneFrom({ acceptedAt: "2026-12-21T00:00:00Z" })).toBe(false);
+  expect(undoneFrom({ acceptedCommit: "def5678" })).toBe(false);
+  expect(undoneFrom({ acceptedAt: null })).toBe(false);
 });

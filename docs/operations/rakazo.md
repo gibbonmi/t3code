@@ -143,7 +143,7 @@ A draft plan shows its steps, files and named checks. **Approve plan** grants ex
 
 ### Stop, retry, recover, check or undo
 
-An open task shows only the actions that fit its state. While one runs, its button says so and the others wait, except **Stop run**. If Rakazo refuses an action, the task shows Rakazo's reason. If Rakazo doesn't answer, choose the same action again. That repeats the request and never does it twice.
+An open task shows only the actions that fit its state. While one runs, its button says so and the others wait, except **Stop run**. If Rakazo refuses an action, the task shows Rakazo's reason until the task moves on. If Rakazo doesn't answer, the panel reads the task again before it offers anything. While the task is still as you saw it, the same action repeats the lost request, and Rakazo does it once. **Stop run** is the exception. Rakazo stops whatever runs at that moment, so the panel never repeats a stop, and choosing it again stops the run now shown. If the task changes while a confirmation is open, the confirmation closes, nothing is sent, and the task says so.
 
 - **Stop run** ends the bot's current turn while it plans or works. What the bot already did is kept. A stopped change can still be checked or accepted.
 - **Retry run** appears with the error of a failed run that Rakazo can run again. It starts from the same message. Rakazo refuses it once something newer was asked.

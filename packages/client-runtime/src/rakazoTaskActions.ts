@@ -28,52 +28,102 @@ const TURN_BY_PHASE: Readonly<Record<string, "agent" | "you" | "closed">> = {
 };
 
 type Grants = ReturnType<typeof missingGrants>["grants"];
-type TaskTarget = { taskId: string };
-type CandidateTarget = TaskTarget & { candidateId: string };
-type StopRequest = TaskTarget & { kind: "stop" };
-type RetryRequest = TaskTarget & { kind: "retry"; runId: string };
-export type RecoverRequest = TaskTarget & {
+type CandidateTarget = { taskId: string; candidateId: string };
+type AcceptedBranch = {
+  branch: string;
+  state: "present" | "moved" | "gone" | "leftover";
+};
+type StopTarget = { kind: "stop"; taskId: string };
+type RetryTarget = { kind: "retry"; taskId: string; runId: string };
+type RecoverTarget = {
   kind: "recover";
+  taskId: string;
   action: RecoveryAction;
   operationKey: string;
 };
-type CheckRun = { checkName: string; operationKey: string };
-type ChecksRequest = CandidateTarget & {
+type ChecksTarget = CandidateTarget & {
   kind: "checks";
   planVersion: number;
   workspaceGeneration: number;
   missingGrants: Grants;
-  runs: ReadonlyArray<CheckRun>;
+  checkNames: ReadonlyArray<string>;
 };
-export type UndoRequest = CandidateTarget & { kind: "undo"; operationKey: string };
-/**
- * Rakazo replays the saved result of a key it has seen. Every key but undo's names the state it acts
- * on, so a repeat is safe and the same press on a newer state is a new request.
- */
-export type TaskRequest = StopRequest | RetryRequest | RecoverRequest | ChecksRequest | UndoRequest;
+type UndoTarget = CandidateTarget & AcceptedBranch & { kind: "undo" };
+type TaskTarget = StopTarget | RetryTarget | RecoverTarget | ChecksTarget | UndoTarget;
+/** An action on the state `seen` names. Once the task has left that state, it is never sent. */
+type Offer<Target extends TaskTarget> = Target & { seen: string };
+export type TaskOffer = Offer<TaskTarget>;
+export type RecoverOffer = Offer<RecoverTarget>;
 
-function recovery(detail: Detail, agentHasTurn: boolean) {
+function lastCheck(detail: Detail, candidateId: string, checkName: string) {
+  return detail.checks
+    .filter((check) => check.checkName === checkName && check.candidateId === candidateId)
+    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+    .at(0);
+}
+
+/** The facts that say which state an action is about, as the person sees them. */
+function stateSeen(detail: Detail, run: TaskRun | null, target: TaskTarget) {
+  switch (target.kind) {
+    case "stop":
+      return [run?.id];
+    case "retry":
+      return [target.runId];
+    case "recover": {
+      const { driftDetected, interrupted, currentTreeDigest } = detail.reconciliation;
+      // Files that change outside the agent move the digest but not the version.
+      return [
+        target.action,
+        detail.workspaceGeneration,
+        detail.version,
+        driftDetected,
+        interrupted,
+        currentTreeDigest,
+      ];
+    }
+    case "checks":
+      return [
+        target.candidateId,
+        target.planVersion,
+        target.workspaceGeneration,
+        target.checkNames.map((name) => [
+          name,
+          lastCheck(detail, target.candidateId, name)?.createdAt,
+        ]),
+      ];
+    case "undo": {
+      const { acceptedAt, acceptedCommit } = detail.activeCandidate ?? {};
+      return [target.candidateId, acceptedAt, acceptedCommit, target.state];
+    }
+  }
+}
+
+type MakeOffer = <Target extends TaskTarget>(target: Target) => Offer<Target>;
+
+function recovery(detail: Detail, agentHasTurn: boolean, offer: MakeOffer) {
   const { driftDetected, interrupted } = detail.reconciliation;
-  const requestFor = (action: RecoveryAction): RecoverRequest => ({
-    kind: "recover",
-    taskId: detail.id,
-    action,
-    operationKey:
-      action === "reset_to_base"
-        ? `recover:${action}:g${detail.workspaceGeneration}`
-        : `recover:${action}:g${detail.workspaceGeneration}:v${detail.version}`,
-  });
+  const offerTo = (action: RecoveryAction) =>
+    offer({
+      kind: "recover",
+      taskId: detail.id,
+      action,
+      // Rakazo resets once per key, so two requests to start over can't also discard the fresh start.
+      operationKey:
+        action === "reset_to_base"
+          ? `recover:${action}:g${detail.workspaceGeneration}`
+          : `recover:${action}:g${detail.workspaceGeneration}:v${detail.version}`,
+    });
   return {
     waiting: agentHasTurn,
     interrupted,
     baseRef: detail.baseRef,
-    keepEdits: driftDetected ? requestFor("capture_drift") : null,
-    resume: interrupted ? requestFor("clear_interruption") : null,
-    startOver: requestFor("reset_to_base"),
+    keepEdits: driftDetected ? offerTo("capture_drift") : null,
+    resume: interrupted ? offerTo("clear_interruption") : null,
+    startOver: offerTo("reset_to_base"),
   };
 }
 
-function checksToRun(detail: Detail) {
+function checksToRun(detail: Detail, offer: MakeOffer) {
   const { activeCandidate: candidate, workspaceGeneration } = detail;
   const plan = detail.plans.find(
     (saved) =>
@@ -82,102 +132,90 @@ function checksToRun(detail: Detail) {
       saved.status === "approved",
   );
   if (!plan?.namedChecks.length || !candidate) return null;
-  const lines = plan.namedChecks.map((checkName) => {
-    const [last] = detail.checks
-      .filter((check) => check.checkName === checkName && check.candidateId === candidate.id)
-      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
-    return {
-      checkName,
-      ran: last !== undefined && last.status !== "interrupted",
-      operationKey: `check:${candidate.id}:${checkName}:${last?.createdAt ?? "first"}`,
-    };
+  const offerTo = (checkNames: ReadonlyArray<string>) =>
+    offer({
+      kind: "checks",
+      taskId: detail.id,
+      candidateId: candidate.id,
+      planVersion: plan.version,
+      workspaceGeneration,
+      missingGrants: missingGrants(detail, plan).grants.filter(
+        ({ operation }) => operation === "workspace.check",
+      ),
+      checkNames,
+    });
+  const ran = plan.namedChecks.filter((name) => {
+    const last = lastCheck(detail, candidate.id, name);
+    return last !== undefined && last.status !== "interrupted";
   });
-  const requestFor = (runs: ReadonlyArray<CheckRun>): ChecksRequest => ({
-    kind: "checks",
-    taskId: detail.id,
-    candidateId: candidate.id,
-    planVersion: plan.version,
-    workspaceGeneration,
-    missingGrants: missingGrants(detail, plan).grants.filter(
-      ({ operation }) => operation === "workspace.check",
-    ),
-    runs: runs.map(({ checkName, operationKey }) => ({ checkName, operationKey })),
-  });
-  const waiting = lines.filter((line) => !line.ran);
+  const pending = plan.namedChecks.filter((name) => !ran.includes(name));
   return {
-    pending: waiting.length > 0 ? requestFor(waiting) : null,
-    again: lines
-      .filter((line) => line.ran)
-      .map((line) => ({ checkName: line.checkName, request: requestFor([line]) })),
+    pending: pending.length > 0 ? offerTo(pending) : null,
+    again: ran.map((checkName) => ({ checkName, request: offerTo([checkName]) })),
   };
 }
 
-type AcceptedBranch = CandidateTarget & {
-  branch: string;
-  state: "present" | "moved" | "gone" | "leftover";
-};
-
-function acceptance(detail: Detail): AcceptedBranch | null {
+function acceptance(detail: Detail, offer: MakeOffer) {
   const candidate = detail.activeCandidate;
   if (!candidate?.changedFiles.length || !candidate.acceptedRef) return null;
   const branch = candidate.acceptedRef.replace(/^refs\/heads\//, "");
-  const target: CandidateTarget = { taskId: detail.id, candidateId: candidate.id };
+  const undo = (state: AcceptedBranch["state"]) =>
+    offer({ kind: "undo", taskId: detail.id, candidateId: candidate.id, branch, state });
   // An undo that was cut off can leave the branch of a change that is no longer accepted.
-  if (candidate.acceptedAt === null) return { ...target, branch, state: "leftover" };
+  if (candidate.acceptedAt === null) return undo("leftover");
   const state = candidate.acceptedRefState;
-  return { ...target, branch, state: state === "moved" || state === "gone" ? state : "present" };
+  return undo(state === "moved" || state === "gone" ? state : "present");
 }
 
 export function taskActions(detail: Detail, run: TaskRun | null) {
+  const offer = <Target extends TaskTarget>(target: Target): Offer<Target> => ({
+    ...target,
+    seen: JSON.stringify([detail.id, target.kind, ...stateSeen(detail, run, target)]),
+  });
   const turn = TURN_BY_PHASE[detail.phase];
   const needsRecovery = recovering(detail);
   const settled = (turn === "you" || turn === "closed") && !needsRecovery;
-  const stop: StopRequest | null =
-    turn === "agent" && detail.phase !== "checking" ? { kind: "stop", taskId: detail.id } : null;
-  const retry: { request: RetryRequest; error: string | null } | null =
-    turn && run?.status === "failed" && run.trigger === "user" && run.retryable
-      ? { request: { kind: "retry", taskId: detail.id, runId: run.id }, error: run.error }
-      : null;
   return {
-    stop,
-    retry,
-    recover: turn && needsRecovery ? recovery(detail, turn === "agent") : null,
-    checks: settled ? checksToRun(detail) : null,
-    undo: settled && detail.phase !== "asking" ? acceptance(detail) : null,
+    stop:
+      turn === "agent" && detail.phase !== "checking"
+        ? offer({ kind: "stop", taskId: detail.id })
+        : null,
+    retry:
+      turn && run?.status === "failed" && run.trigger === "user" && run.retryable
+        ? {
+            request: offer({ kind: "retry", taskId: detail.id, runId: run.id }),
+            error: run.error,
+          }
+        : null,
+    recover: turn && needsRecovery ? recovery(detail, turn === "agent", offer) : null,
+    checks: settled ? checksToRun(detail, offer) : null,
+    undo: settled && detail.phase !== "asking" ? acceptance(detail, offer) : null,
   };
 }
 export type TaskActions = ReturnType<typeof taskActions>;
 
-export function stillOffered(actions: TaskActions, request: TaskRequest) {
-  switch (request.kind) {
-    case "stop":
-      return actions.stop !== null;
-    case "retry":
-      return actions.retry?.request.runId === request.runId;
-    case "recover": {
-      const { keepEdits, resume, startOver } = actions.recover ?? {};
-      return [keepEdits, resume, startOver].some(
-        (offer) => offer?.operationKey === request.operationKey,
-      );
-    }
-    case "checks": {
-      const { pending, again = [] } = actions.checks ?? {};
-      const offered = [pending, ...again.map((check) => check.request)].flatMap(
-        (offer) => offer?.runs ?? [],
-      );
-      return request.runs.some((run) =>
-        offered.some(({ operationKey }) => operationKey === run.operationKey),
-      );
-    }
-    case "undo":
-      return actions.undo?.candidateId === request.candidateId;
-  }
+export function stillOffered(
+  { stop, retry, recover, checks, undo }: TaskActions,
+  { seen }: TaskOffer,
+) {
+  return [
+    stop,
+    retry?.request,
+    recover?.keepEdits,
+    recover?.resume,
+    recover?.startOver,
+    checks?.pending,
+    ...(checks?.again.map(({ request }) => request) ?? []),
+    undo,
+  ].some((offer) => offer?.seen === seen);
 }
 
+/** Rakazo replays the saved result of a key it has seen, so `key` is repeated only for a lost request. */
 export async function runTaskAction(
   client: Router,
   spaceId: string,
-  request: TaskRequest,
+  request: TaskOffer,
+  key: string,
   signal: AbortSignal,
 ) {
   const options = { signal, context: { spaceId } };
@@ -201,13 +239,19 @@ export async function runTaskAction(
         const { candidateId, planVersion, workspaceGeneration } = request;
         for (const grant of request.missingGrants)
           await api.plans.approve({ taskId, planVersion, workspaceGeneration, ...grant }, options);
-        for (const run of request.runs)
-          await api.checks.run({ taskId, candidateId, ...run }, options);
+        for (const checkName of request.checkNames)
+          await api.checks.run(
+            { taskId, candidateId, checkName, operationKey: `check:${key}:${checkName}` },
+            options,
+          );
         return { kind: "done" } as const;
       }
       case "undo": {
-        const { candidateId, operationKey } = request;
-        undone = await api.candidates.undoAccept({ taskId, candidateId, operationKey }, options);
+        const { candidateId } = request;
+        undone = await api.candidates.undoAccept(
+          { taskId, candidateId, operationKey: `undo:${key}` },
+          options,
+        );
       }
     }
   } catch (error) {

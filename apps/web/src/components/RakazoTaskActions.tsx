@@ -3,9 +3,9 @@ import {
   runTaskAction,
   stillOffered,
   taskActions,
-  type RecoverRequest,
+  type RecoverOffer,
   type TaskActionOutcome,
-  type TaskRequest,
+  type TaskOffer,
 } from "@t3tools/client-runtime/rakazo-task-actions";
 import { T, useGT } from "gt-react";
 import {
@@ -32,7 +32,10 @@ import { Spinner } from "./ui/spinner";
 import { toastManager } from "./ui/toast";
 
 type Attempt = {
-  request: TaskRequest;
+  request: TaskOffer;
+  key: string;
+  /** The task as last read before the answer came. */
+  read: Detail;
   status: { kind: "sending" | "failed" } | TaskActionOutcome;
 };
 
@@ -49,32 +52,55 @@ export function useRakazoTaskActions(
       attempts.some(
         ({ request, status }) => request.taskId === taskId && status.kind === "sending",
       ),
+    /** Forgets every answer, and every lost request, about a state the task has left. */
+    settle(detail: Detail, run: TaskRun | null) {
+      const actions = taskActions(detail, run);
+      const current = attempts.flatMap((attempt) => {
+        if (attempt.request.taskId !== detail.id) return [attempt];
+        if (attempt.status.kind !== "sending")
+          return stillOffered(actions, attempt.request) ? [attempt] : [];
+        return [attempt.read === detail ? attempt : { ...attempt, read: detail }];
+      });
+      if (
+        current.length !== attempts.length ||
+        current.some((attempt, index) => attempt !== attempts[index])
+      )
+        setAttempts(current);
+    },
     drop() {
       for (const run of inFlight.current.values()) run.abort();
       inFlight.current.clear();
       setAttempts([]);
     },
-    send(spaceId: string, request: TaskRequest) {
+    send(spaceId: string, read: Detail, request: TaskOffer) {
       const slot = request.taskId + (request.kind === "stop" ? ":stop" : "");
       if (!client || inFlight.current.has(slot)) return;
       const run = new AbortController();
       inFlight.current.set(slot, run);
+      const lost = attempts.find(
+        ({ request: { seen }, status }) => seen === request.seen && status.kind === "failed",
+      );
+      const key = lost?.key ?? randomUUID();
       setAttempts((shown) => [
         ...shown.filter(
           (attempt) =>
-            attempt.request.taskId !== request.taskId || attempt.status.kind === "sending",
+            attempt !== lost &&
+            (attempt.request.taskId !== request.taskId ||
+              attempt.status.kind === "sending" ||
+              attempt.status.kind === "failed"),
         ),
-        { request, status: { kind: "sending" } },
+        { request, key, read, status: { kind: "sending" } },
       ]);
-      void runTaskAction(client, spaceId, request, run.signal)
+      void runTaskAction(client, spaceId, request, key, run.signal)
         .catch(() => ({ kind: "failed" }) as const)
         .then((status) => {
           if (inFlight.current.get(slot) !== run) return;
           inFlight.current.delete(slot);
           setAttempts((shown) =>
-            shown.map((attempt) => (attempt.request === request ? { request, status } : attempt)),
+            shown.map((attempt) =>
+              attempt.request === request ? { ...attempt, status } : attempt,
+            ),
           );
-          if (status.kind === "failed") return;
           if (request.kind === "stop" && status.kind === "done")
             toastManager.add({ type: "success", title: gt`Run stopped` });
           onAnswered();
@@ -164,57 +190,51 @@ export function RakazoTaskActions({
 }) {
   const gt = useGT();
   const reasonId = useId();
-  const [confirming, setConfirming] = useState<TaskRequest | null>(null);
+  const confirmReasonId = useId();
+  const [confirming, setConfirming] = useState<TaskOffer | null>(null);
+  const [withdrawn, setWithdrawn] = useState(false);
   const actions = taskActions(detail, run);
   const { stop, retry, recover, checks, undo } = actions;
-  const attempts = controls.attempts.filter(
-    ({ request }) =>
-      request.taskId === detail.id &&
-      (!("candidateId" in request) || request.candidateId === detail.activeCandidateId),
-  );
+  if (confirming && !stillOffered(actions, confirming)) {
+    setConfirming(null);
+    setWithdrawn(true);
+  }
+  const attempts = controls.attempts.filter(({ request }) => request.taskId === detail.id);
   const sent = attempts.find(
     ({ request, status }) => request.kind !== "stop" && status.kind === "sending",
   )?.request;
   const stopping = attempts.some(
     ({ request, status }) => request.kind === "stop" && status.kind === "sending",
   );
-  const waiting = writing || outdated || (recover?.waiting ?? false);
+  // Any answer, or none, may have changed the task, so the next action waits for the next read.
+  const unread = attempts.some(({ read, status }) => status.kind !== "sending" && read === detail);
+  const waiting = writing || outdated || unread || (recover?.waiting ?? false);
   const held =
     !sent &&
     !stopping &&
     (writing || recover?.waiting) &&
     Boolean(retry ?? recover ?? checks ?? undo);
   const shared = { waiting, reasonId: held ? reasonId : undefined };
-  const send = (request: TaskRequest) => controls.send(spaceId, request);
-  const isRecovering = (action: RecoverRequest["action"]) =>
+  const send = (request: TaskOffer) => {
+    setWithdrawn(false);
+    controls.send(spaceId, detail, request);
+  };
+  const confirm = (request: TaskOffer) => {
+    setWithdrawn(false);
+    setConfirming(request);
+  };
+  const isRecovering = (action: RecoverOffer["action"]) =>
     sent?.kind === "recover" && sent.action === action;
   const isRerunning = (checkName: string) =>
-    sent?.kind === "checks" && sent.runs.length === 1 && sent.runs[0]?.checkName === checkName;
+    sent?.kind === "checks" && sent.checkNames.length === 1 && sent.checkNames[0] === checkName;
   const rerunning = checks?.again.some(({ checkName }) => isRerunning(checkName)) ?? false;
-
-  function askToUndo() {
-    if (!undo) return;
-    // Rakazo keeps the key of an undo it refused, so only an unanswered one is repeated.
-    const unanswered = attempts.find(
-      ({ request, status }) => request.kind === "undo" && status.kind === "failed",
-    );
-    const { taskId, candidateId } = undo;
-    setConfirming(
-      unanswered?.request ?? {
-        kind: "undo",
-        taskId,
-        candidateId,
-        operationKey: `undo:${randomUUID()}`,
-      },
-    );
-  }
 
   function failureOf({ request, status }: Attempt) {
     switch (status.kind) {
       case "failed":
-        return stillOffered(actions, request)
-          ? gt`Rakazo didn't answer. A retry repeats the same request.`
-          : null;
+        return request.kind === "stop"
+          ? gt`Rakazo didn't answer, so this run may still be going.`
+          : gt`Rakazo didn't answer. A retry repeats the same request.`;
       case "rejected":
         return status.message;
       case "refused":
@@ -225,10 +245,7 @@ export function RakazoTaskActions({
         return null;
     }
   }
-  const failures = attempts.flatMap((attempt) => {
-    const message = failureOf(attempt);
-    return message === null ? [] : [{ kind: attempt.request.kind, message }];
-  });
+  const failures = new Set(attempts.flatMap((attempt) => failureOf(attempt) ?? []));
 
   const undoLabels = {
     present: gt`Undo acceptance`,
@@ -236,8 +253,7 @@ export function RakazoTaskActions({
     gone: gt`Clear acceptance`,
     leftover: gt`Remove branch`,
   };
-  const confirmed = confirming && stillOffered(actions, confirming) ? confirming : null;
-  const undoing = undo && confirmed?.kind === "undo" ? undo : null;
+  const undoing = confirming?.kind === "undo" ? confirming : null;
   const confirmLabel = undoing ? undoLabels[undoing.state] : gt`Start over`;
   function undoConsequence(state: keyof typeof undoLabels, branch: string) {
     switch (state) {
@@ -279,11 +295,16 @@ export function RakazoTaskActions({
           {gt`${{ bot: botName }} has stopped. Its work so far is kept. Send it a message to go on.`}
         </p>
       )}
-      {failures.map(({ kind, message }) => (
-        <Notice key={kind} tone="error">
+      {[...failures].map((message) => (
+        <Notice key={message} tone="error">
           {message}
         </Notice>
       ))}
+      {withdrawn && (
+        <Notice tone="error">
+          <T>The task changed, so nothing was sent. Check it, then choose again.</T>
+        </Notice>
+      )}
       {held && (
         <p id={reasonId} className="text-muted-foreground text-sm">
           <T>Available when the current work ends.</T>
@@ -298,7 +319,7 @@ export function RakazoTaskActions({
               label={<T>Start over…</T>}
               busyLabel={<T>Starting over…</T>}
               sending={isRecovering("reset_to_base")}
-              onPress={() => setConfirming(recover.startOver)}
+              onPress={() => confirm(recover.startOver)}
             />
           )}
           {recover?.keepEdits && (
@@ -327,7 +348,7 @@ export function RakazoTaskActions({
               label={undo && undoLabels[undo.state]}
               busyLabel={<T>Undoing…</T>}
               sending={sent?.kind === "undo"}
-              onPress={askToUndo}
+              onPress={() => undo && confirm(undo)}
             />
           )}
           {checks?.again.map(({ checkName, request }) => (
@@ -363,7 +384,7 @@ export function RakazoTaskActions({
           )}
           {(stop || stopping) && (
             <ActionButton
-              waiting={false}
+              waiting={unread}
               icon={<CircleStopIcon />}
               label={<T>Stop run</T>}
               busyLabel={<T>Stopping…</T>}
@@ -374,7 +395,7 @@ export function RakazoTaskActions({
         </div>
       )}
       <AlertDialog
-        open={confirmed !== null}
+        open={confirming !== null}
         onOpenChange={(open) => {
           if (!open) setConfirming(null);
         }}
@@ -393,6 +414,11 @@ export function RakazoTaskActions({
                 ? undoConsequence(undoing.state, undoing.branch)
                 : gt`Everything changed in this task's worktree is discarded, and the plan needs approving again.`}
             </AlertDialogDescription>
+            {waiting && (
+              <p id={confirmReasonId} className="text-muted-foreground text-sm">
+                {held ? <T>Available when the current work ends.</T> : <T>Updating…</T>}
+              </p>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>
@@ -400,9 +426,12 @@ export function RakazoTaskActions({
             </AlertDialogClose>
             <Button
               variant="destructive"
+              aria-disabled={waiting || undefined}
+              aria-describedby={waiting ? confirmReasonId : undefined}
               onClick={() => {
+                if (waiting || !confirming) return;
                 setConfirming(null);
-                if (confirmed) send(confirmed);
+                send(confirming);
               }}
             >
               {confirmLabel}
