@@ -200,7 +200,6 @@ function BaseRef({ branch, commit }: { branch: string; commit?: string | undefin
   );
 }
 
-/** Rakazo has no address for a computer, so the link opens the first bot that uses it. */
 function BrokenComputerNotice({ origin, bots }: { origin: string; bots: BrokenComputer["bots"] }) {
   const gt = useGT();
   const names = new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
@@ -825,7 +824,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const reply = data?.reply;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();
-  // A reply from the workspace just left can still land before its watch stops.
   const brokenComputers = broken && broken.spaceId === data?.workspace.id ? broken.computers : [];
   const withoutComputer = new Set(
     brokenComputers.flatMap((computer) => computer.bots.map((bot) => bot.id)),

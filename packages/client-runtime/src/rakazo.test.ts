@@ -420,6 +420,8 @@ it("names the bots of each broken computer, ignores a status it can't read, and 
   const { me, spaces, devWorkspace, threads, models, computer } = served;
   const notifications = { subscribe: async () => signals() };
   const client = { me, spaces, devWorkspace, threads, models, computer, notifications };
+  const letQueuedChecksStart = () =>
+    readRakazoProject(served, { spaceId: "home" }, new AbortController().signal);
   const published: RakazoState[] = [];
   const shown: BrokenComputers[] = [];
   const stop = watchProject(
@@ -434,8 +436,7 @@ it("names the bots of each broken computer, ignores a status it can't read, and 
     },
   );
   await last.promise;
-  // A check left over from the burst would read Chief again while this runs.
-  await readRakazoProject(served, { spaceId: "home" }, new AbortController().signal);
+  await letQueuedChecksStart();
   stop();
   const unnamed = { id: "unnamed", bots: [{ id: "unnamed", name: "unnamed" }] };
   const shared = {

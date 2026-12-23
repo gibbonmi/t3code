@@ -199,8 +199,7 @@ function serveRakazo({
   }));
   const bots = ["Chief", "Builder"];
   const botStatus: Record<string, string> = {};
-  // Every bot shares its workspace's computer. A null state is a read that never ends.
-  const computer = { state: "running" as string | null };
+  const computer = { state: "running", answers: true };
   let signals: ReadableStreamDefaultController<Uint8Array> | null = null;
   // Whose cookies the browser holds, if anyone's.
   const signedIn = { as: "first" as string | null, next: null as string | null };
@@ -447,7 +446,7 @@ function serveRakazo({
         return Response.json({ json: task && taskDetail(task) });
       }
       case "/rpc/computer/status":
-        if (computer.state === null) return unanswered(request);
+        if (!computer.answers) return unanswered(request);
         return Response.json({ json: { computerId: spaceId, state: computer.state } });
       case "/rpc/notifications/subscribe":
         return new Response(
@@ -555,13 +554,12 @@ it("names the bots of a broken computer until it is recovered, and never in anot
   rakazo.computer.state = "error";
   rakazo.signal("runs");
   await expect.element(notice).toBeVisible();
-  rakazo.computer.state = null;
+  rakazo.computer.answers = false;
   await screen.getByRole("button", { name: /Workspace/ }).click();
   await page.getByRole("menuitemradio", { name: "Personal" }).nth(1).click();
   await expect.element(chief).toHaveAttribute("href", origin + "/app/work-chief");
   await expect.element(chief).toMatchTextContent("Idle");
   await expect.element(screen.getByRole("textbox", { name: "Ask Chief" })).toBeVisible();
-  // Waiting for it to go would also pass once the unanswered reads time out.
   expect(notice.query()).toBeNull();
 });
 

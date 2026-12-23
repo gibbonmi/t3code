@@ -91,7 +91,6 @@ it("passes on a model-only task update and a computer's status, each only in a n
     expect(await send(updatePath, { json: opus }, "")).toBe(403);
     // A model pick is no way to send a chat message.
     expect(await send("/rpc/threads/send", { json: opus })).toBe(403);
-    // A computer's status says whether it is broken. Repairing it stays in Rakazo.
     const bot = { json: { botId: "bot" } };
     expect(await send("/rpc/computer/status", bot, "")).toBe(403);
     expect(await send("/rpc/computer/recover", bot)).toBe(403);

@@ -622,7 +622,6 @@ function readModelConnections(client: Router, spaceId: string, signal: AbortSign
 }
 
 type BotName = { id: string; name: string };
-/** A computer its bots can't use, with each bot that shares it. */
 export type BrokenComputer = { id: string; bots: [BotName, ...BotName[]] };
 export type BrokenComputers = { spaceId: string; computers: ReadonlyArray<BrokenComputer> };
 
@@ -630,7 +629,6 @@ export type BrokenComputers = { spaceId: string; computers: ReadonlyArray<Broken
 const COMPUTER_READS = 2;
 const COMPUTER_READ_TIMEOUT_MS = 10_000;
 
-/** A status Rakazo doesn't give is unknown, which is never reported as broken. */
 async function readBrokenComputers(
   client: Router,
   spaceId: string,
