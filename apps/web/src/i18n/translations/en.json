@@ -23142,7 +23142,7 @@
   "1e3d0484912fe886": "This change isn't accepted in Rakazo. Check it before you accept again.",
   "28bbfdc488dba5a8": ["Approve plan v", ["version"]],
   "eafd43ccc01b3a32": "Rakazo didn't answer. A retry repeats the same request.",
-  "9013ea51bac3b063": "Open the computer in Rakazo and restore its last save.",
+  "5012a6581e6c83ee": "Open the computer in Rakazo and restart it. If that fails, restore its last save.",
   "30ff41e82482fa32": "Approving…",
   "3e2e8cd2c3060d01": "Local checks",
   "c1fa59116f36c02c": "Remote CI unavailable",

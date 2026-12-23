@@ -23439,7 +23439,7 @@
   "1e3d0484912fe886": "Este cambio no está aceptado en Rakazo. Revísalo antes de volver a aceptarlo.",
   "28bbfdc488dba5a8": ["Aprobar plan v", ["version"]],
   "eafd43ccc01b3a32": "Rakazo no respondió. Reintentar repite la misma solicitud.",
-  "9013ea51bac3b063": "Abre el equipo en Rakazo y restaura su última copia guardada.",
+  "5012a6581e6c83ee": "Abre el equipo en Rakazo y reinícialo. Si no funciona, restaura su última copia guardada.",
   "30ff41e82482fa32": "Aprobando…",
   "3e2e8cd2c3060d01": "Comprobaciones locales",
   "c1fa59116f36c02c": "CI remota no disponible",

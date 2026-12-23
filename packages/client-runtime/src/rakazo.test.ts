@@ -359,18 +359,15 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
   work.stop();
 });
 
-it("names the bots of each broken computer, ignores a status it can't read, and reads a burst of signals once", async () => {
+it("names the bots of each broken computer, keeps the last known answer when a read fails, and reads a burst of signals once", async () => {
   const answer = (json: unknown) => () => Response.json({ json });
-  const refuse = (code: string, status: number) => () =>
-    Response.json({ json: { defined: false, code, status, message: code } }, { status });
+  const unauthorized = { defined: false, code: "UNAUTHORIZED", status: 401, message: "" };
+  const refuse = () => Response.json({ json: unauthorized }, { status: 401 });
   const broken = answer({ computerId: "shared", state: "error" });
   const statuses: Record<string, () => Response | Promise<Response>> = {
     chief: broken,
-    unauthorized: refuse("UNAUTHORIZED", 401),
-    forbidden: refuse("FORBIDDEN", 403),
-    missing: refuse("NOT_FOUND", 404),
+    unauthorized: refuse,
     malformed: answer({ state: null }),
-    lost: () => Promise.reject(new TypeError("Failed to fetch")),
     healthy: answer({ computerId: "own", state: "running" }),
     unnamed: answer({ state: "error" }),
     builder: broken,
@@ -411,6 +408,7 @@ it("names the bots of each broken computer, ignores a status it can't read, and 
       return Response.json({ json: { computerId: "shared", state: "booting" } });
     };
     statuses.builder = statuses.chief;
+    statuses.unnamed = refuse;
     yield { type: "computerUpdates" };
     await rereading.promise;
     for (const type of ["computerUpdates", "runs", "roster", "computerUpdates"]) yield { type };

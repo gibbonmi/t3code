@@ -212,7 +212,7 @@ function BrokenComputerNotice({ origin, bots }: { origin: string; bots: BrokenCo
         {gt`The computer used by ${{ names }} isn't working.`}
       </AlertTitle>
       <AlertDescription>
-        <T>Open the computer in Rakazo and restore its last save.</T>
+        <T>Open the computer in Rakazo and restart it. If that fails, restore its last save.</T>
       </AlertDescription>
       <AlertAction>
         <a

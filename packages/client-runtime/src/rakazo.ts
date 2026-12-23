@@ -633,15 +633,15 @@ async function readBrokenComputers(
   client: Router,
   spaceId: string,
   bots: ReturnType<typeof workspaceBots>,
+  lastRead: Map<string, ReturnType<typeof decodeComputer>>,
   signal: AbortSignal,
 ) {
   const active = bots.filter((bot) => !bot.archived);
-  const statuses: Array<ReturnType<typeof decodeComputer> | null> = [];
-  const unread = active.entries();
+  const queue = active.values();
   async function readRest() {
-    for (const [index, bot] of unread) {
+    for (const bot of queue) {
       if (signal.aborted) return;
-      statuses[index] = await client.computer
+      await client.computer
         .status(
           { botId: bot.id },
           {
@@ -649,14 +649,15 @@ async function readBrokenComputers(
             context: { spaceId },
           },
         )
-        .then(decodeComputer)
-        .catch(() => null);
+        .then((status) => lastRead.set(bot.id, decodeComputer(status)))
+        // A failed read says nothing about the computer, so its last status stands.
+        .catch(() => {});
     }
   }
   await Promise.all(Array.from({ length: COMPUTER_READS }, readRest));
   const broken = new Map<string, BrokenComputer>();
-  for (const [index, { id, name }] of active.entries()) {
-    const status = statuses[index];
+  for (const { id, name } of active) {
+    const status = lastRead.get(id);
     if (status?.state !== "error") continue;
     const computerId = status.computerId ?? id;
     const shared = broken.get(computerId);
@@ -1294,6 +1295,7 @@ export function watchProject(
     let newestList = Promise.resolve();
     let listWaiting = false;
     let bots: ProjectList["bots"] = [];
+    const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
     let newestCheck = Promise.resolve();
     let checkWaiting = false;
     let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
@@ -1306,14 +1308,10 @@ export function watchProject(
       if (checkWaiting) return;
       checkWaiting = true;
       newestCheck = newestCheck.then(async () => {
-        let settled: Promise<void> | undefined;
-        while (settled !== newestList) {
-          settled = newestList;
-          await settled;
-        }
         checkWaiting = false;
+        await newestList;
         if (signal.aborted) return;
-        const computers = await readBrokenComputers(client, spaceId, bots, signal);
+        const computers = await readBrokenComputers(client, spaceId, bots, lastRead, signal);
         if (!signal.aborted) showBroken({ spaceId, computers });
       });
     }
@@ -1379,7 +1377,6 @@ export function watchProject(
     }
     void follow().catch(fail);
     refresh();
-    checkComputers();
   }
   void enter(stopped.signal).then((entered) => entered && start(entered).catch(fail), end);
   return () => stopped.abort();

@@ -23547,7 +23547,7 @@
   "1e3d0484912fe886": "Cette modification n'est pas acceptée dans Rakazo. Vérifiez-la avant de l'accepter à nouveau.",
   "28bbfdc488dba5a8": ["Approuver le plan v", ["version"]],
   "eafd43ccc01b3a32": "Rakazo n'a pas répondu. Réessayer renvoie la même requête.",
-  "9013ea51bac3b063": "Ouvrez l’ordinateur dans Rakazo et restaurez sa dernière sauvegarde.",
+  "5012a6581e6c83ee": "Ouvrez l’ordinateur dans Rakazo et redémarrez-le. Si cela échoue, restaurez sa dernière sauvegarde.",
   "30ff41e82482fa32": "Approbation…",
   "3e2e8cd2c3060d01": "Vérifications locales",
   "c1fa59116f36c02c": "CI distante indisponible",
