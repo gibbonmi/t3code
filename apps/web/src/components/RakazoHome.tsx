@@ -252,7 +252,6 @@ function ImportReview({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  // Read once, or closing the note over this review would pull the focus here.
   const [focusesOnMount] = useState(takesFocus);
   const sending = status === "sending";
   const restore = repository.archived !== null;
@@ -452,10 +451,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       active = false;
     };
   }, [origin]);
-  // False from when the window or network comes back, or Rakazo refuses a read, until the account
-  // check answers.
   const [accountChecked, setAccountChecked] = useState(false);
-  // While the note is open, an import must not take the focus from it.
   const [noteOpen, setNoteOpen] = useState(false);
   // One import at a time, bound to the workspace it was reviewed in.
   const [review, setReview] = useState<{
@@ -506,8 +502,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setSwitching(null);
     setBroken(null);
   }
-  /** Opens a choice inside the project on screen, kept at once so leaving early can't undo it. */
-  function selectHere(next: RakazoSelection) {
+  function selectInProject(next: RakazoSelection) {
     keepPlace(visit, next);
     select(next);
   }
@@ -793,11 +788,9 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           setAccepting(null);
         }
       }
-      // Another project or workspace is kept only once loaded, so a dead one can't lock the page.
       if (next.kind === "ready") keepPlace(entered, opened.current.selection);
       const neverLoaded =
         state.kind === "loading" || (state.kind === "ready" && state.data.requestedId !== taskId);
-      // Nor will a task that fails before it loads. The next return opens its project.
       if (next.kind === "offline" && taskId !== undefined && neverLoaded)
         keepPlace(entered, taskProject);
       setState(next);
@@ -811,7 +804,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     let entered: RakazoVisit | null = null;
     const stop = watchProject(
       async (signal) => {
-        // Only a refused read asks again within one watch.
         if (entered) setAccountChecked(false);
         const owner = session ? session.resumeId : await readAccount(connection, signal);
         signal.throwIfAborted();
@@ -823,14 +815,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       (list) => setState((shown) => showList(shown, list)),
       setBroken,
     );
-    const reread = (next: ReadRequest) => {
-      // The last check may still answer before this one starts, and must not unlock the note.
+    const recheckAccount = (next: ReadRequest) => {
       stop();
       setAccountChecked(false);
       setRequest(next);
     };
-    const refocus = () => reread({ ...opened.current });
-    const reconnect = () => reread({ selection: opened.current.selection });
+    const refocus = () => recheckAccount({ ...opened.current });
+    const reconnect = () => recheckAccount({ selection: opened.current.selection });
     const disconnect = () => {
       stop();
       receive({ kind: "offline" }, request.selection, entered);
@@ -1131,7 +1122,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 t3Models={t3Models}
                 onCreated={(taskId) => {
                   setQuery("");
-                  selectHere({ spaceId: data.workspace.id, projectId: project.id, taskId });
+                  selectInProject({ spaceId: data.workspace.id, projectId: project.id, taskId });
                 }}
                 onDenied={retry}
                 onUnavailable={retry}
@@ -1288,7 +1279,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                               type="button"
                               aria-pressed={selection.taskId === row.id}
                               onClick={() =>
-                                selectHere({
+                                selectInProject({
                                   spaceId: data.workspace.id,
                                   projectId: project.id,
                                   taskId: row.id,
@@ -1330,7 +1321,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                         size="sm"
                         variant="outline"
                         onClick={() =>
-                          selectHere({ spaceId: data.workspace.id, projectId: project.id })
+                          selectInProject({ spaceId: data.workspace.id, projectId: project.id })
                         }
                       >
                         <T>Overview</T>
