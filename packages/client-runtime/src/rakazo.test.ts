@@ -29,6 +29,7 @@ import { formValues, joinChat, withOlderPage } from "./rakazoChat.ts";
 const detailFields = {
   spaceId: "home",
   threadId: "thread",
+  baseRef: "main",
   interruptionReason: null,
   version: 1,
   modelProvider: null,
@@ -145,6 +146,7 @@ it("only shows the current plan on the same task and worktree before a patch exi
     hasAnswer: false,
     threadId: "thread",
     nextTurn: { version: 1, runs: null, own: null },
+    detail,
   });
   expect(currentEvidence(row, { ...detail, plans: [...stale, plan] })).toMatchObject({
     kind: "plan",

@@ -85,6 +85,7 @@ const Detail = Schema.Struct({
   ...Task.fields,
   spaceId: Schema.String,
   threadId: Schema.String,
+  baseRef: Schema.String,
   interruptionReason: Schema.NullOr(Schema.String),
   version: Schema.Number,
   modelProvider: Schema.NullOr(Schema.String),
@@ -94,7 +95,11 @@ const Detail = Schema.Struct({
     provider: Schema.NullOr(Schema.String),
     modelId: Schema.NullOr(Schema.String),
   }),
-  reconciliation: Schema.Struct({ driftDetected: Schema.Boolean, interrupted: Schema.Boolean }),
+  reconciliation: Schema.Struct({
+    driftDetected: Schema.Boolean,
+    interrupted: Schema.Boolean,
+    currentTreeDigest: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
   grants: Schema.Array(
     Schema.Struct({
       planVersion: Schema.Number,
@@ -149,7 +154,7 @@ const Detail = Schema.Struct({
     }),
   ),
 });
-const decodeDetail = Schema.decodeUnknownSync(Detail);
+export const decodeDetail = Schema.decodeUnknownSync(Detail);
 const decodeCandidates = Schema.decodeUnknownSync(
   Schema.Struct({ candidates: Schema.optional(Schema.Array(Detail.fields.activeCandidate)) }),
 );
@@ -227,7 +232,7 @@ export type AvailableRepository = {
 /** null only asks which workspace the session opens. */
 type WorkspaceContext = { spaceId: string | null };
 type Call<Input, Output = unknown> = Client<WorkspaceContext, Input, Output, unknown>;
-type Router = {
+export type Router = {
   me: Call<undefined>;
   spaces: { list: Call<undefined> };
   devWorkspace: {
@@ -267,12 +272,21 @@ type Router = {
     };
     candidates: {
       accept: Call<{ taskId: string; candidateId: string; operationKey: string }>;
+      undoAccept: Call<{ taskId: string; candidateId: string; operationKey: string }>;
+    };
+    workspace: {
+      recover: Call<{ taskId: string; action: RecoveryAction; operationKey: string }>;
+    };
+    checks: {
+      run: Call<{ taskId: string; candidateId: string; checkName: string; operationKey: string }>;
     };
   };
   threads: {
     get: Call<{ devTaskId: string }>;
     messages: Call<{ devTaskId: string; before: number }>;
     send: Call<{ devTaskId: string; expectedThreadId: string; text: string; clientNonce: string }>;
+    stop: Call<{ devTaskId: string }>;
+    retry: Call<{ devTaskId: string; runId: string }>;
     answer: Call<{
       devTaskId: string;
       expectedThreadId: string;
@@ -292,6 +306,7 @@ type Router = {
   notifications: { subscribe: Call<undefined, AsyncIterable<{ type: string }>> };
 };
 type PlanOperation = "workspace.write" | "workspace.check";
+export type RecoveryAction = "capture_drift" | "clear_interruption" | "reset_to_base";
 
 function checkedOrigin(origin: string) {
   const url = new URL(origin);
@@ -362,7 +377,7 @@ export function taskGroup(status: string) {
   }
 }
 
-type Detail = typeof Detail.Type;
+export type Detail = typeof Detail.Type;
 type Plan = Detail["plans"][number];
 
 const ACCEPTABLE_PHASES = new Set([
@@ -374,16 +389,15 @@ const ACCEPTABLE_PHASES = new Set([
   "failed",
 ]);
 
-function recovering(detail: Detail) {
+export function recovering(detail: Detail) {
   return detail.reconciliation.driftDetected || detail.reconciliation.interrupted;
 }
 
 /**
- * Every key comes from the plan, so a repeat replays. Rakazo's own client makes the same grant
- * keys.
+ * The grants a plan still lacks. Every key comes from the plan, so a repeat replays. Rakazo's own
+ * client makes the same grant keys.
  */
-function planApproval(detail: Detail, plan: Plan) {
-  if (detail.phase !== "plan_ready" || plan.status !== "draft" || recovering(detail)) return null;
+export function missingGrants(detail: Detail, plan: Plan) {
   const grantsOf = (operation: PlanOperation, status: string) =>
     detail.grants.filter(
       (grant) =>
@@ -401,14 +415,23 @@ function planApproval(detail: Detail, plan: Plan) {
     ? ["workspace.write", "workspace.check"]
     : ["workspace.write"];
   return {
+    grants: operations
+      .filter((operation) => !grantsOf(operation, "granted") && !grantsOf(operation, "consumed"))
+      .map((operation) => ({ operation, operationKey: keyOf(operation) })),
+    writeKey: keyOf("workspace.write"),
+  };
+}
+
+function planApproval(detail: Detail, plan: Plan) {
+  if (detail.phase !== "plan_ready" || plan.status !== "draft" || recovering(detail)) return null;
+  const { grants, writeKey } = missingGrants(detail, plan);
+  return {
     taskId: detail.id,
     threadId: detail.threadId,
     planVersion: plan.version,
     workspaceGeneration: plan.workspaceGeneration,
-    grants: operations
-      .filter((operation) => !grantsOf(operation, "granted") && !grantsOf(operation, "consumed"))
-      .map((operation) => ({ operation, operationKey: keyOf(operation) })),
-    continueNonce: `continue:${keyOf("workspace.write")}`,
+    grants,
+    continueNonce: `continue:${writeKey}`,
   };
 }
 export type PlanApproval = NonNullable<ReturnType<typeof planApproval>> & {
@@ -474,6 +497,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         hasAnswer,
         threadId: detail.threadId,
         nextTurn,
+        detail,
       } as const;
     return {
       kind: "empty",
@@ -481,6 +505,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
       hasAnswer,
       threadId: detail.threadId,
       nextTurn,
+      detail,
     } as const;
   }
   const checks = new Map<string, (typeof detail.checks)[number]>();
@@ -507,6 +532,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
     interruptionReason,
     hasAnswer,
     nextTurn,
+    detail,
     accept:
       acceptedAt === null &&
       candidate.changedFiles.length > 0 &&
@@ -949,7 +975,7 @@ function taskTitle(prompt: string) {
 }
 
 /** No write ends the sign-in, since Rakazo also answers 401 for a workspace the person has left. */
-function refusal(error: unknown) {
+export function refusal(error: unknown) {
   if (!(error instanceof ORPCError)) throw error;
   // Rakazo's own client counts these as uncertain delivery, so a retry must keep its key.
   if (error.status === 408 || error.status === 429) throw error;

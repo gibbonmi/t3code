@@ -4,6 +4,8 @@ const Run = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
   error: Schema.optional(Schema.NullOr(Schema.String)),
+  trigger: Schema.optional(Schema.String),
+  retryable: Schema.optional(Schema.Boolean),
 });
 const pageFields = {
   threadId: Schema.String,
@@ -97,6 +99,7 @@ const isToolQuestionBlock = Schema.is(
 );
 
 export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId">;
+export type TaskRun = typeof Run.Type;
 export type ChatOwner = { spaceId: string; threadId: string; botId: string };
 
 function bySeq<Message extends { seq: number }>(messages: ReadonlyArray<Message>) {

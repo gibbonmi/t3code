@@ -8,6 +8,8 @@ const sendMessage = "/rpc/threads/send";
 const answerPrompt = "/rpc/threads/answer";
 const answerForm = "/rpc/threads/answerToolQuestion";
 const switchModel = "/rpc/devWorkspace/tasks/update";
+const stopRun = "/rpc/threads/stop";
+const retryRun = "/rpc/threads/retry";
 const mustNameWorkspace = new Set([
   "/rpc/computer/status",
   taskChat,
@@ -18,8 +20,13 @@ const mustNameWorkspace = new Set([
   "/rpc/devWorkspace/tasks/create",
   "/rpc/devWorkspace/plans/approve",
   "/rpc/devWorkspace/candidates/accept",
+  "/rpc/devWorkspace/candidates/undoAccept",
+  "/rpc/devWorkspace/checks/run",
+  "/rpc/devWorkspace/workspace/recover",
   sendMessage,
   switchModel,
+  stopRun,
+  retryRun,
 ]);
 // These reach a whole chat or task, so the relay reads what they ask for first.
 const inspected = new Set([
@@ -29,6 +36,8 @@ const inspected = new Set([
   answerPrompt,
   answerForm,
   switchModel,
+  stopRun,
+  retryRun,
 ]);
 // A person's own words. Rakazo takes 100,000 characters, which JSON can escape to six bytes each.
 const worded = new Set([sendMessage, answerPrompt, answerForm]);
@@ -82,7 +91,7 @@ function answersForm({ action, values }: Record<string, unknown>) {
   );
 }
 
-/** Only one task's own chat and its next model belong on these routes. */
+/** Only one task's own chat, its run and its next model belong on these routes. */
 function namesOneTask(path: string, body: string) {
   try {
     const sent = JSON.parse(body) as { json?: Record<string, unknown> };
@@ -95,7 +104,10 @@ function namesOneTask(path: string, body: string) {
     if (!isNamed(input.devTaskId)) return false;
     switch (path) {
       case taskChat:
+      case stopRun:
         return holdsOnly("devTaskId");
+      case retryRun:
+        return holdsOnly("devTaskId", "runId") && isNamed(input.runId);
       case olderMessages:
         return holdsOnly("devTaskId", "before") && Number.isSafeInteger(input.before);
       case sendMessage:

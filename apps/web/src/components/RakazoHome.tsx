@@ -49,6 +49,7 @@ import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { RakazoChat } from "./RakazoChat";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
 import { RakazoPlan } from "./RakazoPlan";
+import { RakazoTaskActions, useRakazoTaskActions } from "./RakazoTaskActions";
 import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
@@ -485,6 +486,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   >(null);
   const reviewLabelId = useId();
   const signedIn = Boolean(rakazoDesktopUrl && connection);
+  const retry = () => setRequest({ ...opened.current });
+  const taskControls = useRakazoTaskActions(client, retry);
   function dropPending() {
     pendingImport.current?.abort();
     pendingImport.current = null;
@@ -496,6 +499,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setAccepting(null);
     queuedPick.current = null;
     setSwitching(null);
+    taskControls.drop();
     setBroken(null);
   }
   /** Opens a selection with nothing on screen left from the last one. */
@@ -545,7 +549,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       if (!response.ok) failed();
     }, failed);
   }
-  const retry = () => setRequest({ ...opened.current });
   function refusalOf(
     outcome: Awaited<ReturnType<typeof approvePlan | typeof acceptChange>>,
     project: { name: string },
@@ -820,6 +823,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const project = data?.project;
   const task = data?.task;
   const evidence = data?.evidence;
+  if (data && evidence && "detail" in evidence)
+    taskControls.settle(evidence.detail, data.chat?.run ?? null);
   const planned = evidence && "approval" in evidence ? evidence : null;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();
@@ -861,7 +866,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const writing =
     approving?.status.kind === "sending" ||
     accepting?.status.kind === "sending" ||
-    switching?.status.kind === "sending";
+    switching?.status.kind === "sending" ||
+    taskControls.isSending(task?.id);
   // Once a grant has landed the task reads "stopped", and only an unchanged newest prompt shows that
   // nothing went on since.
   const retryStands =
@@ -1442,6 +1448,20 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                               {evidence.interruptionReason}
                             </p>
                           )}
+                        {evidence && "detail" in evidence && (
+                          <RakazoTaskActions
+                            // RakazoChat below is a sibling keyed by the task alone.
+                            key={task.id + ":actions"}
+                            controls={taskControls}
+                            spaceId={data.workspace.id}
+                            projectName={project.name}
+                            botName={task.bot.name}
+                            detail={evidence.detail}
+                            run={data.chat?.run ?? null}
+                            writing={writing}
+                            outdated={data.outdated}
+                          />
+                        )}
                         {shownPlan && (
                           <RakazoPlan plan={shownPlan}>
                             <WriteAction
