@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - "rakazo/desktop-*"
 
 permissions:
   contents: read
@@ -17,8 +18,9 @@ jobs:
   # Skips jobs a pull request cannot affect: a web change does not run the
   # server shards, and a server change does not run the mobile tests.
   # .github/scripts/ci-changes.cjs maps changed files to workspace packages and
-  # their dependents. Pushes to main still run every Linux job. Detection fails
-  # open: if the diff cannot be resolved, everything runs.
+  # their dependents. Pushes to main and to the Rakazo integration branch still
+  # run every Linux job, unless every changed file is inert, such as docs.
+  # Detection fails open: if the diff cannot be resolved, everything runs.
   changes:
     name: Changes
     runs-on: ubuntu-24.04
