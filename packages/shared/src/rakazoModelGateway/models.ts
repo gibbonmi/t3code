@@ -51,7 +51,7 @@ export interface GatewayModels {
 const CLAUDE_MODEL_ID = /^claude-[A-Za-z0-9._:[\]-]{1,120}$/;
 const OPUS_MODEL_ID = /^claude-opus-/;
 
-/** Cannot change the account, endpoint, model or tools of a run. The gateway passes none of them. */
+/** Names that cannot change the account, endpoint, model or tools of a run. */
 const HARMLESS_VARIABLES: ReadonlySet<string> = new Set([
   "CLAUDE_CODE_ENABLE_TODO_TOOLS", // Adds to-do tools, which `--tools ""` leaves out anyway.
 ]);
