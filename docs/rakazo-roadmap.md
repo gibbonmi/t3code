@@ -77,7 +77,7 @@ These changes were tested with synthetic replies and disposable data. They have 
 
 These belong to the maintainer. Nothing here is approved yet.
 
-1. Choose when to fix the two answer cases in [R3](#r3--share-work-without-duplicating-it). The Stop case and the frozen writer go first.
+1. Choose when to fix the two answer cases in [R3](#r3--share-work-without-duplicating-it). The Stop case and the frozen writer are fixed.
 2. Choose whether the next T3 sync moves the T3 integration onto T3 fork main, so that both forks have one long-lived branch.
 
 ## Delivery sequence
@@ -210,7 +210,7 @@ First verify a clean startup, understandable connection errors and recovery. Com
 - A person presses Stop while the run is inside an edit. The edit saves its change after the next run is live.
 - A writer process freezes past its 30 second lease. It wakes and writes its file after a second writer took over.
 
-A fix for the Stop case and the frozen writer is in progress. The two answer cases are an [open decision](#open-decisions). Until all four pass, "one writer" holds only for simultaneous starts.
+[PR 71](https://github.com/gibbonmi/rakazo/pull/71) closes the Stop case and the frozen writer since 23 December. A task's files now change only inside a database transaction that has checked and locked the writer's lease and, for an agent's edit, its run. Both cases gave no second writer after the fix. One gap remains: a machine suspended at the moment of the write, long enough to lose its database connection, could still write late. The live Rakazo does not run the fix yet. The two answer cases are an [open decision](#open-decisions). Until they pass, "one writer" does not hold when a person answers during a helper's result.
 
 Use a real cross-fork change. Let one engineer investigate the producer while a second reviews the consumer. Start with existing project links and thread groups. Show ownership before starting related work. Simultaneous claims on one task and overlapping paths on separate tasks require different treatment.
 
