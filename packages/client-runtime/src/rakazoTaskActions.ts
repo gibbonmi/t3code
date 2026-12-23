@@ -9,8 +9,7 @@ import {
   type TaskRun,
 } from "./rakazo.ts";
 
-/** Whose turn each phase is, as Rakazo has it. A phase this page doesn't know offers nothing. */
-const TURN: Readonly<Record<string, "agent" | "you" | "closed">> = {
+const TURN_BY_PHASE: Readonly<Record<string, "agent" | "you" | "closed">> = {
   new: "you",
   planning: "agent",
   plan_ready: "you",
@@ -43,14 +42,13 @@ type ChecksRequest = CandidateTarget & {
   kind: "checks";
   planVersion: number;
   workspaceGeneration: number;
-  /** The plan's approval to run checks, when an earlier approval didn't finish. */
-  grants: Grants;
+  missingGrants: Grants;
   runs: ReadonlyArray<CheckRun>;
 };
 export type UndoRequest = CandidateTarget & { kind: "undo"; operationKey: string };
 /**
- * Every key but undo's names the state it acts on. A repeat of an unanswered request replays it,
- * and the same press on a newer state is a new request.
+ * Rakazo replays the saved result of a key it has seen. Every key but undo's names the state it acts
+ * on, so a repeat is safe and the same press on a newer state is a new request.
  */
 export type TaskRequest = StopRequest | RetryRequest | RecoverRequest | ChecksRequest | UndoRequest;
 
@@ -100,7 +98,7 @@ function checksToRun(detail: Detail) {
     candidateId: candidate.id,
     planVersion: plan.version,
     workspaceGeneration,
-    grants: missingGrants(detail, plan).grants.filter(
+    missingGrants: missingGrants(detail, plan).grants.filter(
       ({ operation }) => operation === "workspace.check",
     ),
     runs: runs.map(({ checkName, operationKey }) => ({ checkName, operationKey })),
@@ -130,9 +128,8 @@ function acceptance(detail: Detail): AcceptedBranch | null {
   return { ...target, branch, state: state === "moved" || state === "gone" ? state : "present" };
 }
 
-/** Which of Stop, Retry, Recover, Run checks and Undo Rakazo offers for a task as last read. */
 export function taskActions(detail: Detail, run: TaskRun | null) {
-  const turn = TURN[detail.phase];
+  const turn = TURN_BY_PHASE[detail.phase];
   const needsRecovery = recovering(detail);
   const settled = (turn === "you" || turn === "closed") && !needsRecovery;
   const stop: StopRequest | null =
@@ -151,7 +148,6 @@ export function taskActions(detail: Detail, run: TaskRun | null) {
 }
 export type TaskActions = ReturnType<typeof taskActions>;
 
-/** Whether an unanswered request still has something to repeat, or a read shows that it landed. */
 export function stillOffered(actions: TaskActions, request: TaskRequest) {
   switch (request.kind) {
     case "stop":
@@ -178,7 +174,6 @@ export function stillOffered(actions: TaskActions, request: TaskRequest) {
   }
 }
 
-/** Sends one action. It throws when Rakazo didn't answer, so the same request can be repeated. */
 export async function runTaskAction(
   client: Router,
   spaceId: string,
@@ -204,7 +199,7 @@ export async function runTaskAction(
       }
       case "checks": {
         const { candidateId, planVersion, workspaceGeneration } = request;
-        for (const grant of request.grants)
+        for (const grant of request.missingGrants)
           await api.plans.approve({ taskId, planVersion, workspaceGeneration, ...grant }, options);
         for (const run of request.runs)
           await api.checks.run({ taskId, candidateId, ...run }, options);

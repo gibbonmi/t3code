@@ -36,7 +36,6 @@ type Attempt = {
   status: { kind: "sending" | "failed" } | TaskActionOutcome;
 };
 
-/** Kept by the page, so an answer that comes while another task is open still shows on its own. */
 export function useRakazoTaskActions(
   client: ReturnType<typeof rakazoClient> | undefined,
   onAnswered: () => void,
@@ -56,7 +55,6 @@ export function useRakazoTaskActions(
       setAttempts([]);
     },
     send(spaceId: string, request: TaskRequest) {
-      // Stop never waits for another action's answer.
       const slot = request.taskId + (request.kind === "stop" ? ":stop" : "");
       if (!client || inFlight.current.has(slot)) return;
       const run = new AbortController();

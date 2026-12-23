@@ -140,7 +140,7 @@ it("offers each task action only where Rakazo does, under a key that moves with 
   expect(first.checks).toMatchObject({
     pending: {
       candidateId: "change",
-      grants: [],
+      missingGrants: [],
       runs: [
         { checkName: "unit", operationKey: "check:change:unit:first" },
         { checkName: "lint", operationKey: "check:change:lint:first" },
@@ -154,7 +154,7 @@ it("offers each task action only where Rakazo does, under a key that moves with 
       {
         checkName: "unit",
         request: {
-          grants: [{ operation: "workspace.check", operationKey: "approve:v4:g3:check" }],
+          missingGrants: [{ operation: "workspace.check", operationKey: "approve:v4:g3:check" }],
           runs: [{ operationKey: "check:change:unit:2026-12-21T00:00:00Z" }],
         },
       },

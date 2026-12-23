@@ -230,7 +230,6 @@ function serveRakazo({
   const chatReads: Write[] = [];
   // Rakazo saves an accept's key before it looks at the branch, so a repeat only returns the task.
   const accepts = { keys: new Set<string | undefined>(), branchInTheWay: false, lose: false };
-  // What Rakazo does with a stop, retry, recovery, check or undo, and how it answers.
   const controls = {
     hold: null as Promise<void> | null,
     lose: false,
@@ -1401,14 +1400,12 @@ it("says why Rakazo refused an ask, never that it didn't answer, and keeps its k
   expect(rakazo.writes[2]).toEqual(rakazo.writes[0]);
 });
 
-/** Answers an open confirmation by keyboard alone. Cancel has the focus, and its action follows. */
 async function confirmByKeyboard(dialog: Locator) {
   await expect.element(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
   await userEvent.keyboard("{Tab}{Enter}");
   await expect.element(dialog).not.toBeInTheDocument();
 }
 
-/** Opens the page on one task whose state the case moves by hand. */
 async function openTask(state: Partial<ServedTask>) {
   const task: ServedTask = {
     id: "task",
