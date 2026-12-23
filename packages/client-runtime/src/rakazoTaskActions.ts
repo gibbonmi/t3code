@@ -6,8 +6,8 @@ import {
   type Detail,
   type RecoveryAction,
   type Router,
-  type TaskRun,
 } from "./rakazo.ts";
+import type { TaskRun } from "./rakazoChat.ts";
 
 const TURN_BY_PHASE: Readonly<Record<string, "agent" | "you" | "closed">> = {
   new: "you",

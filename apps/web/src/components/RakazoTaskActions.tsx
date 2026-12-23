@@ -1,4 +1,5 @@
-import type { Detail, rakazoClient, TaskRun } from "@t3tools/client-runtime/rakazo";
+import type { Detail, rakazoClient } from "@t3tools/client-runtime/rakazo";
+import type { TaskRun } from "@t3tools/client-runtime/rakazo-chat";
 import {
   runTaskAction,
   stillOffered,

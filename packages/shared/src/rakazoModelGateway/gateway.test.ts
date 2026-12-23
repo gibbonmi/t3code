@@ -197,6 +197,31 @@ const functionTool = (name: string) => ({
   function: { name, parameters: { type: "object", properties: {} } },
 });
 
+const refusedCallOutput = (name: string, input: object) => {
+  const reply = { content: "I couldn't read README.md.", tool_calls: [] };
+  const say = (id: string, ...content: ReadonlyArray<object>) => ({
+    type: "assistant",
+    message: { id, role: "assistant", content },
+  });
+  const answer = (content: object) => ({
+    type: "user",
+    message: { role: "user", content: [{ type: "tool_result", ...content }] },
+  });
+  return JSON.stringify([
+    { type: "system", subtype: "init", tools: ["StructuredOutput"] },
+    say("msg_1", { type: "text", text: "Reading it." }),
+    say("msg_1", { type: "tool_use", id: "toolu_1", name, input }),
+    answer({
+      tool_use_id: "toolu_1",
+      is_error: true,
+      content: `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>`,
+    }),
+    say("msg_2", { type: "tool_use", id: "toolu_2", name: "StructuredOutput", input: reply }),
+    answer({ tool_use_id: "toolu_2", content: "Structured output provided successfully" }),
+    { ...claudeReply, structured_output: reply, modelUsage: { "claude-opus-5-5": {} } },
+  ]);
+};
+
 const eventsOf = (body: string) =>
   body
     .split("\n\n")
@@ -289,8 +314,16 @@ describe("models", () => {
     ["the instance is disabled in T3", [{}, { enabled: false }]],
     ["T3 now runs another provider under this instance", [{}, { driver: "codex" }]],
     [
-      "the instance sets environment variables, which the gateway does not read",
-      [{}, { environment: [{ name: "EXAMPLE", value: "placeholder", sensitive: false }] }],
+      "the instance sets EXAMPLE, which the gateway does not read",
+      [
+        {},
+        {
+          environment: [
+            { name: "CLAUDE_CODE_ENABLE_TODO_TOOLS", value: "1", sensitive: false },
+            { name: "EXAMPLE", value: "placeholder", sensitive: false },
+          ],
+        },
+      ],
     ],
     [
       "the instance sets launch arguments, which could give the model tools",
@@ -438,6 +471,16 @@ describe("completions", () => {
     expect(NodeFS.existsSync(cwd)).toBe(false);
   });
 
+  it("serves an instance that turns on the to-do tools, without passing the variable on", async () => {
+    await using fixture = await startFixture();
+    await fixture.saveSettings(
+      {},
+      { environment: [{ name: "CLAUDE_CODE_ENABLE_TODO_TOOLS", value: "1", sensitive: false }] },
+    );
+    expect((await fixture.complete()).status).toBe(200);
+    expect(fixture.readRun().environment).not.toHaveProperty("CLAUDE_CODE_ENABLE_TODO_TOOLS");
+  });
+
   it("returns a tool call for Rakazo to run", async () => {
     await using fixture = await startFixture();
     await fixture.answerAs("claude-opus-5-5", {
@@ -466,6 +509,39 @@ describe("completions", () => {
       ],
       usage: { prompt_tokens: 15, completion_tokens: 3, total_tokens: 18 },
     });
+  });
+
+  it("returns an offered tool the model called by its own name, not its text about the refusal", async () => {
+    await using fixture = await startFixture();
+    const name = "workspace_read_file";
+    const callArguments = '{"path":"README.md"}';
+    for (const input of [{ path: "README.md" }, { name, arguments_json: callArguments }]) {
+      await fixture.setReply({ stdout: refusedCallOutput(name, input) });
+      const response = await fixture.complete({ tools: [functionTool(name)] });
+      expect(await response.json()).toMatchObject({
+        choices: [
+          {
+            finish_reason: "tool_calls",
+            message: {
+              content: "Reading it.",
+              tool_calls: [{ function: { name, arguments: callArguments } }],
+            },
+          },
+        ],
+      });
+    }
+    expect(fixture.readRun().argv).toContain("--verbose");
+  });
+
+  it("fails the turn when Claude Code refused a tool that was not offered", async () => {
+    await using fixture = await startFixture();
+    await fixture.setReply({ stdout: refusedCallOutput("Read", { file_path: "README.md" }) });
+    for (const tools of [[functionTool("run_check")], []]) {
+      expect(await errorOf(await fixture.complete({ tools }))).toMatchObject({
+        status: 502,
+        code: "provider_invalid_reply",
+      });
+    }
   });
 
   it("streams the role, text, tool call, finish, usage and end", async () => {

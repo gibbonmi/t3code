@@ -1,4 +1,6 @@
 import type { AskRequest, rakazoClient, TaskModelPick } from "@t3tools/client-runtime/rakazo";
+import { noReply, type Reply } from "@t3tools/client-runtime/rakazo-reply";
+import { createStore, type StoreApi } from "zustand";
 
 /** The unsent words for one project, with the bot they are for. */
 export type SavedAsk = {
@@ -16,6 +18,8 @@ export type RakazoVisit = {
   readonly owner: string;
   readonly rakazo: NonNullable<ReturnType<typeof rakazoClient>>;
   readonly asks: Map<string, SavedAsk>;
+  /** By workspace and task. A result lands here even when its task is no longer on screen. */
+  readonly replies: StoreApi<Readonly<Record<string, Reply>>>;
   /** The project this account last had open, for when it comes back to the page. */
   project?: { spaceId: string; projectId: string };
 };
@@ -29,8 +33,25 @@ export function openVisit(
   makeClient: () => RakazoVisit["rakazo"],
 ): RakazoVisit {
   if (kept?.owner !== owner || kept.origin !== origin)
-    kept = { origin, owner, rakazo: makeClient(), asks: new Map() };
+    kept = {
+      origin,
+      owner,
+      rakazo: makeClient(),
+      asks: new Map(),
+      replies: createStore(() => ({})),
+    };
   return kept;
+}
+
+export function changeReply(
+  { replies }: RakazoVisit,
+  replyKey: string,
+  step: (reply: Reply) => Reply,
+) {
+  const before = replies.getState()[replyKey] ?? noReply;
+  const after = step(before);
+  if (after !== before) replies.setState({ [replyKey]: after });
+  return { before, after };
 }
 
 export function forgetVisit() {

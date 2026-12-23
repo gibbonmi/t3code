@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import type { Detail, TaskRun } from "./rakazo.ts";
+import type { Detail } from "./rakazo.ts";
+import type { TaskRun } from "./rakazoChat.ts";
 import { stillOffered, taskActions, withdrawal } from "./rakazoTaskActions.ts";
 
 const candidate = {

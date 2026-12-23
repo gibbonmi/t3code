@@ -16,7 +16,6 @@ import {
   showList,
   t3CodeModels,
   taskGroup,
-  taskReply,
   watchProject,
   withdrawTask,
   workspaceBots,
@@ -24,6 +23,7 @@ import {
   type PlanApproval,
   type RakazoState,
 } from "./rakazo.ts";
+import { formValues, joinChat, withOlderPage } from "./rakazoChat.ts";
 
 /** What a task detail carries besides the row, for a task nothing is blocking. */
 const detailFields = {
@@ -1034,38 +1034,6 @@ it("switches a task's next model with one write, and never one Rakazo dropped or
   await expect(change(opus)).rejects.toThrow();
 });
 
-it("shows a bot's reply on its own task only", () => {
-  const expected = { spaceId: "home", threadId: "thread", botId: "chief" };
-  const steps = { kind: "steps", steps: [{ label: "Read skill", count: 1, outcomes: {} }] };
-  const answer = {
-    seq: 2,
-    role: "bot",
-    blocks: [steps, { kind: "text", text: "The clock drifts in <b>src/time.mjs</b>." }],
-  };
-  const thread = {
-    ...expected,
-    messages: [answer, { seq: 1, role: "user", blocks: [{ kind: "text", text: "Why?" }] }],
-    activeRuns: [],
-  };
-  expect(taskReply(expected, thread)).toEqual({
-    text: "The clock drifts in <b>src/time.mjs</b>.",
-    state: null,
-  });
-  expect(taskReply(expected, { ...thread, activeRuns: [{ status: "running" }] })?.state).toBe(
-    "working",
-  );
-  expect(taskReply(expected, { ...thread, activeRuns: [{ status: "waiting_input" }] })?.state).toBe(
-    "asking",
-  );
-  expect(taskReply(expected, { ...thread, messages: thread.messages.slice(1) })).toEqual({
-    text: null,
-    state: null,
-  });
-  for (const other of [{ spaceId: "work" }, { threadId: "other" }, { botId: "atlas" }])
-    expect(taskReply(expected, { ...thread, ...other })).toBeNull();
-  expect(taskReply(expected, { ...thread, messages: "not a chat" })).toBeNull();
-});
-
 it("reads only a selected task's own chat, keeps what it can when a read fails, and shows an answer Rakazo reports in any selection", async () => {
   const project = {
     id: "project",
@@ -1081,7 +1049,11 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     spaceId: "home",
     threadId: "thread",
     botId: "chief",
-    messages: [{ seq: 0, role: "bot", blocks: [{ kind: "text", text: "It drifts." }] }],
+    messages: [
+      { id: "reply", seq: 0, role: "bot", blocks: [{ kind: "text", text: "It drifts." }] },
+    ],
+    olderCursor: null,
+    run: null,
     activeRuns: [],
   };
   type Fields = { phase?: string; hasAnswer?: boolean };
@@ -1148,20 +1120,29 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   await expect(answered.data).resolves.toMatchObject({
     task: { id: "task" },
     evidence: { kind: "empty" },
-    reply: { text: "It drifts.", state: null },
+    chat: { threadId: "thread", messages: [{ id: "reply" }] },
   });
   expect(answered.chatReads).toEqual([{ spaceId: "home", input: { devTaskId: "task" } }]);
   const failed = read(() => new Response(null, { status: 500 }));
   await expect(failed.data).resolves.toMatchObject({
     task: { id: "task" },
     evidence: { kind: "empty" },
-    reply: null,
+    chat: null,
   });
+  for (const other of [{ spaceId: "work" }, { threadId: "other" }, { botId: "atlas" }])
+    await expect(
+      read(() => Response.json({ json: { ...chat, ...other } })).data,
+    ).resolves.toMatchObject({ task: { id: "task" }, chat: null });
 
-  const later = { seq: 1, role: "user", blocks: [{ kind: "text", text: "And the fix?" }] };
+  const later = {
+    id: "later",
+    seq: 1,
+    role: "user",
+    blocks: [{ kind: "text", text: "And the fix?" }],
+  };
   const unanswered = { ...chat, messages: [...chat.messages, later] };
-  const running = { ...chat, activeRuns: [{ status: "running" }] };
-  const waiting = { ...chat, activeRuns: [{ status: "waiting_input" }] };
+  const running = { ...chat, activeRuns: [{ id: "run", status: "running" }] };
+  const waiting = { ...chat, activeRuns: [{ id: "run", status: "waiting_input" }] };
   const known = { hasAnswer: true };
   const none = { hasAnswer: false };
   const answerChat = () => Response.json({ json: chat });
@@ -1174,7 +1155,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     requestedId: "task",
     task: undefined,
     evidence: null,
-    reply: null,
+    chat: null,
   });
   await expect(failing(failure("UNAUTHORIZED", 401))).rejects.toMatchObject({ status: 401 });
   await expect(failing(failure("FORBIDDEN", 403))).rejects.toMatchObject({ status: 403 });
@@ -1242,7 +1223,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   await reread.promise;
   expect(shown).toEqual({
     kind: "ready",
-    data: { ...earlier, task: undefined, evidence: null, reply: null },
+    data: { ...earlier, task: undefined, evidence: null, chat: null },
   });
   restored.resolve();
   await settled.promise;
@@ -1257,7 +1238,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     data: {
       tasks: [{ status: "working" }],
       task: { status: "answered" },
-      reply: { text: "It drifts." },
+      chat: { messages: [{ id: "reply" }] },
       outdated: true,
     },
   });
@@ -1548,4 +1529,39 @@ it("creates one task per request, approves and accepts in its workspace, and rep
       "Try later",
     );
   }
+});
+
+it("sends a time it can't read as typed, so Rakazo names the field it refuses", () => {
+  const at = { name: "at", label: "At", type: "text", format: "date-time" } as const;
+  const fields = [{ ...at, required: true, maxLength: 100 }];
+  expect(formValues(fields, { at: "2026-13-01T09:30" })).toEqual({ at: "2026-13-01T09:30" });
+});
+
+it("keeps a page of messages for the newest read and each older page asked for, and loses none", () => {
+  const messages = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, index) => ({
+      id: `message-${from + index}`,
+      seq: from + index,
+      role: "bot",
+      blocks: [],
+    }));
+  const latest = (to: number) => ({
+    threadId: "thread",
+    messages: messages(to - 99, to),
+    olderCursor: to - 99,
+    run: null,
+  });
+  const span = (chat: { messages: ReadonlyArray<{ seq: number }>; olderCursor: number | null }) => [
+    chat.messages[0]?.seq,
+    chat.messages.at(-1)?.seq,
+    chat.messages.length,
+    chat.olderCursor,
+  ];
+  const moved = joinChat(latest(300), latest(310), 1);
+  expect(span(moved)).toEqual([211, 310, 100, 211]);
+  // An older page is asked for, and a message arrives before it does.
+  const asked = joinChat(moved, latest(311), 2);
+  const older = withOlderPage(asked, 211, { messages: messages(111, 210), olderCursor: 111 });
+  expect(span(older)).toEqual([111, 311, 201, 111]);
+  expect(span(joinChat(older, latest(320), 2))).toEqual([121, 320, 200, 121]);
 });
