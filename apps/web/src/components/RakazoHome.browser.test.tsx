@@ -260,6 +260,7 @@ function serveRakazo({
   const controls = {
     hold: null as Promise<void> | null,
     holdReads: null as Promise<void> | null,
+    holdLists: null as Promise<void> | null,
     lose: false,
     refuse: null as string | null,
     land: () => {},
@@ -382,6 +383,7 @@ function serveRakazo({
       case "/rpc/models/credentials":
         return Response.json({ json: connections });
       case "/rpc/devWorkspace/tasks/list":
+        await controls.holdLists;
         return Response.json({
           json: [...savedTasks, ...(task ? [task] : [])]
             .filter((served) => served.projectId === sent.projectId)
@@ -744,10 +746,22 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   rakazo.moveTask({ phase: "plan_ready", planVersion: 2 });
   await refresh.click();
   rakazo.approvals.lose = false;
-  await screen.getByRole("button", { name: "Approve plan v2" }).click();
+  const approveRevised = screen.getByRole("button", { name: "Approve plan v2" });
+  await expect.element(approveRevised).toBeVisible();
+  const reread = Promise.withResolvers<void>();
+  rakazo.controls.holdLists = reread.promise;
+  await approveRevised.click();
+  await expect.element(screen.getByRole("button", { name: /Approv/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("heading", { name: "Plan v2" })).toBeVisible();
+  reread.resolve();
   await expect.element(screen.getByText("Remote CI unavailable")).toBeVisible();
   await expect.element(screen.getByText("1 passed")).toBeVisible();
+  const acceptReread = Promise.withResolvers<void>();
+  rakazo.controls.holdLists = acceptReread.promise;
   await screen.getByRole("button", { name: "Accept on new branch" }).click();
+  await expect.element(screen.getByRole("button", { name: /^Accept/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("1 passed")).toBeVisible();
+  acceptReread.resolve();
   await expect.element(screen.getByText("rakazo/fix-clock")).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Accept on new branch" }))
@@ -1497,14 +1511,19 @@ it("stops the run on screen once, never repeats a lost stop, and says what comes
   const answer = Promise.withResolvers<void>();
   rakazo.controls.hold = answer.promise;
   rakazo.controls.land = () => Object.assign(task, { phase: "stopped" });
+  const composer = screen.getByRole("textbox", { name: "Message Chief" });
+  await composer.fill("Keep the seconds.");
   await button("Stop run").click();
   await expect.element(button(/Stopping/)).toHaveAttribute("aria-disabled", "true");
   await button(/Stopping/).click({ force: true });
+  await expect.element(button("Send")).toHaveAttribute("aria-disabled", "true");
+  await composer.click();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
   answer.resolve();
   await expect
     .element(screen.getByText(/Chief has stopped\. Its work so far is kept/))
     .toBeVisible();
-  await expect.element(screen.getByRole("textbox", { name: "Message Chief" })).toBeVisible();
+  await expect.element(button("Send")).not.toHaveAttribute("aria-disabled");
   await expect.element(button(/Stop run|Stopping/)).not.toBeInTheDocument();
   expect(rakazo.writes).toEqual([
     { path: "/rpc/threads/stop", spaceId: "home", input: { devTaskId: "task" } },
@@ -1522,8 +1541,7 @@ it("retries a failed run, and says why when Rakazo won't", async () => {
   };
   await using page = await openTask({ phase: "failed", run });
   const { rakazo, screen, task, button } = page;
-  // The conversation shows the same error again.
-  await expect.element(screen.getByText(run.error).first()).toBeVisible();
+  await expect.element(screen.getByText(run.error)).toBeVisible();
   rakazo.controls.refuse = "This reply can no longer be retried.";
   await button("Retry run").click();
   await expect.element(screen.getByText(rakazo.controls.refuse)).toBeVisible();
@@ -1662,6 +1680,34 @@ it("runs and reruns the checks of the change on screen, and never shows a result
   expect(screen.getByText(rakazo.controls.refuse).query()).toBeNull();
   const keys = rakazo.writes.map(({ input }) => input.operationKey);
   expect(new Set(keys).size).toBe(4);
+
+  rakazo.writes.length = 0;
+  rakazo.controls.refuse = null;
+  const check = Promise.withResolvers<void>();
+  rakazo.controls.hold = check.promise;
+  await screen.getByRole("textbox", { name: "Message Chief" }).fill("Round the hours too.");
+  await button("Run checks").click();
+  await expect.element(button("Send")).toHaveAttribute("aria-disabled", "true");
+  await button("Send").click({ force: true });
+  check.resolve();
+  await expect.element(button("Send")).not.toHaveAttribute("aria-disabled");
+  await expect.element(button("Run checks")).not.toHaveAttribute("aria-disabled");
+  const reply = Promise.withResolvers<void>();
+  const reread = Promise.withResolvers<void>();
+  rakazo.chat.hold = reply.promise;
+  rakazo.controls.holdReads = reread.promise;
+  await button("Send").click();
+  await expect.element(button("Run checks")).toHaveAttribute("aria-disabled", "true");
+  await expect.element(button("Accept on new branch")).not.toHaveAttribute("aria-disabled");
+  reply.resolve();
+  await expect.element(button(/Sending/)).not.toBeInTheDocument();
+  await button("Run checks").click({ force: true });
+  reread.resolve();
+  await expect.element(button("Run checks")).not.toHaveAttribute("aria-disabled");
+  expect(rakazo.writes.map(({ path }) => path)).toEqual([
+    "/rpc/devWorkspace/checks/run",
+    "/rpc/threads/send",
+  ]);
 });
 
 it("undoes an acceptance only once confirmed, and says why when Rakazo leaves the branch", async () => {

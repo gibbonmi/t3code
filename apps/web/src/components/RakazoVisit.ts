@@ -43,6 +43,10 @@ export function openVisit(
   return kept;
 }
 
+export function replyKeyOf(workspaceId: string, taskId: string) {
+  return workspaceId + "\n" + taskId;
+}
+
 export function changeReply(
   { replies }: RakazoVisit,
   replyKey: string,
