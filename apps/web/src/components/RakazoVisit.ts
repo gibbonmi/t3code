@@ -25,6 +25,8 @@ export type RakazoVisit = {
   readonly asks: Map<string, SavedAsk>;
   /** What this account last opened, as ids only, so Rakazo decides again what they show. */
   place?: RakazoSelection;
+  /** The person's own words, for nobody else. Nothing may save, send or log them. */
+  note?: string;
 };
 
 let kept: RakazoVisit | null = null;
@@ -46,4 +48,8 @@ export function keepPlace(visit: RakazoVisit | null, place: RakazoSelection) {
 
 export function forgetVisit() {
   kept = null;
+}
+
+export function writeNote(visit: RakazoVisit, note: string) {
+  visit.note = note;
 }

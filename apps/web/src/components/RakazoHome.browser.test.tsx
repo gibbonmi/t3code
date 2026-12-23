@@ -1375,6 +1375,37 @@ it("keeps nothing once the session ends, even for the account that ended it", as
   expect(opened?.spaceId).toBe(null);
 });
 
+it("keeps undo in the private note out of the draft, and never brings a cleared word back", async () => {
+  serveRakazo({ projectIn: ["home"], connections: [t3CodeConnection] });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  const note = page.getByRole("textbox", { name: "Private note" });
+  const undo = () => userEvent.keyboard("{Control>}z{/Control}");
+  await userEvent.type(prompt, "Fix the clock");
+  await screen.getByRole("button", { name: "Note", exact: true }).click();
+  await expect.element(note).toHaveFocus();
+  await userEvent.keyboard("wombat");
+  await undo();
+  await expect.element(note).toHaveValue("");
+  await undo();
+  await undo();
+  await userEvent.keyboard("kettle");
+  await expect.element(note).toHaveValue("kettle");
+  await expect.element(prompt).toHaveValue("Fix the clock");
+
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect.element(note).toHaveValue("");
+  await undo();
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}j");
+  await expect.element(note).toHaveValue("j");
+  await expect.element(prompt).toHaveValue("Fix the clock");
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(prompt).toHaveFocus();
+  await undo();
+  await expect.element(prompt).not.toHaveValue("Fix the clock");
+});
+
 it("keeps a draft and its unanswered ask on the picked bot, and offers no other in its place", async () => {
   const rakazo = serveRakazo({
     projectIn: ["home"],
