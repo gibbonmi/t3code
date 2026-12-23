@@ -5,6 +5,7 @@
   "exports": {
     "./rakazo": "./src/rakazo.ts",
     "./rakazo-chat": "./src/rakazoChat.ts",
+    "./rakazo-reply": "./src/rakazoReply.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./list-format": "./src/listFormat.ts",

@@ -14,12 +14,24 @@ import {
   type TaskChat,
   withOlderPage,
 } from "@t3tools/client-runtime/rakazo-chat";
+import {
+  dropAnswer,
+  hasCard,
+  noReply,
+  type Reply,
+  sendStatus,
+  settleAnswer,
+  settleSend,
+  startAnswer,
+  startSend,
+} from "@t3tools/client-runtime/rakazo-reply";
 import { T, useGT } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { type RefObject, useId, useRef, useState } from "react";
+import { useStore } from "zustand";
 import { randomUUID } from "../lib/utils";
-import { type AnswerStatus, RakazoQuestion } from "./RakazoQuestion";
-import type { RakazoVisit, SavedReply } from "./RakazoVisit";
+import { RakazoQuestion, RefusalWords } from "./RakazoQuestion";
+import { changeReply, type RakazoVisit } from "./RakazoVisit";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
@@ -51,6 +63,171 @@ function AskedBefore({ question }: { question: Question }) {
   );
 }
 
+type OpenTask = { id: string; phase: string; bot: { name: string } };
+
+function Composer({
+  visit,
+  replyKey,
+  workspaceId,
+  project,
+  task,
+  chat,
+  field,
+  onChanged,
+}: {
+  visit: RakazoVisit;
+  replyKey: string;
+  workspaceId: string;
+  project: { name: string };
+  task: OpenTask;
+  chat: TaskChat | null;
+  field: RefObject<HTMLTextAreaElement | null>;
+  onChanged: () => void;
+}) {
+  const gt = useGT();
+  const reply = useStore(visit.replies, (replies) => replies[replyKey] ?? noReply);
+  const botName = task.bot.name;
+  const text = reply.text.trim();
+  const status = sendStatus(reply);
+  const sending = status?.kind === "sending";
+  const refusal = messageRefusal(task.phase, chat, text);
+
+  async function send() {
+    if (!chat || refusal) return;
+    const { before, after } = changeReply(visit, replyKey, (now) =>
+      startSend(now, `t3:${randomUUID()}`),
+    );
+    if (after === before || !after.send) return;
+    const { clientNonce } = after.send;
+    const outcome = await sendMessage(
+      visit.rakazo,
+      { spaceId: workspaceId, taskId: task.id, threadId: chat.threadId },
+      after.send.text,
+      clientNonce,
+    ).catch(() => ({ kind: "failed" }) as const);
+    changeReply(visit, replyKey, (now) => settleSend(now, clientNonce, outcome));
+    if (outcome.kind !== "failed") onChanged();
+  }
+
+  return (
+    <form
+      aria-label={gt`Message ${{ bot: botName }}`}
+      aria-busy={sending}
+      className="grid grid-cols-1 gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+    >
+      <Textarea
+        ref={field}
+        aria-label={gt`Message ${{ bot: botName }}`}
+        placeholder={gt`Ask ${{ bot: botName }} for changes, or reply`}
+        rows={2}
+        value={reply.text}
+        readOnly={sending || refusal === "archived"}
+        onChange={(event) => {
+          const typed = event.target.value;
+          changeReply(visit, replyKey, (now) => ({ ...now, text: typed }));
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            void send();
+          }
+        }}
+      />
+      {status && status.kind !== "sending" && (
+        <p role="alert" className="flex items-start gap-1.5 text-destructive-foreground">
+          <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+          {status.kind === "failed" ? (
+            <T>Rakazo didn't answer. A retry won't send it twice.</T>
+          ) : (
+            <RefusalWords refusal={status} project={project} />
+          )}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {refusal && (
+          <p className="min-w-0 text-muted-foreground text-xs">
+            {refusal === "archived" ? (
+              <T>This task is archived, so it takes no messages.</T>
+            ) : refusal === "unread" ? (
+              <T>Messages can be sent once the conversation is read.</T>
+            ) : (
+              <T>This message is too long for Rakazo.</T>
+            )}
+          </p>
+        )}
+        <Button
+          type="submit"
+          size="sm"
+          className="ms-auto"
+          aria-disabled={!text || refusal !== null || sending || undefined}
+        >
+          {sending ? (
+            <>
+              <Spinner />
+              <T>Sending…</T>
+            </>
+          ) : status?.kind === "failed" ? (
+            <T>Try again</T>
+          ) : (
+            <T>Send</T>
+          )}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function speakerOf(item: ChatItem | undefined) {
+  if (!item) return null;
+  return item.kind === "said" ? item.by : "bot";
+}
+
+/** The question of an item that shows as a card instead of in the log. */
+function cardOf(item: ChatItem, answers: Reply["answers"]) {
+  return item.kind === "question" && hasCard(item.question.state, answers[item.question.messageId])
+    ? item.question
+    : null;
+}
+
+function Messages({
+  items,
+  answers,
+  botName,
+}: {
+  items: ReadonlyArray<ChatItem>;
+  answers: Reply["answers"];
+  botName: string;
+}) {
+  const gt = useGT();
+  const names = { you: gt`You`, bot: botName, system: "Rakazo" };
+  const past = items.filter((item) => !cardOf(item, answers));
+  return past.map((item, index) => {
+    const by = speakerOf(item);
+    const name = by && by !== speakerOf(past[index - 1]) ? names[by] : null;
+    return (
+      <div key={item.key} className="grid grid-cols-1 gap-1">
+        {item.kind === "said" ? (
+          <Said name={name} text={item.text} />
+        ) : (
+          <>
+            {name && <p className="font-medium text-muted-foreground text-xs">{name}</p>}
+            <AskedBefore question={item.question} />
+          </>
+        )}
+      </div>
+    );
+  });
+}
+
+/** Kept with the chat, so typing doesn't work through every message again. */
+function withItems(shown: TaskChat | null) {
+  return { shown, items: shown ? chatItems(shown) : [] };
+}
+
 export function RakazoChat({
   visit,
   workspaceId,
@@ -63,7 +240,7 @@ export function RakazoChat({
   visit: RakazoVisit;
   workspaceId: string;
   project: { name: string };
-  task: { id: string; phase: string; bot: { name: string } };
+  task: OpenTask;
   /** The newest read of this task's chat, or null when it failed or was not this chat. */
   chat: TaskChat | null;
   taskUrl: string;
@@ -72,126 +249,65 @@ export function RakazoChat({
   const gt = useGT();
   const botName = task.bot.name;
   const replyKey = workspaceId + "\n" + task.id;
-  const [saved, setSaved] = useState<SavedReply>(() => visit.replies.get(replyKey) ?? {});
-  function save(change: SavedReply) {
-    const next = { ...visit.replies.get(replyKey), ...change };
-    visit.replies.set(replyKey, next);
-    setSaved(next);
-  }
-  const [held, setHeld] = useState({ read: chat, shown: chat });
-  if (chat && chat !== held.read) setHeld({ read: chat, shown: joinChat(held.shown, chat) });
-  const { shown } = held;
+  const forms = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).forms);
+  const answers = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).answers);
+  const [held, setHeld] = useState(() => ({ read: chat, pages: 1, ...withItems(chat) }));
+  if (chat && chat !== held.read)
+    setHeld({ ...held, read: chat, ...withItems(joinChat(held.shown, chat, held.pages)) });
+  const { shown, items } = held;
   const [older, setOlder] = useState<"idle" | "reading" | "failed">("idle");
-  const [sending, setSending] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
-  const [answered, setAnswered] = useState<{
-    messageId: string;
-    status: AnswerStatus | { kind: "sent" };
-  } | null>(null);
   const log = useRef<HTMLDivElement>(null);
-  const questions = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
-
-  const draft = saved.text ?? "";
-  const text = draft.trim();
-  const { unsettled } = saved;
-  const repeated = unsettled?.text === text ? unsettled : null;
-  const unanswered = repeated !== null && !repeated.answered && !sending;
-  const refusal = messageRefusal(task.phase, chat, text);
-
-  function refusalWords(outcome: { kind: "refused" } | { kind: "rejected"; message: string }) {
-    return outcome.kind === "rejected"
-      ? outcome.message
-      : gt`Rakazo denied access to ${{ repository: project.name }}`;
-  }
+  const unreadId = useId();
 
   async function showOlder(target: TaskChat, before: number) {
-    if (older === "reading") return;
+    if (!chat || older === "reading") return;
+    const focused = document.activeElement;
     setOlder("reading");
+    // Counted before it arrives, so a message that comes in first leaves no gap in front of it.
+    setHeld((current) => ({ ...current, pages: current.pages + 1 }));
     const page = await readOlderMessages(
       visit.rakazo,
       { spaceId: workspaceId, taskId: task.id, threadId: target.threadId },
       before,
     ).catch(() => null);
     setOlder(page ? "idle" : "failed");
-    if (!page) return;
     setHeld((current) =>
-      current.shown ? { ...current, shown: withOlderPage(current.shown, before, page) } : current,
+      page
+        ? {
+            ...current,
+            ...withItems(current.shown && withOlderPage(current.shown, before, page)),
+          }
+        : { ...current, pages: current.pages - 1 },
     );
     // The button leaves with the last page, and its focus would leave with it.
-    if (page.olderCursor === null) log.current?.focus({ preventScroll: true });
+    if (page?.olderCursor === null && document.activeElement === focused)
+      log.current?.focus({ preventScroll: true });
   }
 
-  // Leaving the task does not cancel a message that was sent. Its outcome lands in the visit.
-  async function send() {
-    if (!chat || !text || refusal || sending) return;
-    const clientNonce = repeated?.clientNonce ?? `t3:${randomUUID()}`;
-    save({ unsettled: { text, clientNonce, answered: false } });
-    setSending(true);
-    setRefused(null);
-    const outcome = await sendMessage(
-      visit.rakazo,
-      { spaceId: workspaceId, taskId: task.id, threadId: chat.threadId },
-      text,
-      clientNonce,
-    ).catch(() => ({ kind: "failed" }) as const);
-    setSending(false);
-    if (outcome.kind === "failed") return;
-    if (outcome.kind === "sent") {
-      const typed = visit.replies.get(replyKey)?.text ?? "";
-      save({ unsettled: undefined, ...(typed.trim() === text ? { text: "" } : {}) });
-    } else {
-      save({ unsettled: { text, clientNonce, answered: true } });
-      setRefused(refusalWords(outcome));
-    }
-    onChanged();
-  }
-
-  async function answer(question: Question, next: Answer) {
-    if (!shown || answered?.status.kind === "sending") return;
+  async function answer(question: Question, next: Answer, card: HTMLElement | null) {
+    if (!chat) return;
     const { messageId } = question;
-    setAnswered({ messageId, status: { kind: "sending" } });
+    const { before, after } = changeReply(visit, replyKey, (now) => startAnswer(now, messageId));
+    if (after === before) return;
     const outcome = await answerQuestion(
       visit.rakazo,
-      { spaceId: workspaceId, taskId: task.id, threadId: shown.threadId },
+      { spaceId: workspaceId, taskId: task.id, threadId: chat.threadId },
       question,
       next,
     ).catch(() => ({ kind: "failed" }) as const);
-    if (outcome.kind === "sent" && questions.current?.contains(document.activeElement))
-      composer.current?.focus({ preventScroll: true });
-    setAnswered({
-      messageId,
-      status:
-        outcome.kind === "sent" || outcome.kind === "failed"
-          ? outcome
-          : { kind: "rejected", message: refusalWords(outcome) },
-    });
+    if (outcome.kind === "sent") leaveCard(card);
+    changeReply(visit, replyKey, (now) => settleAnswer(now, messageId, outcome));
     onChanged();
   }
 
-  function answerStatus({ messageId }: Question) {
-    return answered?.messageId === messageId ? answered.status : null;
+  /** The card is about to go, and its focus would go with it. */
+  function leaveCard(card: HTMLElement | null) {
+    if (card?.contains(document.activeElement)) composer.current?.focus({ preventScroll: true });
   }
-  /** A refused answer keeps its card, so what was typed stays even once the question has closed. */
-  function hasCard(question: Question) {
-    const status = answerStatus(question)?.kind;
-    if (question.state === "open") return status !== "sent";
-    return (
-      status === "sending" ||
-      status === "rejected" ||
-      (status === "failed" && question.state === "closed")
-    );
-  }
-  const items = shown ? chatItems(shown) : [];
-  const cards = items.flatMap((item) =>
-    item.kind === "question" && hasCard(item.question) ? [item.question] : [],
-  );
-  const past = items.filter((item) => item.kind === "said" || !hasCard(item.question));
-  const names = { you: gt`You`, bot: botName, system: "Rakazo" };
-  function speakerOf(item: ChatItem | undefined) {
-    if (!item) return null;
-    return item.kind === "said" ? item.by : "bot";
-  }
+
+  const cards = items.flatMap((item) => cardOf(item, answers) ?? []);
+  const messages = <Messages items={items} answers={answers} botName={botName} />;
   const error = shown && chatError(shown);
   const olderCursor = shown?.olderCursor ?? null;
 
@@ -204,7 +320,7 @@ export function RakazoChat({
         <T>Conversation</T>
       </h3>
       {!chat && (
-        <p role="status" className="flex items-start gap-1.5 text-warning-foreground">
+        <p id={unreadId} role="status" className="flex items-start gap-1.5 text-warning-foreground">
           <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
           <T>This conversation couldn't be read. Refresh to try again.</T>
         </p>
@@ -225,7 +341,8 @@ export function RakazoChat({
                 <Button
                   variant="ghost"
                   size="sm"
-                  aria-disabled={older === "reading" || undefined}
+                  aria-disabled={!chat || older === "reading" || undefined}
+                  aria-describedby={chat ? undefined : unreadId}
                   onClick={() => void showOlder(shown, olderCursor)}
                 >
                   {older === "reading" && <Spinner />}
@@ -243,22 +360,7 @@ export function RakazoChat({
                 <T>No messages yet</T>
               </p>
             )}
-            {past.map((item, index) => {
-              const by = speakerOf(item);
-              const name = by && by !== speakerOf(past[index - 1]) ? names[by] : null;
-              return (
-                <div key={item.key} className="grid grid-cols-1 gap-1">
-                  {item.kind === "said" ? (
-                    <Said name={name} text={item.text} />
-                  ) : (
-                    <>
-                      {name && <p className="font-medium text-muted-foreground text-xs">{name}</p>}
-                      <AskedBefore question={item.question} />
-                    </>
-                  )}
-                </div>
-              );
-            })}
+            {messages}
           </div>
         </div>
       )}
@@ -268,91 +370,42 @@ export function RakazoChat({
           <p className="max-h-40 min-w-0 overflow-auto whitespace-pre-wrap">{error}</p>
         </div>
       )}
-      {cards.length > 0 && (
-        <div ref={questions} className="grid grid-cols-1 gap-3">
-          {cards.map((question) => {
-            const status = answerStatus(question);
-            return (
-              <RakazoQuestion
-                key={question.messageId}
-                question={question}
-                botName={botName}
-                taskUrl={taskUrl}
-                draft={saved.answers?.[question.messageId]}
-                status={status?.kind === "sent" ? null : status}
-                onDraft={(next) =>
-                  save({ answers: { ...saved.answers, [question.messageId]: next } })
-                }
-                onAnswer={(next) => void answer(question, next)}
-              />
-            );
-          })}
-        </div>
-      )}
-      <form
-        aria-label={gt`Message ${{ bot: botName }}`}
-        aria-busy={sending}
-        className="grid grid-cols-1 gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
-        }}
-      >
-        <Textarea
-          ref={composer}
-          aria-label={gt`Message ${{ bot: botName }}`}
-          placeholder={gt`Ask ${{ bot: botName }} for changes, or reply`}
-          rows={2}
-          value={draft}
-          readOnly={sending || refusal === "archived"}
-          onChange={(event) => {
-            save({ text: event.target.value });
-            setRefused(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              void send();
+      {cards.map((question) => {
+        const { messageId } = question;
+        return (
+          <RakazoQuestion
+            key={messageId}
+            question={question}
+            botName={botName}
+            project={project}
+            taskUrl={taskUrl}
+            current={chat !== null}
+            draft={forms[messageId]}
+            answer={answers[messageId]}
+            onDraft={(draft) =>
+              changeReply(visit, replyKey, (now) => ({
+                ...now,
+                forms: { ...now.forms, [messageId]: draft },
+              }))
             }
-          }}
-        />
-        {(refused ?? unanswered) && (
-          <p role="alert" className="flex items-start gap-1.5 text-destructive-foreground">
-            <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-            {refused ?? <T>Rakazo didn't answer. A retry won't send it twice.</T>}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          {refusal && (
-            <p className="min-w-0 text-muted-foreground text-xs">
-              {refusal === "archived" ? (
-                <T>This task is archived, so it takes no messages.</T>
-              ) : refusal === "unread" ? (
-                <T>Messages can be sent once the conversation is read.</T>
-              ) : (
-                <T>This message is too long for Rakazo.</T>
-              )}
-            </p>
-          )}
-          <Button
-            type="submit"
-            size="sm"
-            className="ms-auto"
-            aria-disabled={!text || refusal !== null || sending || undefined}
-          >
-            {sending ? (
-              <>
-                <Spinner />
-                <T>Sending…</T>
-              </>
-            ) : unanswered ? (
-              <T>Try again</T>
-            ) : (
-              <T>Send</T>
-            )}
-          </Button>
-        </div>
-      </form>
+            onAnswer={(next, card) => void answer(question, next, card)}
+            onDismiss={(card) => {
+              leaveCard(card);
+              changeReply(visit, replyKey, (now) => dropAnswer(now, messageId));
+            }}
+          />
+        );
+      })}
+      <Composer
+        visit={visit}
+        replyKey={replyKey}
+        workspaceId={workspaceId}
+        project={project}
+        task={task}
+        chat={chat}
+        field={composer}
+        onChanged={onChanged}
+      />
     </section>
   );
 }

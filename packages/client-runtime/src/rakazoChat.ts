@@ -114,7 +114,14 @@ export function taskChat(expected: ChatOwner, read: unknown): TaskChat | null {
   return { ...read, messages: bySeq(read.messages) };
 }
 
-export function joinChat(held: TaskChat | null, latest: TaskChat): TaskChat {
+/** The most messages Rakazo sends in one read of a chat. */
+const PAGE_SIZE = 100;
+
+/**
+ * The newest read, with the older messages already held in front of it. Holds no more than `pages`
+ * pages: the newest and each older one asked for. What drops off can be asked for again.
+ */
+export function joinChat(held: TaskChat | null, latest: TaskChat, pages: number): TaskChat {
   const oldest = latest.messages[0];
   const newestHeld = held?.messages.at(-1);
   if (
@@ -126,12 +133,15 @@ export function joinChat(held: TaskChat | null, latest: TaskChat): TaskChat {
     newestHeld.seq < oldest.seq
   )
     return latest;
-  const kept = held.messages.filter((message) => message.seq < oldest.seq);
-  if (!kept.length) return latest;
+  const before = held.messages.filter((message) => message.seq < oldest.seq);
+  const room = Math.max(0, pages * PAGE_SIZE - latest.messages.length);
+  const kept = before.slice(Math.max(0, before.length - room));
+  const [first] = kept;
+  if (!first) return latest;
   return {
     ...latest,
     messages: [...kept, ...latest.messages],
-    olderCursor: held.olderCursor,
+    olderCursor: kept.length < before.length ? first.seq : held.olderCursor,
   };
 }
 
@@ -300,11 +310,13 @@ export function formValues(fields: ReadonlyArray<QuestionField>, draft: FormDraf
       const value = draft[field.name];
       if (value === undefined || value === "") return [];
       if (field.type === "number") return [[field.name, Number(value)]];
-      if (field.type === "text" && field.format === "date-time")
-        return [
-          // DateTime reads a time without a zone as UTC, and the picker's time is local.
-          [field.name, DateTime.formatIso(DateTime.makeUnsafe(Date.parse(String(value))))],
-        ];
+      if (field.type === "text" && field.format === "date-time") {
+        // DateTime reads a time without a zone as UTC, and the picker's time is local.
+        const time = Date.parse(String(value));
+        // Rakazo refuses a time that can't be read and names its field.
+        if (!Number.isNaN(time))
+          return [[field.name, DateTime.formatIso(DateTime.makeUnsafe(time))]];
+      }
       return [[field.name, value]];
     }),
   );

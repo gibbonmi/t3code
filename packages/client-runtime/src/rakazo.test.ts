@@ -23,6 +23,7 @@ import {
   type PlanApproval,
   type RakazoState,
 } from "./rakazo.ts";
+import { formValues, joinChat, withOlderPage } from "./rakazoChat.ts";
 
 /** What a task detail carries besides the row, for a task nothing is blocking. */
 const detailFields = {
@@ -1526,4 +1527,39 @@ it("creates one task per request, approves and accepts in its workspace, and rep
       "Try later",
     );
   }
+});
+
+it("sends a time it can't read as typed, so Rakazo names the field it refuses", () => {
+  const at = { name: "at", label: "At", type: "text", format: "date-time" } as const;
+  const fields = [{ ...at, required: true, maxLength: 100 }];
+  expect(formValues(fields, { at: "2026-13-01T09:30" })).toEqual({ at: "2026-13-01T09:30" });
+});
+
+it("keeps a page of messages for the newest read and each older page asked for, and loses none", () => {
+  const messages = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, index) => ({
+      id: `message-${from + index}`,
+      seq: from + index,
+      role: "bot",
+      blocks: [],
+    }));
+  const latest = (to: number) => ({
+    threadId: "thread",
+    messages: messages(to - 99, to),
+    olderCursor: to - 99,
+    run: null,
+  });
+  const span = (chat: { messages: ReadonlyArray<{ seq: number }>; olderCursor: number | null }) => [
+    chat.messages[0]?.seq,
+    chat.messages.at(-1)?.seq,
+    chat.messages.length,
+    chat.olderCursor,
+  ];
+  const moved = joinChat(latest(300), latest(310), 1);
+  expect(span(moved)).toEqual([211, 310, 100, 211]);
+  // An older page is asked for, and a message arrives before it does.
+  const asked = joinChat(moved, latest(311), 2);
+  const older = withOlderPage(asked, 211, { messages: messages(111, 210), olderCursor: 111 });
+  expect(span(older)).toEqual([111, 311, 201, 111]);
+  expect(span(joinChat(older, latest(320), 2))).toEqual([121, 320, 200, 121]);
 });
