@@ -73,7 +73,7 @@ These changes were tested with synthetic replies and disposable data. They have 
 
 These belong to the maintainer. Nothing here is approved yet.
 
-1. Turn off the inherited Rakazo workflows that cannot pass on the fork, or leave them failing.
+1. Turn off the other inherited Rakazo workflows that cannot pass on the fork, or leave them failing. The mobile and desktop builds and releases went off on 23 December, because T3 is the frontend.
 2. Choose whether the next T3 sync moves the T3 integration onto T3 fork main, so that both forks have one long-lived branch.
 
 ## Delivery sequence

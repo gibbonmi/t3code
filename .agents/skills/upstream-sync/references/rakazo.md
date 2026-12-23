@@ -12,6 +12,10 @@
 
 **Gates.** `pnpm checks`, `pnpm lint`, `pnpm check`, the migration test above, and the tests covering the resolved files. CI on the PR runs the full suites.
 
+**Apps we do not ship.** T3 Code is the frontend, so the fork uses neither the mobile nor the desktop app. When you run the whole unit suite, name the folders we use: `pnpm exec vitest run apps/api apps/cli apps/web apps/worker packages`. An `--exclude` does not reach every Vitest project. Resolve conflicts in `apps/mobile` and `apps/desktop` by the usual rules and keep both in `pnpm check`, because they share code with the server. A failing test that covers only those two apps does not block the PR, so name it in the report. Keep testing `apps/web`, which T3 still opens for model connections, archiving, undo and recovery.
+
+These workflows are turned off in the fork's GitHub settings: `mobile-ios-simulator`, `desktop-macos-screenshot`, `mobile-android-screenshots`, `release-mobile`, `release-google-play`, `release-android-apk` and `release-desktop`. Turn others off there too, with the user's approval. An edit to a workflow file conflicts in later syncs.
+
 **Delivery.** Open a PR against `main` with `--repo gibbonmi/rakazo` and the body format in `AGENTS.md`. State in it that it needs a merge commit. A squash or rebase drops upstream's history, so every later sync would meet the same conflicts again. List the workflow files the release changes, because they need the user's review. Then follow the repository's `pr-watch` skill.
 
 The `PR metadata` check rejects a release sync from a personal account, because releases change `CHANGELOG.md` and the `messages.po` catalogs. Report that failure as it is and leave the check alone.
