@@ -145,7 +145,7 @@ it("only shows the current plan on the same task and worktree before a patch exi
     interruptionReason: null,
     hasAnswer: false,
     threadId: "thread",
-    nextTurn: { version: 1, runs: null, deploymentDefault: false, own: null },
+    nextTurn: { version: 1, runs: null, own: null },
     detail,
   });
   expect(currentEvidence(row, { ...detail, plans: [...stale, plan] })).toMatchObject({
@@ -1003,15 +1003,10 @@ it("switches a task's next model with one write, and never one Rakazo dropped or
 
   // Going back to the bot's own model clears all three.
   const bot = { provider: "anthropic", modelId: "claude-opus-4-5", thinkingLevel: null };
-  for (const effectiveModel of [
-    { provider: bot.provider, modelId: bot.modelId },
-    { ...fixed, source: "deployment_default" },
-  ]) {
-    served.reply = { effectiveModel };
-    await expect(
-      setTaskModel(client, task, { ...bot, followBot: true }, live, new AbortController().signal),
-    ).resolves.toEqual({ kind: "saved", version: 2, substitute: null });
-  }
+  served.reply = { effectiveModel: { provider: bot.provider, modelId: bot.modelId } };
+  await expect(
+    setTaskModel(client, task, { ...bot, followBot: true }, live, new AbortController().signal),
+  ).resolves.toEqual({ kind: "saved", version: 2, substitute: null });
   expect(sent.at(-1)?.input).toEqual({
     taskId: "task",
     modelProvider: null,

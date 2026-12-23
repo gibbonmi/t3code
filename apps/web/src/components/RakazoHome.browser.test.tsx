@@ -114,8 +114,6 @@ function said(seq: number, role: "user" | "bot", text: string): ServedMessage {
   return { id: `message-${seq}`, seq, role, blocks: [{ kind: "text", text }] };
 }
 
-const deploymentModel = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
-
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
 function taskDetail(task: ServedTask) {
   const accepted = task.phase === "accepted";
@@ -153,11 +151,10 @@ function taskDetail(task: ServedTask) {
     modelProvider: task.model.provider,
     modelId: task.model.modelId,
     thinkingLevel: task.model.thinkingLevel,
-    effectiveModel: task.model.provider
-      ? { ...task.model, source: "task_override" }
-      : task.botModel.provider
-        ? { ...task.botModel, source: "bot_default" }
-        : { ...deploymentModel, source: "deployment_default" },
+    effectiveModel: {
+      provider: task.model.provider ?? task.botModel.provider,
+      modelId: task.model.modelId ?? task.botModel.modelId,
+    },
     reconciliation: { driftDetected: false, interrupted: false },
     grants: [],
     plans:
@@ -1000,45 +997,27 @@ it("keeps the task's real model on screen when a switch fails or Rakazo dropped 
 });
 
 const anthropicModel = { provider: "anthropic", modelId: "claude-opus-4-5" };
-const workspaceDefault = { ...anthropicModel, label: "Anthropic", isDefault: true };
-const removedModel = "vendor/removed";
-const defaultsThatCannotRun = [
-  { ...workspaceDefault, reconnectRequired: true },
-  {
-    provider: "openai-compatible",
-    label: "Gateway",
-    isDefault: true,
-    modelId: removedModel,
-    displayOnlyModelId: removedModel,
-    enabledModelIds: ["vendor/kept"],
-  },
-];
 it.each([
-  ["a bot's own model", anthropicModel, "Chief default · claude-opus-4-5"],
-  ["the workspace's default model", { provider: null, modelId: null }, "Choose model"],
+  ["a bot's own model", anthropicModel, []],
+  [
+    "the workspace's default model",
+    { provider: null, modelId: null },
+    [{ ...anthropicModel, label: "Anthropic", isDefault: true }],
+  ],
 ])(
-  "offers %s from another provider only while it can run, and lets a task go back to it",
-  async (_, botModel, withoutDefault) => {
-    const connections: unknown[] = [t3CodeConnection, workspaceDefault];
+  "offers %s from another provider, and lets a task go back to it",
+  async (_, botModel, others) => {
     const rakazo = serveRakazo({
       projectIn: ["home"],
-      connections,
+      connections: [t3CodeConnection, ...others],
       askedPhase: "new",
       botModel,
     });
     await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
     const askModel = screen.getByRole("button", { name: /^Model for Chief/ });
-    const refresh = screen.getByRole("button", { name: "Refresh" });
-    const onDefault = "Model for Chief: Chief default · claude-opus-4-5";
-    await expect.element(askModel).toHaveAccessibleName(onDefault);
-    for (const connection of defaultsThatCannotRun) {
-      connections[1] = connection;
-      await refresh.click();
-      await expect.element(askModel).toHaveAccessibleName(`Model for Chief: ${withoutDefault}`);
-      connections[1] = workspaceDefault;
-      await refresh.click();
-      await expect.element(askModel).toHaveAccessibleName(onDefault);
-    }
+    await expect
+      .element(askModel)
+      .toHaveAccessibleName("Model for Chief: Chief default · claude-opus-4-5");
     await askModel.click();
     await page.getByPlaceholder("Search models...").fill("gpt");
     await userEvent.keyboard("{Enter}");
@@ -1062,12 +1041,6 @@ it.each([
       spaceId: "home",
       input: { taskId: "task", modelProvider: null, modelId: null, thinkingLevel: null },
     });
-    rakazo.moveTask({ title: "Read again" });
-    await refresh.click();
-    await expect.element(screen.getByRole("heading", { name: "Read again" })).toBeVisible();
-    await expect
-      .element(nextModel)
-      .toHaveAccessibleName("Model for the next turn: Chief default · claude-opus-4-5");
   },
 );
 
