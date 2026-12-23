@@ -19,7 +19,7 @@ const opus = {
 };
 const followBot = { taskId: "task", modelProvider: null, modelId: null, thinkingLevel: null };
 
-it("passes a task update on only when it sets nothing but one T3 model, in a named workspace", async () => {
+it("passes on a model-only task update and a computer's status, each only in a named workspace", async () => {
   const received: Array<{ path: string | undefined; space: unknown; body: unknown }> = [];
   const api = NodeHttp.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -91,7 +91,13 @@ it("passes a task update on only when it sets nothing but one T3 model, in a nam
     expect(await send(updatePath, { json: opus }, "")).toBe(403);
     // A model pick is no way to send a chat message.
     expect(await send("/rpc/threads/send", { json: opus })).toBe(403);
+    // A computer's status says whether it is broken. Repairing it stays in Rakazo.
+    const bot = { json: { botId: "bot" } };
+    expect(await send("/rpc/computer/status", bot, "")).toBe(403);
+    expect(await send("/rpc/computer/recover", bot)).toBe(403);
     expect(received).toEqual([]);
+    expect(await send("/rpc/computer/status", bot)).toBe(200);
+    expect(received).toEqual([{ path: "/rpc/computer/status", space: "home", body: bot }]);
   } finally {
     await relay.close();
     api.close();

@@ -5,8 +5,10 @@ import type { Plugin } from "vite-plus";
 const taskChat = "/rpc/threads/get";
 const continueTask = "/rpc/threads/send";
 const switchModel = "/rpc/devWorkspace/tasks/update";
-// Each write must name its workspace instead of acting in the session's default.
-const writes = new Set([
+// Each of these must name its workspace instead of acting in the session's default.
+const inWorkspace = new Set([
+  "/rpc/computer/status",
+  taskChat,
   "/rpc/devWorkspace/projects/create",
   "/rpc/devWorkspace/tasks/create",
   "/rpc/devWorkspace/plans/approve",
@@ -17,8 +19,7 @@ const writes = new Set([
 // These reach a whole chat or task, so the relay reads what they ask for first.
 const inspected = new Set([taskChat, continueTask, switchModel]);
 const paths = new Set([
-  ...writes,
-  taskChat,
+  ...inWorkspace,
   "/api/auth/sign-in/email",
   "/api/auth/sign-out",
   "/rpc/devWorkspace/capabilities",
@@ -106,7 +107,7 @@ export function rakazoDesktopPlugin(api: string): Plugin {
         }
         const workspaceId = req.headers["x-rakazo-space-id"];
         if (
-          (writes.has(req.url ?? "") || req.url === taskChat) &&
+          inWorkspace.has(req.url ?? "") &&
           (typeof workspaceId !== "string" || !workspaceId.trim())
         ) {
           res.writeHead(403).end();
