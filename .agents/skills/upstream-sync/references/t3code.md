@@ -8,10 +8,18 @@
 
 **After resolving catalogs.** Run `vp i`, then `vp run i18n:generate` in each app whose catalogs conflicted, then `vp fmt` on the catalogs. Where `vp` is not on `PATH`, use `pnpm exec vp`.
 
-**Gates.** The fork's PRs run no CI, so these are the only checks. Run them in the sync worktree.
+**Gates.** Pushing a sync branch runs no CI, so these are the only checks. Run them in the sync worktree.
 
 - `vp run check:changed <target tag>`.
 - `vp test run` on the files from `git ls-files | grep -iE 'rakazo.*\.test\.tsx?$'`.
 - **Rakazo projects** opens in a real client through [test-t3-app](../../test-t3-app/SKILL.md), and ordinary T3 works with the integration off. Use isolated state, because a newer build migrates the database it opens.
+
+**CI on the fork.** Upstream's jobs ask for Blacksmith runners. The fork has none, so such a job waits until GitHub gives up on it. In `ci.yml`, keep these fork choices when a release conflicts with them, and apply them to any job it adds:
+
+- Every job runs on `ubuntu-24.04`, which is free for a public repository.
+- The `test` job has 20 minutes, because that runner has half the cores.
+- There is no `mobile_native_static_analysis` job. It needs a Mac, GitHub often has none free, and the fork does not change the mobile apps.
+
+`mobile-fingerprint-check` and `relay-preview-cleanup` are turned off in the fork's GitHub settings for the same reason. The other workflows that name Blacksmith start only from a label, by hand or in upstream's repository. For each new or changed workflow, check that this still holds. Turn one off in the settings, with the user's approval, if it would start by itself.
 
 **Delivery.** Push the new branch to `origin` once every gate has passed. From then on the status check calls this release `current`. Do not open a PR against the old branch, because it would show the whole upstream release. Report the branch. Switching the desktop app to the new build is always the user's step.
