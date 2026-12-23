@@ -115,7 +115,6 @@ function QuestionFieldInput({
   );
 }
 
-/** A question the bot's run waits on, answered in place. */
 export function RakazoQuestion({
   question,
   botName,

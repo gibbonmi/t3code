@@ -96,7 +96,6 @@ const isToolQuestionBlock = Schema.is(
   }),
 );
 
-/** One task's own chat as Rakazo last read it, oldest message first. */
 export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId">;
 export type ChatOwner = { spaceId: string; threadId: string; botId: string };
 
@@ -104,7 +103,6 @@ function bySeq<Message extends { seq: number }>(messages: ReadonlyArray<Message>
   return [...messages].sort((left, right) => left.seq - right.seq);
 }
 
-/** Null for anything but the expected task's own chat. */
 export function taskChat(expected: ChatOwner, read: unknown): TaskChat | null {
   if (
     !isThread(read) ||
@@ -116,7 +114,6 @@ export function taskChat(expected: ChatOwner, read: unknown): TaskChat | null {
   return { ...read, messages: bySeq(read.messages) };
 }
 
-/** Keeps the older messages already on screen when a new read of the latest page arrives. */
 export function joinChat(held: TaskChat | null, latest: TaskChat): TaskChat {
   const oldest = latest.messages[0];
   const newestHeld = held?.messages.at(-1);
@@ -140,14 +137,12 @@ export function joinChat(held: TaskChat | null, latest: TaskChat): TaskChat {
 
 export type OlderPage = Pick<TaskChat, "messages" | "olderCursor">;
 
-/** Null for a page of any other chat. */
 export function olderPage(threadId: string, read: unknown): OlderPage | null {
   return isPage(read) && read.threadId === threadId
     ? { messages: bySeq(read.messages), olderCursor: read.olderCursor }
     : null;
 }
 
-/** Puts the page read before `before` in front, unless the chat's start has moved since. */
 export function withOlderPage(chat: TaskChat, before: number, page: OlderPage): TaskChat {
   if (chat.olderCursor !== before) return chat;
   const older = page.messages.filter((message) => message.seq < before);
@@ -165,7 +160,6 @@ export function chatState(chat: TaskChat | null) {
   return runs.length ? "working" : null;
 }
 
-/** Why the newest run failed, in Rakazo's words. */
 export function chatError(chat: TaskChat) {
   return chat.run?.status === "failed" ? (chat.run.error ?? null) : null;
 }
@@ -199,31 +193,43 @@ function speaker(role: string) {
   return role === "bot" ? "bot" : "system";
 }
 
+type AskBlock = {
+  status?: string | undefined;
+  dismissed?: boolean | undefined;
+  expired?: boolean | undefined;
+};
+
+function askState(block: AskBlock, runWaits: boolean) {
+  if (block.dismissed || block.expired) return "closed";
+  if (block.status === "answered") return "answered";
+  return runWaits ? "open" : "closed";
+}
+
+// The tool's call waits for this answer, so its run is still running.
+function toolQuestionState(status: string, running: boolean) {
+  if (status === "accepted" || status === "declined") return "answered";
+  return status === "pending" && running ? "open" : "closed";
+}
+
 function questionIn(
   block: unknown,
   message: TaskChat["messages"][number],
   runs: ReadonlyArray<typeof Run.Type>,
 ): Question | null {
   const { id: messageId, runId } = message;
-  const waits = (status: string) => runs.some((run) => run.id === runId && run.status === status);
+  const runIs = (status: string) => runs.some((run) => run.id === runId && run.status === status);
   if (isAskBlock(block)) {
     const elsewhere = block.input === "secret" || block.outgoingDraft !== undefined;
     const choices = block.actions ?? [];
-    const unanswerable = block.dismissed || block.expired;
+    const state = askState(block, runIs("waiting_input"));
     const chosen = choices.find(({ id }) => id === block.answer)?.label ?? block.answer ?? null;
     return {
       messageId,
       runId: runId ?? "",
       text: block.text,
       detail: block.detail ?? null,
-      state: unanswerable
-        ? "closed"
-        : block.status === "answered"
-          ? "answered"
-          : waits("waiting_input")
-            ? "open"
-            : "closed",
-      answer: elsewhere || unanswerable ? null : chosen,
+      state,
+      answer: !elsewhere && state === "answered" ? chosen : null,
       asks: elsewhere
         ? { kind: "elsewhere" }
         : { kind: "prompt", choices, ownWords: block.approvalEffectId === undefined },
@@ -236,19 +242,12 @@ function questionIn(
     runId: runId ?? "",
     text,
     detail: null,
-    state:
-      block.status === "accepted" || block.status === "declined"
-        ? "answered"
-        : // The tool's call waits for this answer, so its run is still running.
-          block.status === "pending" && waits("running")
-          ? "open"
-          : "closed",
+    state: toolQuestionState(block.status, runIs("running")),
     answer: null,
     asks: { kind: "form", source, fields },
   };
 }
 
-/** What was said and asked, oldest first. Steps, tool calls and files stay in Rakazo. */
 export function chatItems(chat: TaskChat): ChatItem[] {
   const runs = openRuns(chat);
   return chat.messages.flatMap((message) =>
@@ -273,14 +272,12 @@ export function messageRefusal(phase: string, chat: TaskChat | null, text: strin
   return text.length > MESSAGE_LIMIT ? "too_long" : null;
 }
 
-/** A form while it is filled in. Numbers and times stay as typed until it is sent. */
 export type FormDraft = Readonly<Record<string, string | boolean>>;
 
 export type FormValues = Readonly<Record<string, string | number | boolean>>;
 
 const LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
-/** What a form starts with: the tool's own defaults, and nothing for a field that has none. */
 export function formDraft(fields: ReadonlyArray<QuestionField>): FormDraft {
   return Object.fromEntries(
     fields.flatMap((field): Array<[string, string | boolean]> => {
@@ -297,7 +294,6 @@ export function formDraft(fields: ReadonlyArray<QuestionField>): FormDraft {
   );
 }
 
-/** The values as Rakazo checks them: empty fields left out, numbers parsed, times with a zone. */
 export function formValues(fields: ReadonlyArray<QuestionField>, draft: FormDraft): FormValues {
   return Object.fromEntries(
     fields.flatMap((field): Array<[string, string | number | boolean]> => {
