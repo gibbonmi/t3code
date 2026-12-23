@@ -8,7 +8,6 @@ import type {
 /** The unsent words for one project, with the bot they are for. */
 export type SavedAsk = {
   text?: string;
-  /** The cursor or selected words when the prompt last left the page. */
   caret?: Parameters<HTMLTextAreaElement["setSelectionRange"]>;
   bot?: { id: string; name: string };
   models?: Readonly<Record<string, TaskModelPick>>;
@@ -25,7 +24,6 @@ export type RakazoVisit = {
   readonly asks: Map<string, SavedAsk>;
   /** What this account last opened, as ids only, so Rakazo decides again what they show. */
   place?: RakazoSelection;
-  /** The person's own words, for nobody else. Nothing may save, send or log them. */
   note?: string;
 };
 

@@ -1090,7 +1090,6 @@ it("returns to the open task and the unsent prompt's caret after a visit to anot
       savedTask("zones", "How are time zones stored?", "new", false),
     ],
   });
-  // The sidebar outlives the page, so its entry holds focus when the person comes back.
   const app = (onRakazo: boolean) => (
     <>
       <button type="button">Rakazo projects</button>
@@ -1145,10 +1144,7 @@ it.each(["workspace", "task"])(
     };
     const savedTasks = [
       drift,
-      {
-        ...savedTask("zones", "How are time zones stored?", "new", true),
-        projectId: "home-rakazo",
-      },
+      savedTask("zones", "How are time zones stored?", "new", true),
       { ...savedTask("bytes", "Which file formats bytes?", "new", true), projectId: "work-rakazo" },
     ];
     const rakazo = serveRakazo({ projectIn: ["home", "work"], savedTasks });

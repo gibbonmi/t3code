@@ -28,7 +28,6 @@ function inPopup({ target }: Event) {
   return target instanceof Element && target.closest('[data-slot$="-popup"]') !== null;
 }
 
-/** Reads the note when it mounts, and writes every keystroke back so that no way out loses a word. */
 function NoteText({ visit, describedBy }: { visit: RakazoVisit; describedBy: string }) {
   const gt = useGT();
   const [openedWith] = useState(visit.note);
@@ -47,7 +46,6 @@ function NoteText({ visit, describedBy }: { visit: RakazoVisit; describedBy: str
   );
 }
 
-/** One private note for the account on this visit. The page keeps it in memory and does nothing with it. */
 export function RakazoNote({
   visit,
   accountChecked,
@@ -55,7 +53,6 @@ export function RakazoNote({
   setOpen,
 }: {
   visit: RakazoVisit;
-  /** False while the account is in doubt, and the words stay hidden. */
   accountChecked: boolean;
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -100,7 +97,6 @@ export function RakazoNote({
   useEffect(() => {
     const hideNote = () => hide();
     const holdUndo = (event: InputEvent) => keepUndoInNote(event);
-    // Trial only: borrows the stash shortcut, which has no composer to act on here.
     const release = registerCommands(
       { "composer.stash": (event) => toggleFromKeys(event) },
       { capture: true },
@@ -161,7 +157,6 @@ export function RakazoNote({
           </div>
         ) : (
           <p
-            // As with the note, the next key must not land in the draft.
             ref={focusOnMount}
             tabIndex={-1}
             role="status"
