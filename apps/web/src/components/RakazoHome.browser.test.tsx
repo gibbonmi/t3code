@@ -82,6 +82,8 @@ type ServedProject = {
   repositoryKey: string;
   archivedAt?: string | null;
 };
+/** A bot that names no model runs the workspace's default. */
+type BotModel = { provider: string | null; modelId: string | null };
 type ServedTask = {
   id: string;
   title: string;
@@ -92,7 +94,7 @@ type ServedTask = {
   planVersion?: number;
   promptedAgain?: boolean;
   version: number;
-  botModel: { provider: string; modelId: string };
+  botModel: BotModel;
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
   failure?: { code: string; status: number; message: string } | "cut" | null | undefined;
   change?: { id: string; sequence: number } & Record<string, unknown>;
@@ -205,7 +207,7 @@ function serveRakazo({
   connections = [] as unknown[],
   askedPhase = "plan_ready",
   savedTasks = [] as ServedTask[],
-  botModel = { provider: "openai-compatible", modelId: opus },
+  botModel = { provider: "openai-compatible", modelId: opus } as BotModel,
   extraBot = false,
 } = {}) {
   // Drafts and picks outlive the page on purpose, so each case starts as a fresh sign-in does.
@@ -260,6 +262,7 @@ function serveRakazo({
   const controls = {
     hold: null as Promise<void> | null,
     holdReads: null as Promise<void> | null,
+    holdLists: null as Promise<void> | null,
     lose: false,
     refuse: null as string | null,
     land: () => {},
@@ -382,6 +385,7 @@ function serveRakazo({
       case "/rpc/models/credentials":
         return Response.json({ json: connections });
       case "/rpc/devWorkspace/tasks/list":
+        await controls.holdLists;
         return Response.json({
           json: [...savedTasks, ...(task ? [task] : [])]
             .filter((served) => served.projectId === sent.projectId)
@@ -744,7 +748,14 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   rakazo.moveTask({ phase: "plan_ready", planVersion: 2 });
   await refresh.click();
   rakazo.approvals.lose = false;
-  await screen.getByRole("button", { name: "Approve plan v2" }).click();
+  const approveRevised = screen.getByRole("button", { name: "Approve plan v2" });
+  await expect.element(approveRevised).toBeVisible();
+  const reread = Promise.withResolvers<void>();
+  rakazo.controls.holdLists = reread.promise;
+  await approveRevised.click();
+  await expect.element(screen.getByRole("button", { name: /Approv/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("heading", { name: "Plan v2" })).toBeVisible();
+  reread.resolve();
   await expect.element(screen.getByText("Remote CI unavailable")).toBeVisible();
   await expect.element(screen.getByText("1 passed")).toBeVisible();
   await screen.getByRole("button", { name: "Accept on new branch" }).click();
@@ -981,42 +992,53 @@ it("keeps the task's real model on screen when a switch fails or Rakazo dropped 
   ]);
 });
 
-it("offers a bot's own model from another provider, and lets a task go back to following it", async () => {
-  const rakazo = serveRakazo({
-    projectIn: ["home"],
-    connections: [t3CodeConnection],
-    askedPhase: "new",
-    botModel: { provider: "anthropic", modelId: "claude-opus-4-5" },
-  });
-  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
-  const askModel = screen.getByRole("button", { name: /^Model for Chief/ });
-  await expect
-    .element(askModel)
-    .toHaveAccessibleName("Model for Chief: Chief default · claude-opus-4-5");
-  await askModel.click();
-  await page.getByPlaceholder("Search models...").fill("gpt");
-  await userEvent.keyboard("{Enter}");
-  await userEvent.keyboard("{Escape}");
-  await screen.getByRole("textbox", { name: "Ask Chief" }).fill("Why does the clock drift?");
-  await screen.getByRole("button", { name: "Ask Chief" }).click();
-  rakazo.releaseTask();
+const anthropicModel = { provider: "anthropic", modelId: "claude-opus-4-5" };
+it.each([
+  ["a bot's own model", anthropicModel, []],
+  [
+    "the workspace's default model",
+    { provider: null, modelId: null },
+    [{ ...anthropicModel, label: "Anthropic", isDefault: true }],
+  ],
+])(
+  "offers %s from another provider, and lets a task go back to it",
+  async (_, botModel, others) => {
+    const rakazo = serveRakazo({
+      projectIn: ["home"],
+      connections: [t3CodeConnection, ...others],
+      askedPhase: "new",
+      botModel,
+    });
+    await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+    const askModel = screen.getByRole("button", { name: /^Model for Chief/ });
+    await expect
+      .element(askModel)
+      .toHaveAccessibleName("Model for Chief: Chief default · claude-opus-4-5");
+    await askModel.click();
+    await page.getByPlaceholder("Search models...").fill("gpt");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Escape}");
+    await screen.getByRole("textbox", { name: "Ask Chief" }).fill("Why does the clock drift?");
+    await screen.getByRole("button", { name: "Ask Chief" }).click();
+    rakazo.releaseTask();
 
-  const nextModel = screen.getByRole("button", { name: /^Model for the next turn/ });
-  await expect.element(nextModel).toHaveAccessibleName(/GPT-5.5 · Codex, Medium$/);
-  await nextModel.click();
-  await page.getByPlaceholder("Search models...").fill("default");
-  await userEvent.keyboard("{Enter}");
-  await userEvent.keyboard("{Escape}");
-  await expect
-    .element(nextModel)
-    .toHaveAccessibleName("Model for the next turn: Chief default · claude-opus-4-5");
-  await expect.poll(() => rakazo.writes.length).toBe(2);
-  expect(rakazo.writes[1]).toEqual({
-    path: "/rpc/devWorkspace/tasks/update",
-    spaceId: "home",
-    input: { taskId: "task", modelProvider: null, modelId: null, thinkingLevel: null },
-  });
-});
+    const nextModel = screen.getByRole("button", { name: /^Model for the next turn/ });
+    await expect.element(nextModel).toHaveAccessibleName(/GPT-5.5 · Codex, Medium$/);
+    await nextModel.click();
+    await page.getByPlaceholder("Search models...").fill("default");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(nextModel)
+      .toHaveAccessibleName("Model for the next turn: Chief default · claude-opus-4-5");
+    await expect.poll(() => rakazo.writes.length).toBe(2);
+    expect(rakazo.writes[1]).toEqual({
+      path: "/rpc/devWorkspace/tasks/update",
+      spaceId: "home",
+      input: { taskId: "task", modelProvider: null, modelId: null, thinkingLevel: null },
+    });
+  },
+);
 
 it("names a model T3 or Rakazo can't run now and asks nothing until another is picked", async () => {
   const connections = [{ ...t3CodeConnection }];
@@ -1497,14 +1519,19 @@ it("stops the run on screen once, never repeats a lost stop, and says what comes
   const answer = Promise.withResolvers<void>();
   rakazo.controls.hold = answer.promise;
   rakazo.controls.land = () => Object.assign(task, { phase: "stopped" });
+  const composer = screen.getByRole("textbox", { name: "Message Chief" });
+  await composer.fill("Keep the seconds.");
   await button("Stop run").click();
   await expect.element(button(/Stopping/)).toHaveAttribute("aria-disabled", "true");
   await button(/Stopping/).click({ force: true });
+  await expect.element(button("Send")).toHaveAttribute("aria-disabled", "true");
+  await composer.click();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
   answer.resolve();
   await expect
     .element(screen.getByText(/Chief has stopped\. Its work so far is kept/))
     .toBeVisible();
-  await expect.element(screen.getByRole("textbox", { name: "Message Chief" })).toBeVisible();
+  await expect.element(button("Send")).not.toHaveAttribute("aria-disabled");
   await expect.element(button(/Stop run|Stopping/)).not.toBeInTheDocument();
   expect(rakazo.writes).toEqual([
     { path: "/rpc/threads/stop", spaceId: "home", input: { devTaskId: "task" } },
@@ -1522,8 +1549,7 @@ it("retries a failed run, and says why when Rakazo won't", async () => {
   };
   await using page = await openTask({ phase: "failed", run });
   const { rakazo, screen, task, button } = page;
-  // The conversation shows the same error again.
-  await expect.element(screen.getByText(run.error).first()).toBeVisible();
+  await expect.element(screen.getByText(run.error)).toBeVisible();
   rakazo.controls.refuse = "This reply can no longer be retried.";
   await button("Retry run").click();
   await expect.element(screen.getByText(rakazo.controls.refuse)).toBeVisible();
@@ -1662,6 +1688,35 @@ it("runs and reruns the checks of the change on screen, and never shows a result
   expect(screen.getByText(rakazo.controls.refuse).query()).toBeNull();
   const keys = rakazo.writes.map(({ input }) => input.operationKey);
   expect(new Set(keys).size).toBe(4);
+
+  rakazo.writes.length = 0;
+  rakazo.controls.refuse = null;
+  const check = Promise.withResolvers<void>();
+  rakazo.controls.hold = check.promise;
+  await screen.getByRole("textbox", { name: "Message Chief" }).fill("Round the hours too.");
+  await button("Run checks").click();
+  await expect.element(button("Send")).toHaveAttribute("aria-disabled", "true");
+  await button("Send").click({ force: true });
+  check.resolve();
+  await expect.element(button("Send")).not.toHaveAttribute("aria-disabled");
+  await expect.element(button("Run checks")).not.toHaveAttribute("aria-disabled");
+  const reply = Promise.withResolvers<void>();
+  const reread = Promise.withResolvers<void>();
+  rakazo.chat.hold = reply.promise;
+  rakazo.controls.holdReads = reread.promise;
+  await button("Send").click();
+  await expect.element(button("Run checks")).toHaveAttribute("aria-disabled", "true");
+  // Rakazo accepts the change on screen whatever the bot does next.
+  await expect.element(button("Accept on new branch")).not.toHaveAttribute("aria-disabled");
+  reply.resolve();
+  await expect.element(button(/Sending/)).not.toBeInTheDocument();
+  await button("Run checks").click({ force: true });
+  reread.resolve();
+  await expect.element(button("Run checks")).not.toHaveAttribute("aria-disabled");
+  expect(rakazo.writes.map(({ path }) => path)).toEqual([
+    "/rpc/devWorkspace/checks/run",
+    "/rpc/threads/send",
+  ]);
 });
 
 it("undoes an acceptance only once confirmed, and says why when Rakazo leaves the branch", async () => {
