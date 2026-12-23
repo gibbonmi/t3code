@@ -1,6 +1,6 @@
 # Rakazo in T3 Code
 
-**Updated 22 December 2026 · Next: bring the merged work into daily use, then sync both forks**
+**Updated 23 December 2026 · Next: merge the Rakazo sync and use the pair for one real task**
 
 A developer reviewing a change has an idea, a second agent asks for permission and CI fails in another repository. They capture the idea, finish the review and close the laptop. Tomorrow, opening T3 should tell them what still needs a decision, what someone else owns and exactly where to resume. They should be able to trust that answer without reopening every conversation.
 
@@ -28,7 +28,7 @@ Keep Rakazo Projects responsible for a Projects change from request through bran
 
 **Scope for the first release:** local development on desktop and web, one active Rakazo workspace at a time, ordinary T3 always available. The existing local Git Projects path stays on web and desktop. New shared functionality needs a decision for both mobile clients. Defer a marketplace, autonomous merges and new bot roles until the core workflow works. Keep Projects in Labs.
 
-This roadmap lives on T3 fork main. The integration lives on `rakazo/desktop-0.1.16`. All Rakazo Projects work is on Rakazo main since [PR 52](https://github.com/gibbonmi/rakazo/pull/52).
+This roadmap lives on T3 fork main. The integration lives on `rakazo/desktop-0.1.17`, and `rakazo/desktop-0.1.16` stays as the rollback until the desktop app has moved. All Rakazo Projects work is on Rakazo main since [PR 52](https://github.com/gibbonmi/rakazo/pull/52).
 
 ## What works now
 
@@ -58,10 +58,11 @@ These changes were tested with synthetic replies and disposable data. They have 
 
 ### 3. Bring both forks up to date
 
-- **Evidence.** Rakazo is based on v0.32.0 with v0.40.0 due. T3 is based on v0.1.16 with v0.1.17 due. The 22 December report found 53 conflicting files for Rakazo, 31 of them touched only by the fork's own backports, and 13 for T3, 11 of them translation catalogs.
+- **Prepared on 23 December.** T3 is on v0.1.17, published as `rakazo/desktop-0.1.17`. Rakazo v0.41.0 waits in [PR 65](https://github.com/gibbonmi/rakazo/pull/65), which needs a merge commit. An independent review caught one feature clash that no test covered: upstream reopened the last chat before the fork could open Projects.
+- **Still open.** Merge PR 65 with the API and worker stopped, because the database refuses new Projects tasks until its last migration has run. Then move the desktop app to v0.1.17 and its page to the new branch.
 - **Scope.** Follow the `upstream-sync` skill. The two forks can go separately, and neither is blocked by unpublished work.
 - **Known trap.** Upstream's side chats migration redefines two `threads` constraints that the Projects migrations also changed. Git merges this cleanly, but the database would then reject new Projects tasks. The maintainer approved a fork migration that sorts last and allows both.
-- **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. Record active human time for R6.
+- **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. For R6, preparing both syncs took about an hour of agent time and three short messages from the maintainer. The review and merge are not counted yet.
 
 ### 4. Make the return trial fair, then run it with people
 
@@ -73,7 +74,7 @@ These changes were tested with synthetic replies and disposable data. They have 
 These belong to the maintainer. Nothing here is approved yet.
 
 1. Turn off the inherited Rakazo workflows that cannot pass on the fork, or leave them failing.
-2. Choose whether the v0.1.17 sync moves the T3 integration onto T3 fork main, so that both forks have one long-lived branch.
+2. Choose whether the next T3 sync moves the T3 integration onto T3 fork main, so that both forks have one long-lived branch.
 
 ## Delivery sequence
 
@@ -99,8 +100,8 @@ Reuse these before adding anything. The baseline came from source inspection and
 | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [First-change map](https://github.com/gibbonmi/rakazo/blob/main/docs/context/first-change.md)                   | One repository/task rail, task thread and review pane. Keep the empty repository-specific composer, permission strip, plan card in context, timeline, elapsed time and check output. Keep status readable without colour. Layout evidence includes AI screenshot judgments. Repeat with people. |
 | [Rakazo Product](https://github.com/gibbonmi/rakazo/blob/main/PRODUCT.md)                                       | Activity replaces the regular list. Reuse this one-view-at-a-time idea. Preserve a visible pending question while the person continues working. Reconcile the stale Tasks status paragraph about acceptance and undo with observed behavior on each surface.                                    |
-| [T3 threads](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/user/thread-sidebar.md)         | Try Working, pinning, thread groups, project grouping, scratch threads, side chats, snooze and settle before building equivalents. Grouped threads stay in place. Snooze can wake early. Settlement can stop attached actions. Archive prevents scheduled messages. Test these differences.     |
-| [T3 integration guide](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md) | Use import, Ask Chief, model selection, plan approval and acceptance. Open Rakazo for actions the panel lacks, including recovery and undo. Keep local checks distinct from remote CI. A bot's workspace status cannot stand in for a particular task.                                          |
+| [T3 threads](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.17/docs/user/thread-sidebar.md)         | Try Working, pinning, thread groups, project grouping, scratch threads, side chats, snooze and settle before building equivalents. Grouped threads stay in place. Snooze can wake early. Settlement can stop attached actions. Archive prevents scheduled messages. Test these differences.     |
+| [T3 integration guide](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.17/docs/operations/rakazo.md) | Use import, Ask Chief, model selection, plan approval and acceptance. Open Rakazo for actions the panel lacks, including recovery and undo. Keep local checks distinct from remote CI. A bot's workspace status cannot stand in for a particular task.                                          |
 
 A design note describes intent. A passing trial requires an observed result on named revisions. Screenshot judgments cannot establish newcomer success.
 
@@ -162,7 +163,7 @@ Use a shared outcome to connect work, starting with a simple link in each task. 
 
 ### Two integration paths
 
-**Model access.** The existing [integration guide](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md) describes an optional Claude gateway with tools disabled in the provider process. Rakazo manages tools and approvals. Keep this boundary intact. An available model does not imply a resumable coding session.
+**Model access.** The existing [integration guide](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.17/docs/operations/rakazo.md) describes an optional Claude gateway with tools disabled in the provider process. Rakazo manages tools and approvals. Keep this boundary intact. An available model does not imply a resumable coding session.
 
 **Delegated execution.** [Rakazo’s T3 connector](https://github.com/gibbonmi/rakazo/blob/main/docs/self-host-integrations.md) can start T3 work in eligible chats. Projects excludes it. Its status read can cancel or remove queued work, so it cannot act as an observer. A native coding session should return an identifiable execution, current status, pending decisions and revision-specific evidence. Where a capability is missing, link to the native owner first and document the measured gap.
 
@@ -196,7 +197,7 @@ First verify a clean startup, understandable connection errors and recovery. Com
 
 ### R3 · Share work without duplicating it
 
-**Status:** a [manual check](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/docs/operations/rakazo.md#check-for-overlapping-work) is in the runbook. Match on the complete issue, PR or branch reference, because shortened numbers and bot names give false matches. Prove no duplicate writer before automating suggestions.
+**Status:** a [manual check](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.17/docs/operations/rakazo.md#check-for-overlapping-work) is in the runbook. Match on the complete issue, PR or branch reference, because shortened numbers and bot names give false matches. Prove no duplicate writer before automating suggestions.
 
 Use a real cross-fork change. Let one engineer investigate the producer while a second reviews the consumer. Start with existing project links and thread groups. Show ownership before starting related work. Simultaneous claims on one task and overlapping paths on separate tasks require different treatment.
 
@@ -256,7 +257,7 @@ Record each trial with the [private friction record](rakazo/dogfooding.md#record
 
 ## Maintenance and CI
 
-Both forks already classify changes and cancel superseded PR runs. Inspect [Rakazo CI](https://github.com/gibbonmi/rakazo/blob/main/.github/workflows/ci.yml) and [T3 CI](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.16/.github/workflows/ci.yml) before adding another filter. Rakazo's changed-areas.sh and T3's ci-changes.cjs cover different dependency graphs. Keep each repo's own policy.
+Both forks already classify changes and cancel superseded PR runs. Inspect [Rakazo CI](https://github.com/gibbonmi/rakazo/blob/main/.github/workflows/ci.yml) and [T3 CI](https://github.com/gibbonmi/t3code/blob/rakazo/desktop-0.1.17/.github/workflows/ci.yml) before adding another filter. Rakazo's changed-areas.sh and T3's ci-changes.cjs cover different dependency graphs. Keep each repo's own policy.
 
 1. Start from the [CI baseline](rakazo/engineering-baseline.md#ci-evidence), which covers ten Rakazo PRs. T3 cost is still unknown. Sum job time for cost across every attempt and measure elapsed time separately. Mark missing data unknown.
 2. Pick the largest evidenced waste. Examples include duplicate runs for one change, repeated setup or broad suites triggered by unrelated inputs. Check the dependency and required-check rules before suggesting a skip.
