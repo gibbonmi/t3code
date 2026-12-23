@@ -371,8 +371,8 @@ function recovering(detail: Detail) {
 }
 
 /**
- * The grants a draft plan still needs and the one message that resumes the bot. Every key comes
- * from the plan, so a repeat replays. Rakazo's own client makes the same grant keys.
+ * Every key comes from the plan, so a repeat replays. Rakazo's own client makes the same grant
+ * keys.
  */
 function planApproval(detail: Detail, plan: Plan) {
   if (detail.phase !== "plan_ready" || plan.status !== "draft" || recovering(detail)) return null;
@@ -403,7 +403,6 @@ function planApproval(detail: Detail, plan: Plan) {
     continueNonce: `continue:${keyOf("workspace.write")}`,
   };
 }
-/** `promptSeq` is where the chat stood when the plan was offered. It is never sent. */
 export type PlanApproval = NonNullable<ReturnType<typeof planApproval>> & {
   promptSeq: number | null;
 };
@@ -513,7 +512,6 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
 
 type ChatOwner = { spaceId: string; threadId: string; botId: string };
 
-/** Null for a chat that can't be read or belongs to another workspace, task or bot. */
 function taskChat(expected: ChatOwner, thread: unknown) {
   if (
     !isThread(thread) ||
@@ -525,11 +523,6 @@ function taskChat(expected: ChatOwner, thread: unknown) {
   return thread;
 }
 
-/**
- * Adds what the chat shows about a plan, since the two are read apart. An open run holds the
- * approval back. `promptSeq` places the person's newest message. It is null while a run is open or
- * when the chat can't say. Nothing else of the chat is kept.
- */
 function planInChat(
   { spaceId, botId }: Omit<ChatOwner, "threadId">,
   evidence: ReturnType<typeof currentEvidence>,
@@ -593,9 +586,8 @@ export type RakazoSelection = {
   spaceId?: string;
   projectId?: string;
   taskId?: string;
-  /** The task's last reply was lost. It stays chosen but unread until the page asks again. */
-  taskDropped?: boolean;
 };
+export type ReadRequest = { selection: RakazoSelection; skipTask?: boolean };
 
 // Projects is an optional lab. A viewer can still have access to the bot roster.
 function projectsRefused(error: unknown): null {
@@ -603,12 +595,9 @@ function projectsRefused(error: unknown): null {
   throw error;
 }
 
-/** Rakazo's reply about one task had no readable status. It may have been a refusal. */
 // oxlint-disable-next-line effecttsgo/extends-native-error -- this reader is plain promises; TaskDropped is a local sentinel.
 class TaskDropped extends Error {}
 
-// A 5xx on a listed task leaves its project in place. Lost access, a stopped read and a failure
-// without a readable status still end the whole read, since they can mean more than this task.
 function taskUnavailable(error: unknown): null {
   if (!(error instanceof ORPCError))
     throw new TaskDropped("Rakazo's reply about a task was lost", { cause: error });
@@ -633,12 +622,10 @@ type ProjectRead = ReturnType<typeof withTask>;
 type TaskRead = {
   evidence: ReturnType<typeof planInChat> | null;
   reply: ReturnType<typeof taskReply>;
-  /** The task Rakazo answered for. It is unavailable when it has no evidence. */
   requestedId: string | undefined;
 };
 const unread: TaskRead = { evidence: null, reply: null, requestedId: undefined };
 
-/** A project as Rakazo lists it. The open task is only its row. */
 async function readList(
   client: Router,
   selection: RakazoSelection & { spaceId: string },
@@ -706,11 +693,10 @@ async function readList(
     modelConnections,
     project,
     tasks,
-    task: selection.taskDropped ? undefined : tasks.find((t) => t.id === selection.taskId),
+    task: tasks.find((t) => t.id === selection.taskId),
   };
 }
 
-/** What Rakazo says about one listed task. The task or its chat may never answer. */
 async function readTask(
   client: Router,
   spaceId: string,
@@ -751,9 +737,7 @@ function withTask(list: ProjectList, { evidence, reply, requestedId }: TaskRead)
     evidence,
     reply,
     requestedId,
-    /** The open task's row has changed since it was read. Only `tasks` has the new row. */
     outdated: false,
-    /** A list since then showed that work went on, so a lost approval can't be repeated. */
     wentOn: false,
   };
 }
@@ -955,16 +939,13 @@ function taskTitle(prompt: string) {
     : characters.slice(0, TITLE_LENGTH).join("");
 }
 
-/**
- * A refusal the person can read, apart from a failure a retry with the same key may fix. No write
- * ends the sign-in, since Rakazo also answers 401 for a workspace the person has left. The next
- * read decides.
- */
+/** No write ends the sign-in, since Rakazo also answers 401 for a workspace the person has left. */
 function refusal(error: unknown) {
+  if (!(error instanceof ORPCError)) throw error;
   // Rakazo's own client counts these as uncertain delivery, so a retry must keep its key.
-  if (error instanceof ORPCError && (error.status === 408 || error.status === 429)) throw error;
+  if (error.status === 408 || error.status === 429) throw error;
   if (accessDenied(error)) return { kind: "refused" } as const;
-  if (error instanceof ORPCError && error.status >= 400 && error.status < 500)
+  if (error.status >= 400 && error.status < 500)
     return { kind: "rejected", message: error.message } as const;
   throw error;
 }
@@ -1086,7 +1067,6 @@ export async function setTaskModel(
   } as const;
 }
 
-/** Grants the plan exactly as reviewed, then resumes the bot. A retry repeats every key. */
 export async function approvePlan(
   client: Router,
   spaceId: string,
@@ -1118,8 +1098,8 @@ export async function approvePlan(
 }
 
 /**
- * Accepts the reviewed change on its own branch. Rakazo saves the key before it accepts, so a retry
- * with the same key never accepts twice and may only report that nothing was accepted.
+ * Rakazo saves the key before it accepts, so a retry with the same key never accepts twice and may
+ * only report that nothing was accepted.
  */
 export async function acceptChange(
   client: Router,
@@ -1186,13 +1166,11 @@ export type RakazoState =
   | { kind: "denied"; sessionEnded: boolean }
   | { kind: "ready"; data: ProjectRead };
 
-/** Takes a task Rakazo couldn't read off the page, with everything that could act on it. */
 export function withdrawTask(shown: RakazoState, taskId: string): RakazoState {
   if (shown.kind !== "ready" || shown.data.task?.id !== taskId) return shown;
   return { kind: "ready", data: { ...shown.data, task: undefined, evidence: null, reply: null } };
 }
 
-/** Whether what was read about a task still belongs to its row. A new title changes nothing. */
 function sameRow(before: RakazoTask, now: RakazoTask) {
   return (
     before.id === now.id &&
@@ -1205,18 +1183,12 @@ function sameRow(before: RakazoTask, now: RakazoTask) {
   );
 }
 
-/**
- * Shows a newer list. Once the open task's row changes, the task stays as it was read, outdated
- * until it is read again, even if the old row returns.
- */
 export function showList(shown: RakazoState, list: ProjectList): RakazoState {
   const { task } = list;
-  // Another task starts unread. Naming it before Rakazo has answered would call it unavailable.
   const last = shown.kind === "ready" && shown.data.requestedId === task?.id ? shown.data : null;
   if (!last?.task || !task || (!last.outdated && sameRow(last.task, task)))
     return { kind: "ready", data: withTask(list, last ?? unread) };
-  // A lost approval leaves the plan on offer, or the task stopped once its grant has landed. In any
-  // other phase, work went on without it.
+  // A lost approval leaves the plan on offer, or the task stopped once its grant has landed.
   const wentOn =
     last.wentOn ||
     !["plan_ready", "stopped"].includes(task.phase) ||
@@ -1231,14 +1203,12 @@ function accessDenied(error: unknown) {
 /**
  * Follows a project. `enter` settles whose it is before anything is read, and again when Rakazo
  * refuses a read, since another account may have signed in. It returns null to give up this watch.
- * `withdraw` names a task as soon as Rakazo can't read it, since a signal can discard that read.
- * `showProject` hands over every list of a project with an open task, since reading that can hang.
  */
 export function watchProject(
-  enter: (signal: AbortSignal) => Promise<{ client: Router; selection: RakazoSelection } | null>,
+  enter: (signal: AbortSignal) => Promise<({ client: Router } & ReadRequest) | null>,
   publish: (state: RakazoState) => void,
   withdraw: (taskId: string) => void,
-  showProject?: (list: ProjectList) => void,
+  showProject: (list: ProjectList) => void,
 ) {
   const stopped = new AbortController();
   const failed = new AbortController();
@@ -1261,13 +1231,7 @@ export function watchProject(
     }
   }
   // Settle the workspace before any other call, so every read and the stream act in the same one.
-  async function start({
-    client,
-    selection: chosen,
-  }: {
-    client: Router;
-    selection: RakazoSelection;
-  }) {
+  async function start({ client, selection: chosen, skipTask }: { client: Router } & ReadRequest) {
     const spaceId =
       chosen.spaceId ??
       decodeNavigation(await client.spaces.list(undefined, { signal, context: { spaceId: null } }))
@@ -1277,11 +1241,8 @@ export function watchProject(
     let authorized: ReturnType<typeof readAuthorizedRepositories> | undefined;
     // Model connections change in Rakazo's settings; focus and reconnect read them again.
     const connections = readModelConnections(client, spaceId, signal);
-    // The last list asked for. It covers every signal until it starts, so one is read at a time and
-    // at most one waits.
     let newestList = Promise.resolve();
     let listWaiting = false;
-    // The one read of the open task, with the newest list that still has the row it was asked for.
     let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
     function refresh() {
       if (listWaiting) return;
@@ -1296,7 +1257,7 @@ export function watchProject(
       if (signal.aborted) return;
       if (selection.projectId === undefined && list.project)
         selection = { spaceId, projectId: list.project.id };
-      const { task } = list;
+      const task = skipTask ? undefined : list.task;
       if (opening && !(task && sameRow(opening.row, task))) {
         opening.outdated.abort();
         opening = null;
@@ -1306,7 +1267,7 @@ export function watchProject(
         publish({ kind: "ready", data });
         return;
       }
-      showProject?.(list);
+      showProject(list);
       if (opening) opening.list = list;
       else void openTask(list, task);
     }
@@ -1317,12 +1278,10 @@ export function watchProject(
       opening = reading;
       try {
         const read = await readTask(client, spaceId, row, current, withdraw);
-        // A signal may have outdated this answer, so the list it asked for decides first.
         await newestList;
         if (current.aborted) return;
         opening = null;
         const readAgain = reading.list !== list;
-        // `withdraw` has already taken an unreadable task off, and the next read may bring it back.
         if (read.evidence || !readAgain)
           publish({ kind: "ready", data: withTask(reading.list, read) });
         if (readAgain) void openTask(reading.list, row);

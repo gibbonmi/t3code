@@ -785,7 +785,7 @@ export class RakazoSessionStore extends Context.Service<
 >()("@t3tools/web/connection/storage/RakazoSessionStore") {}
 
 // The released app shares this catalog and drops fields it doesn't know, but keeps credentials
-// whose connection it doesn't have. No connection id starts with "rakazo:".
+// whose connection it doesn't have.
 const RAKAZO_SESSION_ID = "rakazo:session";
 const RakazoSessionJson = Schema.fromJsonString(Schema.Unknown);
 const decodeRakazoSession = Schema.decodeOption(RakazoSessionJson);

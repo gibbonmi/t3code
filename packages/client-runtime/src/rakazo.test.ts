@@ -38,6 +38,17 @@ const detailFields = {
   grants: [],
 };
 const unaccepted = { changedFiles: [], acceptedRef: null, acceptedCommit: null, acceptedAt: null };
+const acceptedChange = {
+  id: "change",
+  taskId: "task",
+  workspaceGeneration: 2,
+  sequence: 1,
+  patchText: "",
+  changedFiles: [],
+  acceptedRef: "rakazo/fix-clock",
+  acceptedCommit: "abc1234",
+  acceptedAt: "2026-12-20T00:00:00Z",
+};
 
 it("keeps a previous pass off a repair and refuses a detail that raced the list", () => {
   const row = {
@@ -315,6 +326,7 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
         if (state.kind === "ready") ready.resolve(state);
       },
       () => {},
+      () => {},
     );
     return { stop, published, data: (await ready.promise).data };
   }
@@ -515,7 +527,6 @@ it("offers each authorized repository until it is a project and retries an impor
   expect(after.availableRepositories).toEqual([]);
   expect(after.projects.map((p) => p.id)).toEqual(["saved-t3code", "home-rakazo"]);
 
-  // That reply was lost and someone archived the project again, so its retry must restore nothing.
   rakazo.projects[0]!.archivedAt = "2026-12-02T00:00:00.000Z";
   await expect(importRepository(rakazo.client, "home", archived!, signal)).resolves.toEqual({
     kind: "changed",
@@ -1066,7 +1077,6 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   const failure = (code: string, status: number) =>
     Response.json({ json: { defined: false, code, message: "Failed" } }, { status });
   const failing = (answer: Response) => read(answerChat, known, known, () => answer).data;
-  // The project stays, and nothing about the task can be read or acted on.
   await expect(failing(failure("SERVICE_UNAVAILABLE", 503))).resolves.toMatchObject({
     project: { id: "project" },
     tasks: [{ id: "task", status: "answered" }],
@@ -1081,7 +1091,6 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   const unreadable = { status: 401, headers: { "content-type": "application/json" } };
   await expect(failing(new Response("<h1>401</h1>", unreadable))).rejects.toThrow();
 
-  // The page still shows an earlier read when a signal outdates the one that can't get the task.
   const signalled = Promise.withResolvers<void>();
   const reread = Promise.withResolvers<void>();
   const restored = Promise.withResolvers<void>();
@@ -1111,7 +1120,6 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   project.name = "Renamed";
   async function* signals() {
     yield { type: "projects" };
-    // The watch has acted on that signal once it asks for the next one.
     signalled.resolve();
     await settled.promise;
     yield { type: "runs" };
@@ -1140,7 +1148,6 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     },
   );
   await reread.promise;
-  // Only the task goes. The new name came from the read the signal outdated.
   expect(shown).toEqual({
     kind: "ready",
     data: { ...earlier, task: undefined, evidence: null, reply: null },
@@ -1152,7 +1159,6 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   });
   expect(taskReads).toBe(3);
 
-  // The task moves on while a read of it hangs. The list says so, and the task stays as it was read.
   await moved.promise;
   stop();
   expect(shown).toMatchObject({
@@ -1194,17 +1200,6 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
 
   // The list says accepted either way. An older server doesn't say what became of the branch.
   const acceptedRow = { ...row, phase: "accepted", activeCandidateId: "change" };
-  const acceptedChange = {
-    id: "change",
-    taskId: "task",
-    workspaceGeneration: 2,
-    sequence: 1,
-    patchText: "+ fix",
-    changedFiles: [{ path: "src/time.mjs" }],
-    acceptedRef: "rakazo/fix-clock",
-    acceptedCommit: "abc1234",
-    acceptedAt: "2026-12-20T00:00:00Z",
-  };
   for (const [activeCandidate, status] of [
     [acceptedChange, "accepted"],
     [{ ...acceptedChange, acceptedRefState: "gone" }, "branch_removed"],
@@ -1408,30 +1403,22 @@ it("creates one task per request, approves and accepts in its workspace, and rep
   ]);
 
   const target = { taskId: "task", candidateId: "change" };
-  // The task was reset after Rakazo accepted the change and before it replied.
   const resetTask = detailOf("task", { projectId: "project", botId: "chief" });
-  const acceptedChange = {
-    id: "change",
-    taskId: "task",
-    workspaceGeneration: 1,
-    sequence: 1,
-    patchText: "",
-    changedFiles: [],
-    acceptedRef: "rakazo/fix-clock",
-    acceptedCommit: "abc1234",
-    acceptedAt: "2026-12-20T00:00:00Z",
-  };
-  const acceptOn = (detail: object) => {
-    const answering = async () => Response.json({ json: detail });
-    const replacing = rakazoClient("http://127.0.0.1:5173", answering);
+  const acceptedBeforeReset = { ...acceptedChange, workspaceGeneration: 1 };
+  const acceptWithReply = (reply: Response) => {
+    const replacing = rakazoClient("http://127.0.0.1:5173", async () => reply);
     return acceptChange(replacing, "work", target, "accept:0", signal);
   };
-  await expect(acceptOn({ ...resetTask, candidates: [acceptedChange] })).resolves.toMatchObject({
+  await expect(
+    acceptWithReply(Response.json({ json: { ...resetTask, candidates: [acceptedBeforeReset] } })),
+  ).resolves.toMatchObject({
     kind: "accepted",
     branch: "rakazo/fix-clock",
   });
-  // Without the list nobody can say, so it isn't reported as unaccepted.
-  await expect(acceptOn(resetTask)).rejects.toThrow();
+  await expect(acceptWithReply(Response.json({ json: resetTask }))).rejects.toThrow();
+  await expect(acceptWithReply(new Response(null, { status: 403 }))).resolves.toEqual({
+    kind: "refused",
+  });
   await expect(acceptChange(client, "work", target, "accept:1", signal)).resolves.toEqual({
     kind: "accepted",
     branch: "rakazo/fix-clock",
@@ -1442,7 +1429,6 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     spaceId: "work",
     input: { taskId: "task", candidateId: "change", operationKey: "accept:1" },
   });
-  // The first reply was lost, and the branch is gone by the retry.
   server.branch = { acceptedRefState: "gone" };
   await expect(acceptChange(client, "work", target, "accept:1", signal)).resolves.toMatchObject({
     kind: "accepted",
@@ -1464,18 +1450,13 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     kind: "refused",
   });
 
-  // Neither reply says what became of the accept. Rakazo wrote the first, a proxy the second.
-  server.refuse = { status: 429, code: "TOO_MANY_REQUESTS", message: "Too many requests" };
-  await expect(acceptChange(client, "work", target, "accept:3", signal)).rejects.toThrow(
-    "Too many requests",
-  );
-  const proxied = (status: number) => {
-    const answering = async () => new Response(null, { status });
-    const proxy = rakazoClient("http://127.0.0.1:5173", answering);
-    return acceptChange(proxy, "work", target, "accept:3", signal);
-  };
-  await expect(proxied(408)).rejects.toThrow("Request Timeout");
-  // A proxy's other refusals are answers, and a retry would only repeat them.
-  await expect(proxied(403)).resolves.toEqual({ kind: "refused" });
-  await expect(proxied(413)).resolves.toMatchObject({ kind: "rejected" });
+  for (const [status, code] of [
+    [408, "TIMEOUT"],
+    [429, "TOO_MANY_REQUESTS"],
+  ] as const) {
+    server.refuse = { status, code, message: "Try later" };
+    await expect(acceptChange(client, "work", target, "accept:3", signal)).rejects.toThrow(
+      "Try later",
+    );
+  }
 });

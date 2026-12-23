@@ -112,14 +112,12 @@ it("keeps the desktop session until Rakazo rejects it or the person signs out", 
   await sessionButton.click();
   await expect.element(screen.getByLabelText("Email")).toBeVisible();
 
-  // This login never reaches the catalog, which still holds the one ended before it.
   await signIn("third@example.com");
   await expect.element(offline).toBeVisible();
   await sessionButton.click();
   await expect.element(screen.getByLabelText("Email")).toBeVisible();
   expect(catalog).toContain("new-session");
   const restarted: typeof import("../connection/rakazoSession") = await import(
-    // A second copy of the module starts without the first one's memory, as a restart does.
     /* @vite-ignore */ new URL("../connection/rakazoSession.ts?restarted", import.meta.url).href
   );
   await expect(restarted.rakazoSessions(origin).restore()).resolves.toBeNull();
