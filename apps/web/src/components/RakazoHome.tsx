@@ -47,6 +47,7 @@ import { cn, randomUUID } from "../lib/utils";
 import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import { RakazoNote } from "./RakazoNote";
 import { forgetVisit, keepPlace, openVisit, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
@@ -237,6 +238,7 @@ function ImportReview({
   repository,
   status,
   refusal,
+  takesFocus,
   onCancel,
   onConfirm,
 }: {
@@ -246,16 +248,19 @@ function ImportReview({
   repository: AvailableRepository;
   status: "open" | "sending" | "failed";
   refusal: string | undefined;
+  takesFocus: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  // Read once, or closing the note over this review would pull the focus here.
+  const [focusesOnMount] = useState(takesFocus);
   const sending = status === "sending";
   const restore = repository.archived !== null;
   return (
     <div
       role="group"
       tabIndex={-1}
-      ref={focusOnMount}
+      ref={focusesOnMount ? focusOnMount : undefined}
       aria-labelledby={`${labelId}-project ${labelId}-workspace`}
       aria-busy={sending}
       onKeyDown={(event) => {
@@ -447,6 +452,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       active = false;
     };
   }, [origin]);
+  // False from when the window or network comes back, or Rakazo refuses a read, until the account
+  // check answers.
+  const [accountChecked, setAccountChecked] = useState(false);
+  // While the note is open, an import must not take the focus from it.
+  const [noteOpen, setNoteOpen] = useState(false);
   // One import at a time, bound to the workspace it was reviewed in.
   const [review, setReview] = useState<{
     spaceId: string;
@@ -732,6 +742,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       return bound;
     });
     setVisit(next);
+    setAccountChecked(true);
+    if (next !== current) setNoteOpen(false);
     if (next === current || (!current && !next.place)) return next;
     // An account that comes back opens what it left. Another one starts on its own default.
     openAt({ ...next.place });
@@ -799,6 +811,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     let entered: RakazoVisit | null = null;
     const stop = watchProject(
       async (signal) => {
+        // Only a refused read asks again within one watch.
+        if (entered) setAccountChecked(false);
         const owner = session ? session.resumeId : await readAccount(connection, signal);
         signal.throwIfAborted();
         entered = enter(owner, entered);
@@ -809,8 +823,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       (list) => setState((shown) => showList(shown, list)),
       setBroken,
     );
-    const refocus = () => setRequest({ ...opened.current });
-    const reconnect = () => setRequest({ selection: opened.current.selection });
+    const reread = (next: ReadRequest) => {
+      // The last check may still answer before this one starts, and must not unlock the note.
+      stop();
+      setAccountChecked(false);
+      setRequest(next);
+    };
+    const refocus = () => reread({ ...opened.current });
+    const reconnect = () => reread({ selection: opened.current.selection });
     const disconnect = () => {
       stop();
       receive({ kind: "offline" }, request.selection, entered);
@@ -926,9 +946,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     !savesPick(nextTurn.own, heldSwitch.pick)
       ? { pick: heldSwitch.pick, status: heldSwitch.status }
       : null;
-  const focusProjectId = focusAfter && "projectId" in focusAfter ? focusAfter.projectId : null;
+  const mountFocus = noteOpen ? null : focusAfter;
+  const focusProjectId = mountFocus && "projectId" in mountFocus ? mountFocus.projectId : null;
   const focusRepositoryKey =
-    focusAfter && "repositoryKey" in focusAfter ? focusAfter.repositoryKey : null;
+    mountFocus && "repositoryKey" in mountFocus ? mountFocus.repositoryKey : null;
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, gt`Rakazo projects`)}
@@ -937,12 +958,12 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     >
       <WorkspacePageHeader electron={isElectron} className="@container/rakazo-header">
         <LayersIcon
-          className={cn("size-4 shrink-0 text-primary", data && "@max-lg/rakazo-header:hidden")}
+          className={cn("size-4 shrink-0 text-primary", data && "@max-xl/rakazo-header:hidden")}
         />
         <h1
           className={cn(
             "truncate font-medium text-sm",
-            data && "shrink-0 @max-lg/rakazo-header:sr-only",
+            data && "shrink-0 @max-xl/rakazo-header:sr-only",
           )}
         >
           <T>Rakazo projects</T>
@@ -950,7 +971,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         {data && (
           <Menu>
             <MenuTrigger render={<Button variant="ghost" size="sm" className="min-w-0 shrink" />}>
-              <span className="text-muted-foreground @max-lg/rakazo-header:sr-only">
+              <span className="text-muted-foreground @max-xl/rakazo-header:sr-only">
                 <T>Workspace</T>
               </span>
               <span className="truncate">{data.workspace.name}</span>
@@ -978,18 +999,27 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           </Menu>
         )}
         <div className="ms-auto flex gap-2">
+          {visit && (
+            <RakazoNote
+              key={visit.owner}
+              visit={visit}
+              accountChecked={accountChecked}
+              open={noteOpen}
+              setOpen={setNoteOpen}
+            />
+          )}
           {signedIn && (
             <Button variant="ghost" size="sm" onClick={signOut}>
-              <LogOutIcon className="hidden @max-2xl/rakazo-header:block" />
-              <span className="@max-2xl/rakazo-header:sr-only">
+              <LogOutIcon className="hidden @max-3xl/rakazo-header:block" />
+              <span className="@max-3xl/rakazo-header:sr-only">
                 <T>Sign out of Rakazo</T>
               </span>
             </Button>
           )}
           {(!rakazoDesktopUrl || signedIn) && (
             <Button variant="outline" size="sm" onClick={() => select(opened.current.selection)}>
-              <RefreshCwIcon className="hidden @max-lg/rakazo-header:block" />
-              <span className="@max-lg/rakazo-header:sr-only">
+              <RefreshCwIcon className="hidden @max-xl/rakazo-header:block" />
+              <span className="@max-xl/rakazo-header:sr-only">
                 <T>Refresh</T>
               </span>
             </Button>
@@ -1168,6 +1198,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                           repository={repository}
                           status={activeReview.status}
                           refusal={activeReview.refusal}
+                          takesFocus={!noteOpen}
                           onCancel={() => {
                             setReview(null);
                             setFocusAfter({ repositoryKey: repository.repositoryKey });
