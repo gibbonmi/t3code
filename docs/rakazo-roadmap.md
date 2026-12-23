@@ -1,6 +1,6 @@
 # Rakazo in T3 Code
 
-**Updated 23 December 2026 · Next: merge the Rakazo sync and use the pair for one real task**
+**Updated 23 December 2026 · Next: update the running pair and use it for one real task**
 
 A developer reviewing a change has an idea, a second agent asks for permission and CI fails in another repository. They capture the idea, finish the review and close the laptop. Tomorrow, opening T3 should tell them what still needs a decision, what someone else owns and exactly where to resume. They should be able to trust that answer without reopening every conversation.
 
@@ -58,11 +58,11 @@ These changes were tested with synthetic replies and disposable data. They have 
 
 ### 3. Bring both forks up to date
 
-- **Prepared on 23 December.** T3 is on v0.1.17, published as `rakazo/desktop-0.1.17`. Rakazo v0.41.0 waits in [PR 65](https://github.com/gibbonmi/rakazo/pull/65), which needs a merge commit. An independent review caught one feature clash that no test covered: upstream reopened the last chat before the fork could open Projects.
-- **Still open.** Merge PR 65 with the API and worker stopped, because the database refuses new Projects tasks until its last migration has run. Then move the desktop app to v0.1.17 and its page to the new branch.
+- **Done on 23 December.** T3 is on v0.1.17, published as `rakazo/desktop-0.1.17`. Rakazo main is on v0.41.0 since [PR 65](https://github.com/gibbonmi/rakazo/pull/65). An independent review caught one feature clash that no test covered: upstream reopened the last chat before the fork could open Projects.
+- **Still open.** Update the local Rakazo after a backup, with the API and worker stopped, because the database refuses new Projects tasks until its last migration has run. Then move the desktop app to v0.1.17 and its page to the new branch.
 - **Scope.** Follow the `upstream-sync` skill. The two forks can go separately, and neither is blocked by unpublished work.
 - **Known trap.** Upstream's side chats migration redefines two `threads` constraints that the Projects migrations also changed. Git merges this cleanly, but the database would then reject new Projects tasks. The maintainer approved a fork migration that sorts last and allows both.
-- **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. For R6, preparing both syncs took about an hour of agent time and three short messages from the maintainer. The review and merge are not counted yet.
+- **Proof and recovery.** Exercise a new Projects task and a side chat on a disposable copy of the migrated database. Roll back the whole pair and its state copy on any discrepancy. For R6, preparing both syncs took about an hour of agent time and three short messages from the maintainer.
 
 ### 4. Make the return trial fair, then run it with people
 

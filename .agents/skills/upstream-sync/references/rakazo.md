@@ -10,7 +10,7 @@
 
 **Migrations.** Upstream migrations can sort before ours, so they run in a different order on an existing fork database than on a new one. Apply the merged set with `pnpm --filter @rakazo/db migrate` to a new disposable database and to one first migrated at `forkSha`. Matching schemas are not enough, since both can lose the same fork rule. On each, create one row of every kind the fork's migrations added, including a Projects task thread. Repair a clash with a new fork migration that sorts last and allows both sides' cases. Never edit a migration that has been released.
 
-**Gates.** `pnpm checks`, `pnpm lint`, `pnpm check`, the migration test above, and the tests covering the resolved files. CI on the PR runs the full suites.
+**Gates.** Run them on the final commit, again after any later edit: `pnpm checks`, `pnpm lint`, `pnpm check`, `pnpm build && node scripts/checks/bundle-size.mjs`, the migration test above, and the tests covering the resolved files. CI on the PR runs the full suites.
 
 **Apps we do not ship.** T3 Code is the frontend, so the fork uses neither the mobile nor the desktop app. When you run the whole unit suite, name the folders we use: `pnpm exec vitest run apps/api apps/cli apps/web apps/worker packages`. An `--exclude` does not reach every Vitest project. Resolve conflicts in `apps/mobile` and `apps/desktop` by the usual rules and keep both in `pnpm check`, because they share code with the server. A failing test that covers only those two apps does not block the PR, so name it in the report. Keep testing `apps/web`, which T3 still opens for model connections, archiving, undo and recovery.
 
