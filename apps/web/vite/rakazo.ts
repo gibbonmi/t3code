@@ -5,6 +5,8 @@ import type { Plugin } from "vite-plus";
 const taskChat = "/rpc/threads/get";
 const continueTask = "/rpc/threads/send";
 const switchModel = "/rpc/devWorkspace/tasks/update";
+const stopRun = "/rpc/threads/stop";
+const retryRun = "/rpc/threads/retry";
 const mustNameWorkspace = new Set([
   "/rpc/computer/status",
   taskChat,
@@ -12,11 +14,16 @@ const mustNameWorkspace = new Set([
   "/rpc/devWorkspace/tasks/create",
   "/rpc/devWorkspace/plans/approve",
   "/rpc/devWorkspace/candidates/accept",
+  "/rpc/devWorkspace/candidates/undoAccept",
+  "/rpc/devWorkspace/checks/run",
+  "/rpc/devWorkspace/workspace/recover",
   continueTask,
   switchModel,
+  stopRun,
+  retryRun,
 ]);
 // These reach a whole chat or task, so the relay reads what they ask for first.
-const inspected = new Set([taskChat, continueTask, switchModel]);
+const inspected = new Set([taskChat, continueTask, switchModel, stopRun, retryRun]);
 const paths = new Set([
   ...mustNameWorkspace,
   "/api/auth/sign-in/email",
@@ -45,16 +52,17 @@ function setsOnlyModel(input: Record<string, unknown>) {
   );
 }
 
-/** Only a task's chat, Approve plan's continuation and a task's next model belong on these routes. */
+/** Only one task's chat, run, next model or Approve plan's continuation belongs on these routes. */
 function namesOneTask(path: string, body: string) {
   try {
     const sent = JSON.parse(body) as { json?: Record<string, unknown> };
     const input = sent?.json;
     if (!input || Object.keys(sent).length !== 1) return false;
     if (path === switchModel) return setsOnlyModel(input);
-    const { devTaskId, expectedThreadId, clientNonce, text } = input;
+    const { devTaskId, expectedThreadId, clientNonce, text, runId } = input;
     if (typeof devTaskId !== "string" || !devTaskId.trim()) return false;
-    if (path === taskChat) return Object.keys(input).length === 1;
+    if (path === taskChat || path === stopRun) return Object.keys(input).length === 1;
+    if (path === retryRun) return Object.keys(input).length === 2 && typeof runId === "string";
     if (typeof clientNonce !== "string") return false;
     const plan = /^continue:approve:v([1-9]\d*):g[1-9]\d*:write(?::[1-9]\d*)?$/.exec(clientNonce);
     return (

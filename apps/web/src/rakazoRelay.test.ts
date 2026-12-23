@@ -19,7 +19,7 @@ const opus = {
 };
 const followBot = { taskId: "task", modelProvider: null, modelId: null, thinkingLevel: null };
 
-it("passes on a model-only task update and a computer's status, each only in a named workspace", async () => {
+it("passes on a model-only task update, a computer's status and each task action, only in a named workspace", async () => {
   const received: Array<{ path: string | undefined; space: unknown; body: unknown }> = [];
   const api = NodeHttp.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -95,6 +95,25 @@ it("passes on a model-only task update and a computer's status, each only in a n
     expect(await send("/rpc/computer/status", bot, "")).toBe(403);
     expect(await send("/rpc/computer/recover", bot)).toBe(403);
     expect(received).toEqual([]);
+    // A stop or a retry that names no single task would reach a whole chat.
+    const everywhere = { json: { botId: "bot", runId: "run" } };
+    expect(await send("/rpc/threads/stop", everywhere)).toBe(403);
+    expect(await send("/rpc/threads/retry", everywhere)).toBe(403);
+    const change = { taskId: "task", candidateId: "change", operationKey: "key" };
+    const taskActions: ReadonlyArray<readonly [string, unknown]> = [
+      ["/rpc/threads/stop", { json: { devTaskId: "task" } }],
+      ["/rpc/threads/retry", { json: { devTaskId: "task", runId: "run" } }],
+      ["/rpc/devWorkspace/workspace/recover", { json: { taskId: "task" } }],
+      ["/rpc/devWorkspace/checks/run", { json: { ...change, checkName: "unit" } }],
+      ["/rpc/devWorkspace/candidates/undoAccept", { json: change }],
+    ];
+    for (const [path, body] of taskActions)
+      expect([path, await send(path, body, "")]).toEqual([path, 403]);
+    expect(received).toEqual([]);
+    for (const [path, body] of taskActions)
+      expect([path, await send(path, body)]).toEqual([path, 200]);
+    expect(received).toEqual(taskActions.map(([path, body]) => ({ path, space: "home", body })));
+    received.length = 0;
     expect(await send("/rpc/computer/status", bot)).toBe(200);
     expect(received).toEqual([{ path: "/rpc/computer/status", space: "home", body: bot }]);
   } finally {

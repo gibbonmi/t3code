@@ -76,6 +76,7 @@ const Detail = Schema.Struct({
   ...Task.fields,
   spaceId: Schema.String,
   threadId: Schema.String,
+  baseRef: Schema.String,
   interruptionReason: Schema.NullOr(Schema.String),
   version: Schema.Number,
   modelProvider: Schema.NullOr(Schema.String),
@@ -140,7 +141,7 @@ const Detail = Schema.Struct({
     }),
   ),
 });
-const decodeDetail = Schema.decodeUnknownSync(Detail);
+export const decodeDetail = Schema.decodeUnknownSync(Detail);
 const decodeCandidates = Schema.decodeUnknownSync(
   Schema.Struct({ candidates: Schema.optional(Schema.Array(Detail.fields.activeCandidate)) }),
 );
@@ -194,6 +195,18 @@ const isThread = Schema.is(
       }),
     ),
     activeRuns: Schema.optional(Schema.Array(Schema.Struct({ status: Schema.String }))),
+    // The open run, or the last one when it failed.
+    run: Schema.optional(
+      Schema.NullOr(
+        Schema.Struct({
+          id: Schema.String,
+          status: Schema.String,
+          trigger: Schema.String,
+          error: Schema.NullOr(Schema.String),
+          retryable: Schema.optional(Schema.Boolean),
+        }),
+      ),
+    ),
   }),
 );
 const isTextBlock = Schema.is(Schema.Struct({ kind: Schema.Literal("text"), text: Schema.String }));
@@ -235,7 +248,7 @@ export type AvailableRepository = {
 /** null only asks which workspace the session opens. */
 type WorkspaceContext = { spaceId: string | null };
 type Call<Input, Output = unknown> = Client<WorkspaceContext, Input, Output, unknown>;
-type Router = {
+export type Router = {
   me: Call<undefined>;
   spaces: { list: Call<undefined> };
   devWorkspace: {
@@ -275,17 +288,27 @@ type Router = {
     };
     candidates: {
       accept: Call<{ taskId: string; candidateId: string; operationKey: string }>;
+      undoAccept: Call<{ taskId: string; candidateId: string; operationKey: string }>;
+    };
+    workspace: {
+      recover: Call<{ taskId: string; action: RecoveryAction; operationKey: string }>;
+    };
+    checks: {
+      run: Call<{ taskId: string; candidateId: string; checkName: string; operationKey: string }>;
     };
   };
   threads: {
     get: Call<{ devTaskId: string }>;
     send: Call<{ devTaskId: string; expectedThreadId: string; text: string; clientNonce: string }>;
+    stop: Call<{ devTaskId: string }>;
+    retry: Call<{ devTaskId: string; runId: string }>;
   };
   models: { credentials: Call<undefined> };
   computer: { status: Call<{ botId: string }> };
   notifications: { subscribe: Call<undefined, AsyncIterable<{ type: string }>> };
 };
 type PlanOperation = "workspace.write" | "workspace.check";
+export type RecoveryAction = "capture_drift" | "clear_interruption" | "reset_to_base";
 
 function checkedOrigin(origin: string) {
   const url = new URL(origin);
@@ -356,7 +379,7 @@ export function taskGroup(status: string) {
   }
 }
 
-type Detail = typeof Detail.Type;
+export type Detail = typeof Detail.Type;
 type Plan = Detail["plans"][number];
 
 const ACCEPTABLE_PHASES = new Set([
@@ -368,16 +391,15 @@ const ACCEPTABLE_PHASES = new Set([
   "failed",
 ]);
 
-function recovering(detail: Detail) {
+export function recovering(detail: Detail) {
   return detail.reconciliation.driftDetected || detail.reconciliation.interrupted;
 }
 
 /**
- * Every key comes from the plan, so a repeat replays. Rakazo's own client makes the same grant
- * keys.
+ * The grants a plan still lacks. Every key comes from the plan, so a repeat replays. Rakazo's own
+ * client makes the same grant keys.
  */
-function planApproval(detail: Detail, plan: Plan) {
-  if (detail.phase !== "plan_ready" || plan.status !== "draft" || recovering(detail)) return null;
+export function missingGrants(detail: Detail, plan: Plan) {
   const grantsOf = (operation: PlanOperation, status: string) =>
     detail.grants.filter(
       (grant) =>
@@ -395,14 +417,23 @@ function planApproval(detail: Detail, plan: Plan) {
     ? ["workspace.write", "workspace.check"]
     : ["workspace.write"];
   return {
+    grants: operations
+      .filter((operation) => !grantsOf(operation, "granted") && !grantsOf(operation, "consumed"))
+      .map((operation) => ({ operation, operationKey: keyOf(operation) })),
+    writeKey: keyOf("workspace.write"),
+  };
+}
+
+function planApproval(detail: Detail, plan: Plan) {
+  if (detail.phase !== "plan_ready" || plan.status !== "draft" || recovering(detail)) return null;
+  const { grants, writeKey } = missingGrants(detail, plan);
+  return {
     taskId: detail.id,
     threadId: detail.threadId,
     planVersion: plan.version,
     workspaceGeneration: plan.workspaceGeneration,
-    grants: operations
-      .filter((operation) => !grantsOf(operation, "granted") && !grantsOf(operation, "consumed"))
-      .map((operation) => ({ operation, operationKey: keyOf(operation) })),
-    continueNonce: `continue:${keyOf("workspace.write")}`,
+    grants,
+    continueNonce: `continue:${writeKey}`,
   };
 }
 export type PlanApproval = NonNullable<ReturnType<typeof planApproval>> & {
@@ -468,6 +499,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         hasAnswer,
         threadId: detail.threadId,
         nextTurn,
+        detail,
       } as const;
     return {
       kind: "empty",
@@ -475,6 +507,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
       hasAnswer,
       threadId: detail.threadId,
       nextTurn,
+      detail,
     } as const;
   }
   const checks = new Map<string, (typeof detail.checks)[number]>();
@@ -498,6 +531,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
     interruptionReason,
     hasAnswer,
     nextTurn,
+    detail,
     accept:
       acceptedAt === null &&
       candidate.changedFiles.length > 0 &&
@@ -524,6 +558,11 @@ function taskChat(expected: ChatOwner, thread: unknown) {
     return null;
   return thread;
 }
+
+function taskRun(expected: ChatOwner, read: unknown) {
+  return taskChat(expected, read)?.run ?? null;
+}
+export type TaskRun = NonNullable<ReturnType<typeof taskRun>>;
 
 function planInChat(
   { spaceId, botId }: Omit<ChatOwner, "threadId">,
@@ -664,9 +703,10 @@ type ProjectRead = ReturnType<typeof withTask>;
 type TaskRead = {
   evidence: ReturnType<typeof planInChat> | null;
   reply: ReturnType<typeof taskReply>;
+  run: TaskRun | null;
   requestedId: string | undefined;
 };
-const unread: TaskRead = { evidence: null, reply: null, requestedId: undefined };
+const unread: TaskRead = { evidence: null, reply: null, run: null, requestedId: undefined };
 
 async function readList(
   client: Router,
@@ -764,10 +804,14 @@ async function readTask(
     evidence?.kind === "empty"
       ? taskReply({ spaceId, threadId: evidence.threadId, botId: row.bot.id }, thread)
       : null;
-  return { evidence, reply, requestedId: row.id };
+  const run =
+    evidence && evidence.kind !== "changed"
+      ? taskRun({ spaceId, threadId: evidence.detail.threadId, botId: row.bot.id }, thread)
+      : null;
+  return { evidence, reply, run, requestedId: row.id };
 }
 
-function withTask(list: ProjectList, { evidence, reply, requestedId }: TaskRead) {
+function withTask(list: ProjectList, { evidence, reply, run, requestedId }: TaskRead) {
   const task =
     list.task && evidence
       ? { ...list.task, status: taskStatus(list.task, evidence, reply?.state ?? null) }
@@ -778,6 +822,7 @@ function withTask(list: ProjectList, { evidence, reply, requestedId }: TaskRead)
     task,
     evidence,
     reply,
+    run,
     requestedId,
     outdated: false,
     wentOn: false,
@@ -982,7 +1027,7 @@ function taskTitle(prompt: string) {
 }
 
 /** No write ends the sign-in, since Rakazo also answers 401 for a workspace the person has left. */
-function refusal(error: unknown) {
+export function refusal(error: unknown) {
   if (!(error instanceof ORPCError)) throw error;
   // Rakazo's own client counts these as uncertain delivery, so a retry must keep its key.
   if (error.status === 408 || error.status === 429) throw error;
