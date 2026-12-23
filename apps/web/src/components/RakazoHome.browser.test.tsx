@@ -246,6 +246,8 @@ function serveRakazo({
     run: null as { id: string; status: string; error: string | null } | null,
     activeRuns: [] as Array<{ id: string; status: string }>,
     lose: false,
+    /** What a message or an answer waits for before Rakazo replies. */
+    hold: null as Promise<void> | null,
     refuse: null as { code: string; status: number; message: string } | null,
     nonces: new Set<string | undefined>(),
   };
@@ -461,6 +463,7 @@ function serveRakazo({
         });
       case "/rpc/threads/answer":
       case "/rpc/threads/answerToolQuestion":
+        await chat.hold;
         if (chat.refuse)
           return Response.json(
             { json: { defined: false, ...chat.refuse } },
@@ -469,6 +472,12 @@ function serveRakazo({
         return Response.json({ json: { ok: true } });
       case "/rpc/threads/send":
         if (sent.clientNonce?.startsWith("t3:")) {
+          await chat.hold;
+          if (chat.refuse)
+            return Response.json(
+              { json: { defined: false, ...chat.refuse } },
+              { status: chat.refuse.status },
+            );
           // Rakazo keeps one message for each key.
           if (!chat.nonces.has(sent.clientNonce))
             chat.messages.push(said(100 + chat.nonces.size, "user", sent.text ?? ""));
@@ -1503,6 +1512,23 @@ it("sends a follow-up once, keeps each task's draft, and says when a task takes 
     spaceId: "home",
     input: { devTaskId: "clock", expectedThreadId: "thread", text: "Keep the seconds." },
   });
+
+  const reply = Promise.withResolvers<void>();
+  rakazo.chat.hold = reply.promise;
+  rakazo.chat.refuse = { code: "CONFLICT", status: 409, message: "Another chat is open" };
+  await composer.fill("Drop the seconds.");
+  await screen.getByRole("button", { name: "Send" }).click();
+  await screen.getByRole("button", { name: /^Speed up the tests/ }).click();
+  await expect.element(composer).toHaveValue("");
+  await clock.click();
+  await expect.element(screen.getByRole("button", { name: /Sending…$/ })).toBeVisible();
+  await expect.element(screen.getByText(/Rakazo didn't answer/)).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /^Speed up the tests/ }).click();
+  await expect.element(composer).toHaveValue("");
+  reply.resolve();
+  await clock.click();
+  await expect.element(screen.getByText("Another chat is open")).toBeVisible();
+  await expect.element(composer).toHaveValue("Drop the seconds.");
 });
 
 it("answers a bot's question in the person's words or its choices, and keeps a refused answer", async () => {
@@ -1558,12 +1584,16 @@ it("answers a bot's question in the person's words or its choices, and keeps a r
   await expect.element(words).toHaveValue("Both of them");
 
   rakazo.chat.refuse = null;
+  const reply = Promise.withResolvers<void>();
+  rakazo.chat.hold = reply.promise;
   await screen.getByRole("button", { name: "The one in the footer" }).click();
-  await expect.element(words).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("textbox", { name: "Message Chief" })).toHaveFocus();
   await screen.getByRole("spinbutton", { name: "Minutes" }).fill("30");
   await screen.getByRole("button", { name: "Accept" }).click();
+  await expect.poll(() => rakazo.writes).toHaveLength(3);
+  reply.resolve();
+  await expect.element(words).not.toBeInTheDocument();
   await expect.element(screen.getByRole("spinbutton")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("textbox", { name: "Message Chief" })).toHaveFocus();
   const task = { devTaskId: "clock", expectedThreadId: "thread" };
   const answer = { ...task, runId: "run", messageId: "question" };
   expect(rakazo.writes.map(({ path, input }) => [path, input])).toEqual([

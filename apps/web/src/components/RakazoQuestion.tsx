@@ -6,9 +6,10 @@ import {
   type Question,
   type QuestionField,
 } from "@t3tools/client-runtime/rakazo-chat";
+import type { Attempt, Refusal } from "@t3tools/client-runtime/rakazo-reply";
 import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, CircleAlertIcon } from "lucide-react";
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
@@ -16,10 +17,21 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./u
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
 
-export type AnswerStatus = { kind: "sending" | "failed" } | { kind: "rejected"; message: string };
-
 const INPUT_TYPES = { email: "email", uri: "url", date: "date", "date-time": "datetime-local" };
 const OWN_WORDS = "words";
+
+export function RefusalWords({
+  refusal,
+  project,
+}: {
+  refusal: Refusal;
+  project: { name: string };
+}) {
+  const gt = useGT();
+  return refusal.kind === "rejected"
+    ? refusal.message
+    : gt`Rakazo denied access to ${{ repository: project.name }}`;
+}
 
 function QuestionFieldInput({
   field,
@@ -118,29 +130,37 @@ function QuestionFieldInput({
 export function RakazoQuestion({
   question,
   botName,
+  project,
   taskUrl,
+  current,
   draft,
-  status,
+  answer: status,
   onDraft,
   onAnswer,
+  onDismiss,
 }: {
   question: Question;
   botName: string;
+  project: { name: string };
   taskUrl: string;
+  /** False while the last read of this chat failed, so the question may have moved on. */
+  current: boolean;
   draft: FormDraft | undefined;
-  status: AnswerStatus | null;
+  answer: Attempt | undefined;
   onDraft: (draft: FormDraft) => void;
-  onAnswer: (answer: Answer) => void;
+  onAnswer: (answer: Answer, card: HTMLElement | null) => void;
+  onDismiss: (card: HTMLElement | null) => void;
 }) {
   const gt = useGT();
   const titleId = useId();
+  const card = useRef<HTMLElement>(null);
   const { asks } = question;
   const busy = status?.kind === "sending";
-  const off = busy || question.state !== "open";
+  const off = busy || !current || question.state !== "open";
   const form = asks.kind === "form" ? (draft ?? formDraft(asks.fields)) : {};
   const words = typeof draft?.[OWN_WORDS] === "string" ? draft[OWN_WORDS] : "";
   function answer(next: Answer) {
-    if (!off) onAnswer(next);
+    if (!off) onAnswer(next, card.current);
   }
   function answerInWords() {
     const text = words.trim();
@@ -148,6 +168,7 @@ export function RakazoQuestion({
   }
   return (
     <section
+      ref={card}
       aria-labelledby={titleId}
       aria-busy={busy}
       className="grid grid-cols-1 gap-3 rounded-xl border border-primary/40 p-3 wrap-anywhere text-sm"
@@ -254,15 +275,30 @@ export function RakazoQuestion({
           <ArrowUpRightIcon className="size-3.5" />
         </a>
       )}
-      {status && status.kind !== "sending" && (
+      {!current && asks.kind !== "elsewhere" && (
+        <p className="text-muted-foreground text-xs">
+          <T>Answers can be sent once the conversation is read.</T>
+        </p>
+      )}
+      {status && status.kind !== "sending" && status.kind !== "sent" && (
         <p role="alert" className="flex items-start gap-1.5 text-destructive-foreground">
           <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
-          {status.kind === "rejected" ? (
-            status.message
-          ) : (
+          {status.kind === "failed" ? (
             <T>Rakazo didn't answer. Your answer may not have arrived, so send it again.</T>
+          ) : (
+            <RefusalWords refusal={status} project={project} />
           )}
         </p>
+      )}
+      {!busy && question.state !== "open" && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="justify-self-end"
+          onClick={() => onDismiss(card.current)}
+        >
+          <T>Dismiss</T>
+        </Button>
       )}
     </section>
   );
