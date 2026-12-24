@@ -233,6 +233,10 @@ function serveRakazo({
   const botStatus: Record<string, string> = {};
   const computer = { state: "running", answers: true };
   let signals: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const signal = (type: string) =>
+    signals?.enqueue(
+      new TextEncoder().encode(`event: message\ndata: ${JSON.stringify({ json: { type } })}\n\n`),
+    );
   // Whose cookies the browser holds, if anyone's.
   const signedIn = { as: "first" as string | null, next: null as string | null };
   const creates: Array<string | null> = [];
@@ -584,6 +588,9 @@ function serveRakazo({
           new ReadableStream<Uint8Array>({
             start: (stream) => {
               signals = stream;
+              // Rakazo opens every stream by saying that anything may have changed.
+              for (const type of ["roster", "capabilities", "runs", "projects"]) signal(type);
+              for (const type of ["deploymentModel", "preferences"]) signal(type);
             },
           }),
           { headers: { "Content-Type": "text/event-stream" } },
@@ -597,10 +604,7 @@ function serveRakazo({
     bots,
     botStatus,
     computer,
-    signal: (type: string) =>
-      signals?.enqueue(
-        new TextEncoder().encode(`event: message\ndata: ${JSON.stringify({ json: { type } })}\n\n`),
-      ),
+    signal,
     accepts,
     controls,
     offerChange: (id: string, sequence: number) => {
@@ -1275,6 +1279,67 @@ it("never shows the default an earlier visit read while Rakazo may run another",
     .toHaveAccessibleName("Model for Chief: Loading…");
   relisted.resolve();
   await expect.element(ask).not.toHaveAttribute("aria-disabled");
+});
+
+it("keeps the reported default through an import, an ask, an approval and an acceptance until Rakazo signals a change", async () => {
+  const report = (modelId: string) => ({ provider: "openai-compatible", modelId });
+  const reported = { chief: report(opus) as Record<string, unknown> };
+  const rakazo = serveRakazo({
+    connections: [t3CodeConnection],
+    botModel: { provider: null, modelId: null },
+    reported,
+  });
+  rakazo.releaseCreate();
+  rakazo.releaseTask();
+  const listings = () =>
+    rakazo.requests.filter(({ path }) => path.endsWith("/capabilities")).length;
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const button = (name: string) => screen.getByRole("button", { name });
+  const model = screen.getByRole("button", { name: /^Model for Chief/ });
+  const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
+  let defaultLeft = false;
+  const watched = new MutationObserver(() => {
+    defaultLeft ||= document.querySelector('[aria-label="Model for Chief: Loading…"]') !== null;
+  });
+  await button("Import… rakazo").click();
+  expect(listings()).toBe(1);
+
+  // A listing that never ends leaves the default loading for good once anything outdates it.
+  const listed = Promise.withResolvers<void>();
+  rakazo.controls.holdListing = listed.promise;
+  watched.observe(document.body, { attributes: true, childList: true, subtree: true });
+  await button("Import project").click();
+  await expect.element(model).toHaveAccessibleName(/Claude Opus 5.5/);
+  await prompt.fill("Fix the clock");
+  await button("Ask Chief").click();
+  await button("Approve plan v1").click();
+  await button("Accept on new branch").click();
+  await expect.element(screen.getByText("Accepted", { exact: true }).first()).toBeVisible();
+  await prompt.fill("Fix the bell");
+  await expect.element(button("Ask Chief")).not.toHaveAttribute("aria-disabled");
+  watched.disconnect();
+  expect(defaultLeft).toBe(false);
+
+  const loading = () => expect.element(model).toHaveAccessibleName("Model for Chief: Loading…");
+  reported.chief = report(gpt);
+  rakazo.signal("deploymentModel");
+  await loading();
+  await expect.element(button("Ask Chief")).toHaveAttribute("aria-disabled", "true");
+  listed.resolve();
+  await expect.element(model).toHaveAccessibleName(/GPT-5.5/);
+
+  const relisted = Promise.withResolvers<void>();
+  rakazo.controls.holdListing = relisted.promise;
+  rakazo.signal("preferences");
+  await loading();
+  relisted.resolve();
+  await expect.element(model).toHaveAccessibleName(/GPT-5.5/);
+
+  // A stream that has gone quiet may have missed a change.
+  rakazo.controls.holdListing = new Promise(() => {});
+  using _later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+  window.dispatchEvent(new Event("focus"));
+  await loading();
 });
 
 it("names a model T3 or Rakazo can't run now and asks nothing until another is picked", async () => {
