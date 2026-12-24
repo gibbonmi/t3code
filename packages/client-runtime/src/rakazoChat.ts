@@ -102,7 +102,7 @@ const isToolQuestionBlock = Schema.is(
 export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId"> & {
   approvals: ReadonlyArray<PlanApproved>;
 };
-type PlanApproved = { planVersion: number; grantedAt: string };
+type PlanApproved = { planVersion: number; status: string; grantedAt: string };
 export type TaskRun = typeof Run.Type;
 export type ChatOwner = { spaceId: string; threadId: string; botId: string };
 
@@ -216,6 +216,19 @@ export function goAhead(planVersion: number) {
   return `Plan v${planVersion} is approved. Continue implementing the approved plan.`;
 }
 
+/** Whether a chat holds the go-ahead of an approval made when `promptSeq` was its newest prompt. */
+export function hasGoAhead(
+  chat: TaskChat,
+  { planVersion, promptSeq }: { planVersion: number; promptSeq: number | null },
+) {
+  return chat.messages.some(
+    ({ role, seq, blocks }) =>
+      role === "user" &&
+      seq > (promptSeq ?? -1) &&
+      blocks.some((block) => isTextBlock(block) && block.text.trim() === goAhead(planVersion)),
+  );
+}
+
 function speaker(role: string) {
   if (role === "user") return "you";
   return role === "bot" ? "bot" : "system";
@@ -299,17 +312,16 @@ function itemsIn(message: TaskChat["messages"][number], chat: TaskChat): ChatIte
 
 export function chatItems(chat: TaskChat): ChatItem[] {
   const byMessage = chat.messages.map((message) => itemsIn(message, chat));
+  const wentAhead = new Set(
+    byMessage.flat().flatMap((item) => (item.kind === "approval" ? [item.planVersion] : [])),
+  );
   // An approval beside a question sends no go-ahead, so only its grant says when it was made.
-  for (const { planVersion, grantedAt } of chat.approvals) {
+  for (const { planVersion, status, grantedAt } of chat.approvals) {
+    if (status === "invalidated" || wentAhead.has(planVersion)) continue;
     const before = chat.messages.findLastIndex(
       ({ createdAt }) => Date.parse(createdAt) <= Date.parse(grantedAt),
     );
-    const saidSince = byMessage
-      .slice(before + 1)
-      .flat()
-      .some((item) => item.kind === "approval" && item.planVersion === planVersion);
-    if (!saidSince)
-      byMessage[before]?.push({ key: `approval:${grantedAt}`, kind: "approval", planVersion });
+    byMessage[before]?.push({ key: `approval:${grantedAt}`, kind: "approval", planVersion });
   }
   return byMessage.flat();
 }

@@ -65,6 +65,16 @@ export function changeReply(
   return { before, after };
 }
 
+/** Kept with the visit, since a person can leave the page and come back to answer meanwhile. */
+export function setApprovalInFlight(
+  visit: RakazoVisit,
+  spaceId: string,
+  taskId: string,
+  inFlight: boolean,
+) {
+  changeReply(visit, replyKeyOf(spaceId, taskId), (reply) => ({ ...reply, approving: inFlight }));
+}
+
 export function useMustWait(
   act: Parameters<typeof mustWaitFor>[0],
   visit: RakazoVisit,

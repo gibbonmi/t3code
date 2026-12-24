@@ -1405,7 +1405,7 @@ function accessDenied(error: unknown) {
 }
 
 // Rakazo sends these when a main model, a deployment's default or a workspace's fixed model changes,
-// each of which can change what a new task runs on. Nothing it signals as "projects" can.
+// each of which can change what a new task runs on. "projects" can only when it turns Projects on.
 const CAPABILITY_SIGNALS = new Set(["preferences", "deploymentModel", "capabilities"]);
 
 function sameBotModels(before: ProjectList["bots"], now: ProjectList["bots"]) {
@@ -1480,7 +1480,7 @@ export function watchProject(
     const known = capabilitiesReadBy(client);
     // Model connections change in Rakazo's settings; focus and reconnect read them again.
     const connections = readModelConnections(client, spaceId, signal);
-    let bots: ProjectList["bots"] | null = null;
+    let listed: ProjectList | null = null;
     const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
     let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
     const lists = coalescedReads(refreshList);
@@ -1499,7 +1499,13 @@ export function watchProject(
     const computerChecks = coalescedReads(async () => {
       await lists.newest();
       if (signal.aborted) return;
-      const computers = await readBrokenComputers(client, spaceId, bots ?? [], lastRead, signal);
+      const computers = await readBrokenComputers(
+        client,
+        spaceId,
+        listed?.bots ?? [],
+        lastRead,
+        signal,
+      );
       if (!signal.aborted) showBroken({ spaceId, computers });
     });
     async function refreshList() {
@@ -1516,8 +1522,10 @@ export function watchProject(
       const newTaskModelsOutdated = read.reportsModels && (await listing)?.outdated === true;
       if (signal.aborted) return;
       const list = { ...read, newTaskModelsOutdated };
-      const reportOutdated = bots !== null && !sameBotModels(bots, list.bots);
-      bots = list.bots;
+      const projectsTurnedOn = listed?.projectAccessDenied && !list.projectAccessDenied;
+      const reportOutdated =
+        projectsTurnedOn || (listed !== null && !sameBotModels(listed.bots, list.bots));
+      listed = list;
       if (reportOutdated) {
         await outdateCapabilities();
         refresh();

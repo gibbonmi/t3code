@@ -10,7 +10,7 @@ import {
   type RecoveryAction,
   type Router,
 } from "./rakazo.ts";
-import type { TaskRun } from "./rakazoChat.ts";
+import { hasGoAhead, type TaskChat, type TaskRun } from "./rakazoChat.ts";
 
 const TURN_BY_PHASE: Readonly<Record<string, "agent" | "you" | "closed">> = {
   new: "you",
@@ -30,7 +30,43 @@ const TURN_BY_PHASE: Readonly<Record<string, "agent" | "you" | "closed">> = {
   drifted: "you",
 };
 
+/** Whether a read shows what an approval's go-ahead did, so nothing waits for its reply any more. */
+export function showsGoAhead(
+  { detail, runIsOpen }: Pick<PlannedEvidence, "detail" | "runIsOpen">,
+  chat: TaskChat,
+  approval: PlanApproval,
+) {
+  // The chat was read after the go-ahead opened its run, and the task before.
+  if (detail.phase === "stopped" && runIsOpen) return false;
+  return !approval.besideQuestion && hasGoAhead(chat, approval);
+}
+
 /** `landed` is an approval Rakazo has taken, which a read that began before it still offers. */
+function stillOffersLanded(approval: PlanApproval | null, landed: PlanApproval | null) {
+  return (
+    approval !== null &&
+    approval.taskId === landed?.taskId &&
+    approval.continueNonce === landed.continueNonce
+  );
+}
+
+/**
+ * The statuses that read as "starting", because of what the person did since the read. The list is
+ * read before the open task, so a task's row can have one of these before the task itself does.
+ */
+export function startingStatuses(
+  approval: PlanApproval | null,
+  landed: PlanApproval | null,
+  sinceRead: { goAheadSent: boolean; questionsAnswered: boolean },
+): ReadonlySet<string> {
+  const statuses = new Set<string>();
+  if (sinceRead.questionsAnswered) statuses.add("asking");
+  if (stillOffersLanded(approval, landed) && !landed?.besideQuestion) statuses.add("plan_ready");
+  // Rakazo calls a task stopped from the moment its grant lands until the go-ahead opens a run.
+  if (sinceRead.goAheadSent) statuses.add("stopped");
+  return statuses;
+}
+
 export function planStanding(
   {
     approval,
@@ -39,19 +75,14 @@ export function planStanding(
     runIsOpen,
   }: Pick<PlannedEvidence, "approval" | "detail" | "planApproved" | "runIsOpen">,
   landed: PlanApproval | null,
-  sinceRead: { goAheadSent: boolean; questionsAnswered: boolean },
+  starting: ReadonlySet<string>,
 ) {
-  const asking = detail.phase === "asking";
-  const stillRead =
-    approval !== null &&
-    approval.taskId === landed?.taskId &&
-    approval.continueNonce === landed.continueNonce;
-  if (asking && (stillRead || planApproved))
-    return { kind: sinceRead.questionsAnswered ? "starting" : "needs_answer" } as const;
-  if (stillRead) return landed.besideQuestion ? null : ({ kind: "starting" } as const);
-  // Rakazo calls a task stopped from the moment its grant lands until the go-ahead opens a run.
-  if (detail.phase === "stopped" && planApproved && sinceRead.goAheadSent)
-    return { kind: "starting" } as const;
+  const stillRead = stillOffersLanded(approval, landed);
+  if (stillRead || planApproved) {
+    if (starting.has(detail.phase)) return { kind: "starting" } as const;
+    if (detail.phase === "asking") return { kind: "needs_answer" } as const;
+  }
+  if (stillRead) return null;
   return approval && (approval.besideQuestion || !runIsOpen)
     ? ({ kind: "offered", approval } as const)
     : null;

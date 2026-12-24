@@ -1,7 +1,13 @@
 import { expect, it } from "vite-plus/test";
 import type { Detail, PlanApproval } from "./rakazo.ts";
 import type { TaskRun } from "./rakazoChat.ts";
-import { planStanding, stillOffered, taskActions, withdrawal } from "./rakazoTaskActions.ts";
+import {
+  planStanding,
+  startingStatuses,
+  stillOffered,
+  taskActions,
+  withdrawal,
+} from "./rakazoTaskActions.ts";
 
 const candidate = {
   id: "change",
@@ -147,14 +153,11 @@ it("offers an approval until it lands, and calls a plan approved only while Raka
       "starting",
     ],
   ];
-  for (const [name, phase, changes, landed, standing] of cases)
-    expect([
-      name,
-      planStanding({ ...read, ...changes, detail: { ...task, phase } }, landed, {
-        ...read,
-        ...changes,
-      })?.kind ?? null,
-    ]).toEqual([name, standing]);
+  for (const [name, phase, changes, landed, standing] of cases) {
+    const now = { ...read, ...changes, detail: { ...task, phase } };
+    const starting = startingStatuses(now.approval, landed, now);
+    expect([name, planStanding(now, landed, starting)?.kind ?? null]).toEqual([name, standing]);
+  }
 });
 
 it("offers each task action only where Rakazo does, and only for the state it was offered on", () => {
