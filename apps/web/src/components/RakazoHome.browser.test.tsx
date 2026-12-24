@@ -1304,7 +1304,6 @@ it("keeps the reported default through an import, an ask, an approval and an acc
   await button("Import… rakazo").click();
   expect(listings()).toBe(1);
 
-  // A listing that never ends leaves the default loading for good once anything outdates it.
   const listed = Promise.withResolvers<void>();
   rakazo.controls.holdListing = listed.promise;
   watched.observe(document.body, { attributes: true, childList: true, subtree: true });
@@ -1335,9 +1334,8 @@ it("keeps the reported default through an import, an ask, an approval and an acc
   relisted.resolve();
   await expect.element(model).toHaveAccessibleName(/GPT-5.5/);
 
-  // A stream that has gone quiet may have missed a change.
   rakazo.controls.holdListing = new Promise(() => {});
-  using _later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+  using _silentStream = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
   window.dispatchEvent(new Event("focus"));
   await loading();
 });

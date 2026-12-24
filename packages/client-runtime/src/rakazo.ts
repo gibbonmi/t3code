@@ -1416,9 +1416,9 @@ function coalescedReads(
   read: () => Promise<void>,
   signal: AbortSignal,
   fail: (error: unknown) => void | Promise<void>,
-  ready = Promise.resolve(),
+  startAfter = Promise.resolve(),
 ) {
-  let newest = ready;
+  let newest = startAfter;
   let waiting = false;
   let reading = false;
   return {
@@ -1445,7 +1445,7 @@ function coalescedReads(
 
 // Rakazo sends a frame at least every 20 seconds, so a longer silence can be a dead connection.
 const STREAM_SILENCE_MS = 30_000;
-// An older Rakazo may announce fewer kinds of change when a stream opens.
+// When Rakazo can't follow its own changes, it stays quiet for 30 seconds before it ends the stream.
 const ANNOUNCEMENT_TIMEOUT_MS = 1_000;
 
 function wallClock() {
@@ -1460,7 +1460,6 @@ type Watcher = {
   failed: (error: unknown) => void;
 };
 
-/** One workspace's notification stream and the capabilities it can outdate. */
 function openSignals(client: Router, spaceId: string) {
   const closed = new AbortController();
   const { signal } = closed;
@@ -1478,7 +1477,6 @@ function openSignals(client: Router, spaceId: string) {
   }
   function close() {
     if (signal.aborted) return;
-    // Nothing tells the page what changes from now on.
     markOutdated();
     closed.abort();
   }
@@ -1487,7 +1485,6 @@ function openSignals(client: Router, spaceId: string) {
     close();
     watcher?.failed(error);
   }
-  // A read that began before the announcement ended would have to be repeated.
   const capabilities = coalescedReads(
     async () => {
       const last = known.get(spaceId);
@@ -1527,7 +1524,6 @@ function openSignals(client: Router, spaceId: string) {
   return {
     close,
     outdateCapabilities,
-    /** Whether the page has missed nothing in this workspace since its last list. */
     stillCovers: (nextClient: Router, nextSpaceId: string) =>
       !signal.aborted &&
       client === nextClient &&

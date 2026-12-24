@@ -27,7 +27,6 @@ import {
 import { chatItems, formValues, joinChat, withOlderPage } from "./rakazoChat.ts";
 import { askModel, nextTurnShown } from "./rakazoModels.ts";
 
-/** The part of a stream's opening announcement that a watch waits for. */
 const announcement = ["capabilities", "deploymentModel", "preferences"].map((type) => ({ type }));
 
 /** What a task detail carries besides the row, for a task nothing is blocking. */
