@@ -112,12 +112,33 @@ it("passes on a model-only task update, a computer's status and each task action
     expect(await send("/rpc/threads/stop", everywhere)).toBe(403);
     expect(await send("/rpc/threads/retry", everywhere)).toBe(403);
     const change = { taskId: "task", candidateId: "change", operationKey: "key" };
+    const stop = { devTaskId: "task" };
+    const recover = { taskId: "task", action: "reset_to_base", operationKey: "key" };
+    const acceptedAt = "2026-12-20T00:00:00.000Z";
+    const stateSeen: ReadonlyArray<readonly [string, unknown]> = [
+      ["/rpc/threads/stop", { ...stop, expectedRunId: 7 }],
+      ["/rpc/threads/stop", { ...stop, expectedVersion: 3 }],
+      ["/rpc/devWorkspace/workspace/recover", { ...recover, expectedVersion: "3" }],
+      ["/rpc/devWorkspace/workspace/recover", { ...recover, expectedRunId: "run" }],
+      ["/rpc/devWorkspace/candidates/undoAccept", { ...change, expectedAcceptedAt: 3 }],
+      ["/rpc/devWorkspace/candidates/undoAccept", { ...change, expectedVersion: 3 }],
+    ];
+    for (const [path, input] of stateSeen)
+      expect([path, input, await send(path, { json: input })]).toEqual([path, input, 403]);
     const taskActions: ReadonlyArray<readonly [string, unknown]> = [
-      ["/rpc/threads/stop", { json: { devTaskId: "task" } }],
+      ["/rpc/threads/stop", { json: stop }],
+      ["/rpc/threads/stop", { json: { ...stop, expectedRunId: "run" } }],
       ["/rpc/threads/retry", { json: { devTaskId: "task", runId: "run" } }],
-      ["/rpc/devWorkspace/workspace/recover", { json: { taskId: "task" } }],
+      ["/rpc/devWorkspace/workspace/recover", { json: { ...recover, expectedVersion: 3 } }],
       ["/rpc/devWorkspace/checks/run", { json: { ...change, checkName: "unit" } }],
-      ["/rpc/devWorkspace/candidates/undoAccept", { json: change }],
+      [
+        "/rpc/devWorkspace/candidates/undoAccept",
+        { json: { ...change, expectedAcceptedAt: acceptedAt } },
+      ],
+      [
+        "/rpc/devWorkspace/candidates/undoAccept",
+        { json: { ...change, expectedAcceptedAt: null } },
+      ],
     ];
     for (const [path, body] of taskActions)
       expect([path, await send(path, body, "")]).toEqual([path, 403]);

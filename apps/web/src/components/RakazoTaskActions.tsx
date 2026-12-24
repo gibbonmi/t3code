@@ -43,6 +43,7 @@ type Attempt = {
   /** The task as last read before the answer came. */
   read: Detail;
   status: { kind: "sending" | "failed" } | TaskActionOutcome;
+  sinceAnswer: "unread" | "stillOffered" | "withdrawn";
 };
 
 export function useRakazoTaskActions(
@@ -61,18 +62,27 @@ export function useRakazoTaskActions(
           status.kind === "sending" &&
           (!kinds || kinds.has(request.kind)),
       ),
-    /** Forgets every answer, and every lost request, about a state the task has left. */
+    /**
+     * Forgets every answer, and every lost request, about a state the task has left. A refusal that
+     * found the task already gone from that state stays, or the next read would hide its reason.
+     */
     settle(detail: Detail, actions: TaskActions) {
-      const current = attempts.flatMap((attempt) => {
-        if (attempt.request.taskId !== detail.id) return [attempt];
-        if (attempt.status.kind !== "sending") {
-          const lostWhileAnotherRuns =
-            detail.phase === "checking" &&
-            attempt.request.kind === "check" &&
-            attempt.status.kind === "failed";
-          return lostWhileAnotherRuns || stillOffered(actions, attempt.request) ? [attempt] : [];
-        }
-        return [attempt.read === detail ? attempt : { ...attempt, read: detail }];
+      const current = attempts.flatMap((attempt): ReadonlyArray<Attempt> => {
+        const { request, read, status, sinceAnswer } = attempt;
+        if (request.taskId !== detail.id || sinceAnswer === "withdrawn") return [attempt];
+        if (status.kind === "sending")
+          return [read === detail ? attempt : { ...attempt, read: detail }];
+        const lostWhileAnotherRuns =
+          detail.phase === "checking" && request.kind === "check" && status.kind === "failed";
+        if (lostWhileAnotherRuns || stillOffered(actions, request))
+          return [
+            read === detail || sinceAnswer === "stillOffered"
+              ? attempt
+              : { ...attempt, sinceAnswer: "stillOffered" },
+          ];
+        return status.kind === "rejected" && sinceAnswer === "unread"
+          ? [{ ...attempt, sinceAnswer: "withdrawn" }]
+          : [];
       });
       if (
         current.length !== attempts.length ||
@@ -100,6 +110,7 @@ export function useRakazoTaskActions(
         key: attempts.find((attempt) => isLost(attempt, request))?.key ?? randomUUID(),
         read,
         status: { kind: "sending" } as const,
+        sinceAnswer: "unread" as const,
       }));
       setAttempts((shown) => [
         ...shown.filter(
@@ -233,7 +244,6 @@ export function RakazoTaskActions({
 }) {
   const gt = useGT();
   const reasonId = useId();
-  const stopReasonId = useId();
   const confirmReasonId = useId();
   const [confirming, setConfirming] = useState<Confirmation | null>(null);
   const [withdrawn, setWithdrawn] = useState<ReturnType<typeof withdrawal>>(null);
@@ -260,7 +270,6 @@ export function RakazoTaskActions({
     !sent &&
     !stopping &&
     (busy ? Boolean(retry ?? recover ?? checks ?? undo) : messaging && Boolean(recover ?? checks));
-  const runUnknown = stop?.request === null && !stopping;
   const shared = { waiting, reasonId: held && busy ? reasonId : undefined };
   const turnShared = { waiting: waiting || messaging, reasonId: held ? reasonId : undefined };
   const send = (...requests: ReadonlyArray<TaskOffer>) => {
@@ -360,11 +369,6 @@ export function RakazoTaskActions({
           )}
         </Notice>
       )}
-      {runUnknown && (
-        <p id={stopReasonId} className="text-muted-foreground text-sm">
-          <T>This page can't tell which run is going. Refresh before you stop it.</T>
-        </p>
-      )}
       {held && (
         <p id={reasonId} className="text-muted-foreground text-sm">
           <T>Available when the current work ends.</T>
@@ -444,13 +448,12 @@ export function RakazoTaskActions({
           )}
           {(stop || stopping) && (
             <ActionButton
-              waiting={unread || !stop?.request}
-              reasonId={runUnknown ? stopReasonId : undefined}
+              waiting={unread}
               icon={<CircleStopIcon />}
               label={<T>Stop run</T>}
               busyLabel={<T>Stopping…</T>}
               sending={stopping}
-              onPress={() => stop?.request && send(stop.request)}
+              onPress={() => stop && send(stop)}
             />
           )}
         </div>

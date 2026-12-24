@@ -124,7 +124,7 @@ it("offers each task action only where Rakazo does, and only for the state it wa
   expect(recover).toMatchObject({
     keepEdits: null,
     resume: { action: "clear_interruption", operationKey: "recover:clear_interruption:g3:v9" },
-    startOver: { action: "reset_to_base", operationKey: "recover:reset_to_base:g3" },
+    startOver: { action: "reset_to_base", operationKey: "recover:reset_to_base:g3", version: 9 },
   });
 
   // Start over throws away whatever is there, so newer work in the same generation withdraws it.
@@ -154,9 +154,9 @@ it("offers each task action only where Rakazo does, and only for the state it wa
 
   const working = { ...task, phase: "working" };
   const running = { ...failedRun, status: "running", error: null };
-  expect(taskActions(working, running).stop).toMatchObject({ request: { runId: "run" } });
-  expect(taskActions(working, null).stop).toEqual({ request: null });
-  expect(taskActions(working, failedRun).stop).toEqual({ request: null });
+  expect(taskActions(working, running).stop).toMatchObject({ runId: "run" });
+  expect(taskActions(working, null).stop).toMatchObject({ runId: null });
+  expect(taskActions(working, failedRun).stop).toMatchObject({ runId: null });
 
   const first = taskActions(task, null);
   const ran = taskActions(
@@ -200,9 +200,13 @@ it("offers each task action only where Rakazo does, and only for the state it wa
 
   const undoOf = (changes: object) =>
     taskActions({ ...task, activeCandidate: { ...accepted, ...changes } }, null).undo;
-  expect(undoOf({})).toMatchObject({ branch: "rakazo/fix-clock", state: "present" });
+  expect(undoOf({})).toMatchObject({
+    branch: "rakazo/fix-clock",
+    state: "present",
+    acceptedAt: accepted.acceptedAt,
+  });
   expect(undoOf({ acceptedRefState: "gone" })).toMatchObject({ state: "gone" });
-  expect(undoOf({ acceptedAt: null })).toMatchObject({ state: "leftover" });
+  expect(undoOf({ acceptedAt: null })).toMatchObject({ state: "leftover", acceptedAt: null });
   const undoneFrom = (changes: object) =>
     stillOffered(
       taskActions({ ...task, activeCandidate: { ...accepted, ...changes } }, null),

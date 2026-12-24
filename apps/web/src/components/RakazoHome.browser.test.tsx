@@ -1526,8 +1526,16 @@ it("stops the run on screen once, never repeats a lost stop, and says what comes
   await expect.element(button("Send")).not.toHaveAttribute("aria-disabled");
   await expect.element(button(/Stop run|Stopping/)).not.toBeInTheDocument();
   expect(rakazo.writes).toEqual([
-    { path: "/rpc/threads/stop", spaceId: "home", input: { devTaskId: "task" } },
-    { path: "/rpc/threads/stop", spaceId: "home", input: { devTaskId: "task" } },
+    {
+      path: "/rpc/threads/stop",
+      spaceId: "home",
+      input: { devTaskId: "task", expectedRunId: "first" },
+    },
+    {
+      path: "/rpc/threads/stop",
+      spaceId: "home",
+      input: { devTaskId: "task", expectedRunId: "second" },
+    },
   ]);
 });
 
@@ -1545,6 +1553,7 @@ it("retries a failed run, and says why when Rakazo won't", async () => {
   rakazo.controls.refuse = "This reply can no longer be retried.";
   await button("Retry run").click();
   await expect.element(screen.getByText(rakazo.controls.refuse)).toBeVisible();
+  await expect.element(button("Retry run")).not.toHaveAttribute("aria-disabled");
   task.run = { ...run, id: "newer-run" };
   rakazo.signal("runs");
   await expect.element(screen.getByText(rakazo.controls.refuse)).not.toBeInTheDocument();
@@ -1554,9 +1563,13 @@ it("retries a failed run, and says why when Rakazo won't", async () => {
   await expect.element(button("Stop run")).toBeVisible();
   await expect.element(button("Retry run")).not.toBeInTheDocument();
   await expect.element(screen.getByText(run.error)).not.toBeInTheDocument();
+  await expect.element(button("Stop run")).not.toHaveAttribute("aria-disabled");
+  await button("Stop run").click();
+  await vi.waitFor(() => expect(rakazo.writes).toHaveLength(3));
   expect(rakazo.writes.map(({ input }) => input)).toEqual([
     { devTaskId: "task", runId: "failed-run" },
     { devTaskId: "task", runId: "newer-run" },
+    { devTaskId: "task" },
   ]);
 });
 
@@ -1616,13 +1629,33 @@ it("recovers an interrupted task three ways, and starts over only once confirmed
   rakazo.signal("runs");
   await expect.element(confirm).not.toHaveAttribute("aria-disabled");
 
-  rakazo.controls.land = () => Object.assign(task, { phase: "new", version: 4, detail: {} });
+  task.version = 4;
+  rakazo.controls.refuse = "This task has changed since you looked at it.";
   await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText(rakazo.controls.refuse)).toBeVisible();
+  await expect.element(button("Start over…")).not.toHaveAttribute("aria-disabled");
+  await button("Refresh").click();
+  await expect.element(button("Start over…")).not.toHaveAttribute("aria-disabled");
+  await expect.element(screen.getByText(rakazo.controls.refuse)).toBeVisible();
+
+  const refusal = rakazo.controls.refuse;
+  rakazo.controls.refuse = null;
+  rakazo.controls.land = () => Object.assign(task, { phase: "new", version: 5, detail: {} });
+  await button("Start over…").click();
+  await confirmByKeyboard(dialog);
   await expect.element(button("Start over…")).not.toBeInTheDocument();
+  await expect.element(screen.getByText(refusal)).not.toBeInTheDocument();
   const [lost, ...sent] = rakazo.writes.map(({ input }) => input);
+  expect(lost).toMatchObject({ action: "clear_interruption", expectedVersion: 1 });
+  const startOver = {
+    taskId: "task",
+    action: "reset_to_base",
+    operationKey: "recover:reset_to_base:g1",
+  };
   expect(sent).toEqual([
     lost,
-    { taskId: "task", action: "reset_to_base", operationKey: "recover:reset_to_base:g1" },
+    { ...startOver, expectedVersion: 3 },
+    { ...startOver, expectedVersion: 4 },
   ]);
 });
 
@@ -1671,6 +1704,7 @@ it("runs and reruns the checks of the change on screen, and never shows a result
   rakazo.controls.refuse = "Checks must target the active candidate.";
   await button("Run unit again").click();
   await expect.element(screen.getByText(rakazo.controls.refuse)).toBeVisible();
+  await expect.element(button("Run unit again")).not.toHaveAttribute("aria-disabled");
 
   task.change = { id: "second", sequence: 2 };
   await button("Refresh").click();
@@ -1740,6 +1774,10 @@ it("undoes an acceptance only once confirmed, and says why when Rakazo leaves th
   await expect.element(button("Undo acceptance")).not.toBeInTheDocument();
   const keys = rakazo.writes.map(({ input }) => input.operationKey);
   expect(new Set(keys).size).toBe(2);
+  expect(rakazo.writes.map(({ input }) => input.expectedAcceptedAt)).toEqual([
+    "2026-12-21T00:00:00.000Z",
+    "2026-12-21T00:00:00.000Z",
+  ]);
 });
 
 /** One saved task of Chief's in the home workspace. */
