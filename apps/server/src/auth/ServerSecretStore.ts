@@ -164,12 +164,12 @@ export class ServerSecretStore extends Context.Service<
   }
 >()("t3/auth/ServerSecretStore") {}
 
-/** @public */
-export const make = Effect.gen(function* () {
+export const makeIn = Effect.fn("ServerSecretStore.makeIn")(function* (
+  serverConfig: Pick<ServerConfig.ServerConfig["Service"], "secretsDir">,
+) {
   const crypto = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const serverConfig = yield* ServerConfig.ServerConfig;
 
   yield* fileSystem.makeDirectory(serverConfig.secretsDir, { recursive: true });
   yield* fileSystem.chmod(serverConfig.secretsDir, 0o700).pipe(
@@ -373,5 +373,8 @@ export const make = Effect.gen(function* () {
     remove,
   });
 });
+
+/** @public */
+export const make = Effect.flatMap(ServerConfig.ServerConfig, makeIn);
 
 export const layer = Layer.effect(ServerSecretStore, make);

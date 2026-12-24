@@ -59,7 +59,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { type DesktopSession, type HeldSession, rakazoSessions } from "../connection/rakazoSession";
+import {
+  callRelay,
+  type DesktopSession,
+  type HeldSession,
+  rakazoSessions,
+} from "../connection/rakazoSession";
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useClientSettings } from "../hooks/useSettings";
@@ -455,25 +460,15 @@ function ImportReview({
   );
 }
 
-function DesktopSignIn({
-  url,
-  onSignedIn,
-}: {
-  url: string;
-  onSignedIn: (session: DesktopSession) => void;
-}) {
+function DesktopSignIn({ onSignedIn }: { onSignedIn: (session: DesktopSession) => void }) {
   const [status, setStatus] = useState<"idle" | "busy" | "denied" | "offline">("idle");
   async function signIn(form: HTMLFormElement) {
     const data = new FormData(form);
     setStatus("busy");
     try {
-      const result = await fetch(url + "/api/auth/sign-in/email", {
-        method: "POST",
-        credentials: "omit",
-        redirect: "error",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: data.get("email"), password: data.get("password") }),
+      const result = await callRelay("/api/auth/sign-in/email", {
+        email: data.get("email"),
+        password: data.get("password"),
       });
       if (!result.ok) {
         setStatus(result.status >= 500 ? "offline" : "denied");
@@ -484,7 +479,7 @@ function DesktopSignIn({
         setStatus("denied");
         return;
       }
-      if (form.isConnected) onSignedIn({ ...session, resumeId: randomUUID() });
+      if (form.isConnected) onSignedIn(session);
     } catch {
       setStatus("offline");
     }
@@ -522,14 +517,14 @@ function DesktopSignIn({
   );
 }
 
-function makeClient(origin: string, token?: string, userId?: string) {
-  if (rakazoDesktopUrl && !token) return null;
+function makeClient(origin: string, handle?: string, userId?: string) {
+  if (rakazoDesktopUrl && !handle) return null;
   try {
     return rakazoClient(
       origin,
       window.fetch.bind(window),
       import.meta.env.VITE_RAKAZO_API_ORIGIN?.trim(),
-      rakazoDesktopUrl && token ? { url: rakazoDesktopUrl, token } : undefined,
+      rakazoDesktopUrl && handle ? { url: rakazoDesktopUrl, handle } : undefined,
       userId,
     );
   } catch {
@@ -564,7 +559,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const client = visit?.rakazo;
   const restoring = Boolean(rakazoDesktopUrl && session === undefined);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the encrypted desktop session before offering sign-in
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ask the relay for the saved desktop session before offering sign-in
   useEffect(() => {
     if (!rakazoDesktopUrl) return;
     let active = true;
@@ -573,13 +568,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       .then((saved) => {
         if (!active) return;
         setSession(saved);
-        setConnection(() => makeClient(origin, saved?.token));
+        setConnection(() => makeClient(origin, saved?.handle));
       });
     return () => {
       active = false;
     };
   }, [origin]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- secure storage gives no signal when it works again, so an unsaved sign-in is saved again when T3 is back in use, which can be as soon as the warning shows
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the relay gives no signal when it can save again, so an unsaved sign-in is saved again when T3 is back in use, which can be as soon as the warning shows
   useLayoutEffect(() => {
     if (!session || session.saved) return;
     const saveAgain = () => {
@@ -680,40 +675,30 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setVisit(null);
     setSession({ ...next, saved });
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
-    setConnection(() => makeClient(origin, next.token));
+    setConnection(() => makeClient(origin, next.handle));
     openAt({});
   }
-  function disconnectSession(resumeId: string) {
+  function disconnectSession(ended: DesktopSession) {
     forgetVisit();
     signals.close();
     setVisit(null);
     setSession(undefined);
     setConnection(null);
     openAt({});
-    void rakazoSessions(origin)
-      .clear(resumeId)
-      .then(() => setSession(null));
+    const sessions = rakazoSessions(origin);
+    const signedOut = sessions.signOut(ended);
+    void sessions.forget(ended).then(() => setSession(null));
+    return signedOut;
   }
   function signOut() {
     if (!rakazoDesktopUrl || !session) return;
-    const { token } = session;
-    disconnectSession(session.resumeId);
-    const failed = () => {
+    void disconnectSession(session).then((signedOut) => {
+      if (signedOut) return;
       toastManager.add({
         type: "warning",
         title: gt`Couldn't sign out of ${{ server: "Rakazo" }}`,
       });
-    };
-    void fetch(rakazoDesktopUrl + "/api/auth/sign-out", {
-      method: "POST",
-      credentials: "omit",
-      redirect: "error",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: "{}",
-    }).then((response) => {
-      if (!response.ok) failed();
-    }, failed);
+    });
   }
   function refusalOf(
     outcome: Awaited<ReturnType<typeof approvePlan | typeof acceptChange>>,
@@ -952,7 +937,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         }
         // A desktop session shows its end only here. A browser's account has just named itself.
         if (session && next.sessionEnded) {
-          disconnectSession(session.resumeId);
+          void disconnectSession(session);
           return;
         }
         dropPending();
@@ -1028,7 +1013,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     let entered: RakazoVisit | null = null;
     const stop = watchProject(
       async (signal) => {
-        const owner = session ? session.resumeId : await readAccount(connection, signal);
+        const owner = session ? session.handle : await readAccount(connection, signal);
         signal.throwIfAborted();
         entered = enter(owner, entered);
         return entered && { client: entered.rakazo, ...request };
@@ -1292,8 +1277,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           <CircleAlertIcon className="size-3.5 shrink-0 text-warning-foreground" />
           <span className="text-warning-foreground">
             <T>
-              Desktop secure storage is unavailable, so you'll sign in to Rakazo again after T3 Code
-              reloads or quits.
+              T3 Code couldn't save your Rakazo sign-in, so you may need to sign in again after a
+              restart.
             </T>
           </span>
         </div>
@@ -1309,7 +1294,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       >
         {rakazoDesktopUrl && !signedIn && !restoring ? (
           <div className="grid justify-items-center py-12">
-            <DesktopSignIn url={rakazoDesktopUrl} onSignedIn={connect} />
+            <DesktopSignIn onSignedIn={connect} />
           </div>
         ) : !data ? (
           <div className="m-auto grid max-w-lg justify-items-start gap-4 py-12" role="status">

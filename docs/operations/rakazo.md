@@ -12,11 +12,27 @@ RAKAZO_DESKTOP=1 VITE_RAKAZO_ORIGIN=http://127.0.0.1:5173 VITE_RAKAZO_API_ORIGIN
 
 Leave the T3 HTTP and WebSocket overrides unset. Save drafts before switching. Paste the printed Local URL into **View → Use Custom Frontend…** in T3. Choose **Trust and Use** only for a checkout you trust, including future edits. Keep Vite running. **View → Restore Bundled Frontend** switches back.
 
-Select **Rakazo projects** and sign in with a local Rakazo email and password. T3 saves the session token and account email in its encrypted desktop connection catalog. It never saves your password. With the same frontend and Rakazo addresses, you stay signed in across reloads, app restarts and Rakazo restarts until you sign out or Rakazo rejects the session. The catalog needs the system's secure storage. macOS and Windows provide it. On Linux, start a Secret Service such as GNOME Keyring or KWallet before T3. Without secure storage the page says that you'll sign in again after T3 reloads or quits. T3 tries to save the sign-in again when its window regains focus, comes back online or the computer wakes, and never undoes a later sign-in or sign-out in another window.
+Select **Rakazo projects** and sign in with a local Rakazo email and password. T3 never saves your password. You stay signed in across reloads and restarts of T3, Vite, Rakazo or the computer until you sign out or Rakazo rejects the session. This needs no keyring.
 
-Choose **Sign out of Rakazo** to forget the session on this device. Links to the Rakazo web app use the browser's separate login. If Projects is restricted, the authorized bot roster remains available.
+The relay in Vite holds Rakazo's session token. The page gets only a random handle that works on that relay for that Rakazo, and keeps it in browser storage. The relay saves the token and account email as `rakazo-session.bin` in the secret store of the checkout's development state. Only your user account can read the file, but it isn't encrypted.
 
-This development-only relay requires IPv4 loopback for both Vite and the API. It streams a fixed set of reads, relays the panel's writes (import, ask, plan approval, acceptance and its undo, a task's next model, a message, an answer to a bot's question, a recovery, a check, and a stop or retry of a run) only when the request names its workspace, relays a chat read, a message, an answer, a stop or a retry only for the chat of a single Projects task in a named workspace, and handles native sign-in and sign-out without forwarding cookies.
+| Vite runs from                     | Secret store                           |
+| ---------------------------------- | -------------------------------------- |
+| A Git worktree                     | `.t3/userdata/secrets` in the worktree |
+| The main checkout                  | `~/.t3/dev/secrets`                    |
+| Either, with `--home-dir <folder>` | `<folder>/userdata/secrets`            |
+
+Outside a worktree, `T3CODE_HOME` works like `--home-dir`. The relay never uses the installed app's `~/.t3/userdata`, even if you name `~/.t3`.
+
+The store holds one session, so a later sign-in replaces it. You also sign in again after you change the checkout, its state folder, Vite's port, or the Rakazo web or API address.
+
+If the page says that T3 couldn't save your sign-in, you may have to sign in again after Vite restarts. Vite's log gives the reason when the secret store refused it. T3 tries again when its window regains focus, comes back online or the computer wakes, and never undoes a later sign-in or sign-out in another window.
+
+Earlier versions kept the token in the encrypted desktop connection catalog. T3 deletes it from there when the page first opens, and you sign in once more. That doesn't end the old session in Rakazo.
+
+Choose **Sign out of Rakazo** to end the session in Rakazo and delete the saved copy. T3 warns you if either may remain. Links to the Rakazo web app use the browser's separate login. If Projects is restricted, the authorized bot roster remains available.
+
+This development-only relay requires IPv4 loopback for both Vite and the API. It streams a fixed set of reads, relays the panel's writes (import, ask, plan approval, acceptance and its undo, a task's next model, a message, an answer to a bot's question, a recovery, a check, and a stop or retry of a run) only when the request names its workspace, relays a chat read, a message, an answer, a stop or a retry only for the chat of a single Projects task in a named workspace, and handles native sign-in and sign-out without forwarding cookies. Vite refuses to serve the secret store.
 
 ## Use a standalone browser
 

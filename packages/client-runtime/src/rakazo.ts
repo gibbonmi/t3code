@@ -222,16 +222,13 @@ const decodeComputer = Schema.decodeUnknownSync(
   Schema.Struct({ computerId: Schema.optional(Schema.String), state: Schema.String }),
 );
 const isAccount = Schema.is(Schema.Struct({ userId: Schema.NonEmptyString }));
-const isSignIn = Schema.is(
-  Schema.Struct({
-    token: Schema.NonEmptyString,
-    user: Schema.Struct({ email: Schema.String }),
-  }),
+const isDesktopSession = Schema.is(
+  Schema.Struct({ handle: Schema.NonEmptyString, email: Schema.String }),
 );
 
-/** The native session and the account it belongs to, from Rakazo's email sign-in reply. */
+/** The relay's handle for a session and the account it belongs to. Rakazo's token stays in the relay. */
 export function desktopSession(reply: unknown) {
-  return isSignIn(reply) ? { token: reply.token, email: reply.user.email } : null;
+  return isDesktopSession(reply) ? { handle: reply.handle, email: reply.email } : null;
 }
 
 export type RakazoTask = typeof Task.Type;
@@ -349,7 +346,7 @@ export function rakazoClient(
   origin: string,
   requestFromBrowser: typeof fetch,
   apiOrigin?: string,
-  desktop?: { url: string; token: string },
+  desktop?: { url: string; handle: string },
   userId?: string,
 ) {
   const web = checkedOrigin(origin);
@@ -367,7 +364,7 @@ export function rakazoClient(
     new RPCLink<WorkspaceContext>({
       url: desktop ? desktop.url + "/rpc" : new URL("/rpc", url),
       headers: ({ context }) => ({
-        ...(desktop ? { Authorization: `Bearer ${desktop.token}` } : {}),
+        ...(desktop ? { Authorization: `Bearer ${desktop.handle}` } : {}),
         ...(context.spaceId === null ? {} : { "x-rakazo-space-id": context.spaceId }),
         ...(userId === undefined ? {} : { "x-rakazo-expected-user-id": userId }),
       }),

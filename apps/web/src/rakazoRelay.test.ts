@@ -21,54 +21,198 @@ const followBot = { taskId: "task", modelProvider: null, modelId: null, thinking
 
 type Received = Array<{ path: string | undefined; space: unknown; body: unknown }>;
 type Send = (path: string, body: unknown, space?: string) => Promise<number>;
+const signInPath = "/api/auth/sign-in/email";
 
-async function withRelay(use: (send: Send, received: Received) => Promise<void>) {
+async function startRakazo() {
   const received: Received = [];
+  const authorizations: Array<string | undefined> = [];
   const api = NodeHttp.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
-      received.push({
-        path: req.url,
-        space: req.headers["x-rakazo-space-id"],
-        body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
-      });
-      res.writeHead(200, { "content-type": "application/json" }).end("{}");
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      received.push({ path: req.url, space: req.headers["x-rakazo-space-id"], body });
+      authorizations.push(req.headers.authorization);
+      const signedIn = { token: `${body.email}-token`, user: { email: body.email } };
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify(req.url === signInPath ? signedIn : {}));
     });
   });
   await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
-  await using temp = await NodeFSP.mkdtempDisposable(NodePath.join(NodeOS.tmpdir(), "t3-relay-"));
+  return {
+    origin: `http://127.0.0.1:${(api.address() as NodeNet.AddressInfo).port}`,
+    received,
+    authorizations,
+    [Symbol.asyncDispose]: async () => void api.close(),
+  };
+}
+
+async function startRelay(
+  api: string,
+  root: string,
+  environment: { HOME: string; T3CODE_HOME?: string },
+) {
   const relay = await createServer({
     configFile: false,
-    root: temp.path,
+    root,
     logLevel: "silent",
-    plugins: [
-      rakazoDesktopPlugin(`http://127.0.0.1:${(api.address() as NodeNet.AddressInfo).port}`),
-    ],
+    plugins: [rakazoDesktopPlugin(api, environment)],
     optimizeDeps: { noDiscovery: true },
     server: { host: "127.0.0.1", port: 0, watch: null },
   });
-  try {
-    await relay.listen();
-    const origin = relay.resolvedUrls!.local[0]!;
-    const send: Send = async (path, body, space = "home") => {
-      const response = await fetch(new URL("/__rakazo" + path, origin), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(space ? { "X-Rakazo-Space-Id": space } : {}),
-        },
-        body: JSON.stringify(body),
-      });
-      return response.status;
-    };
-
-    await use(send, received);
-  } finally {
-    await relay.close();
-    api.close();
-  }
+  await relay.listen();
+  const origin = relay.resolvedUrls!.local[0]!;
+  const post = (path: string, body: unknown, handle?: string, space?: string) =>
+    fetch(new URL("/__rakazo" + path, origin), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(handle ? { Authorization: `Bearer ${handle}` } : {}),
+        ...(space ? { "X-Rakazo-Space-Id": space } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  return {
+    origin,
+    post,
+    async signIn(email: string) {
+      const reply = await (await post(signInPath, { email })).text();
+      expect(reply).not.toContain(`${email}-token`);
+      return (JSON.parse(reply) as { handle: string }).handle;
+    },
+    /** The status of a read that Rakazo would answer. */
+    read: async (handle: string) => (await post("/rpc/spaces/list", { json: {} }, handle)).status,
+    async ask(path: "/session/resume" | "/session/save", handle: string): Promise<unknown> {
+      const response = await post(path, {}, handle);
+      return response.ok ? response.json() : response.status;
+    },
+    [Symbol.asyncDispose]: () => relay.close(),
+  };
 }
+
+const temporaryFolder = () =>
+  NodeFSP.mkdtempDisposable(NodePath.join(NodeOS.tmpdir(), "t3-relay-"));
+
+async function withRelay(use: (send: Send, received: Received) => Promise<void>) {
+  await using temp = await temporaryFolder();
+  await using rakazo = await startRakazo();
+  await using relay = await startRelay(rakazo.origin, temp.path, { HOME: temp.path });
+  const handle = await relay.signIn("person@example.com");
+  rakazo.received.length = 0;
+  await use(
+    async (path, body, space = "home") => (await relay.post(path, body, handle, space)).status,
+    rakazo.received,
+  );
+}
+
+it("keeps a saved sign-in through a restart, only for its own Rakazo, until sign-out", async () => {
+  await using temp = await temporaryFolder();
+  await using rakazo = await startRakazo();
+  await using otherRakazo = await startRakazo();
+  const t3Home = NodePath.join(temp.path, ".t3");
+  // T3's own home named outright still means its dev state, not the installed app's.
+  const start = (api = rakazo.origin) =>
+    startRelay(api, temp.path, { HOME: temp.path, T3CODE_HOME: t3Home });
+  const secrets = NodePath.join(t3Home, "dev", "secrets");
+  const secret = NodePath.join(secrets, "rakazo-session.bin");
+
+  let handle: string;
+  {
+    await using relay = await start();
+    handle = await relay.signIn("person");
+    expect(await relay.ask("/session/resume", handle)).toMatchObject({ saved: false });
+    expect(await relay.ask("/session/save", handle)).toEqual({ saved: true });
+    expect((await NodeFSP.stat(secret)).mode & 0o777).toBe(0o600);
+    expect(await NodeFSP.readFile(secret, "utf8")).not.toContain(handle);
+    await NodeFSP.writeFile(NodePath.join(t3Home, "dev", "served.txt"), "");
+    const served = async (path: string) => (await fetch(new URL(path, relay.origin))).status;
+    expect(await served("/.t3/dev/served.txt")).toBe(200);
+    for (const path of ["/.t3/dev/secrets/rakazo-session.bin", `/@fs${secret}`])
+      for (const query of ["", "?raw", "?url", "?import&raw"])
+        expect([path, query, await served(path + query)]).toEqual([path, query, 403]);
+  }
+
+  {
+    await using other = await start(otherRakazo.origin);
+    expect(await other.ask("/session/resume", handle)).toBe(401);
+    expect(await other.read(handle)).toBe(401);
+    expect(otherRakazo.received).toEqual([]);
+  }
+
+  {
+    await using relay = await start();
+    expect(await relay.ask("/session/resume", handle)).toEqual({
+      handle,
+      email: "person",
+      saved: true,
+    });
+    expect(await relay.read(handle)).toBe(200);
+    expect(rakazo.authorizations.at(-1)).toBe("Bearer person-token");
+    const before = rakazo.received.length;
+    for (const unknown of ["unknown", "person-token"]) {
+      expect(await relay.ask("/session/resume", unknown)).toBe(401);
+      expect(await relay.ask("/session/save", unknown)).toBe(401);
+      expect(await relay.read(unknown)).toBe(401);
+    }
+    expect(rakazo.received).toHaveLength(before);
+    expect((await relay.post("/api/auth/sign-out", {}, handle)).status).toBe(200);
+    expect(rakazo.received.at(-1)?.path).toBe("/api/auth/sign-out");
+    expect(rakazo.authorizations.at(-1)).toBe("Bearer person-token");
+    expect(await relay.read(handle)).toBe(401);
+    expect(await relay.ask("/session/save", handle)).toBe(401);
+    expect(await NodeFSP.readdir(secrets)).toEqual([]);
+  }
+
+  await using relay = await start();
+  expect(await relay.ask("/session/resume", handle)).toBe(401);
+});
+
+it("saves a sign-in once the secret store works again, and only a newer one replaces it", async () => {
+  await using temp = await temporaryFolder();
+  await using rakazo = await startRakazo();
+  const t3Home = NodePath.join(temp.path, "lab");
+  const start = () =>
+    startRelay(rakazo.origin, temp.path, { HOME: temp.path, T3CODE_HOME: t3Home });
+  await NodeFSP.writeFile(t3Home, "not a folder");
+
+  let older: string;
+  let newer: string;
+  {
+    await using relay = await start();
+    older = await relay.signIn("older");
+    expect(await relay.ask("/session/save", older)).toEqual({ saved: false });
+    expect(await relay.read(older)).toBe(200);
+    await NodeFSP.rm(t3Home);
+    expect(await relay.ask("/session/save", older)).toEqual({ saved: true });
+    newer = await relay.signIn("newer");
+    expect(await relay.ask("/session/save", newer)).toEqual({ saved: true });
+    // Another window can still use the older sign-in, and ends only that one.
+    expect(await relay.ask("/session/resume", older)).toMatchObject({ saved: false });
+    expect(await relay.read(older)).toBe(200);
+    expect(rakazo.authorizations.at(-1)).toBe("Bearer older-token");
+    expect((await relay.post("/api/auth/sign-out", {}, older)).status).toBe(200);
+  }
+
+  {
+    await using relay = await start();
+    expect(await relay.ask("/session/resume", older)).toBe(401);
+    expect(await relay.ask("/session/resume", newer)).toMatchObject({
+      email: "newer",
+      saved: true,
+    });
+  }
+  expect(await NodeFSP.readdir(NodePath.join(t3Home, "userdata", "secrets"))).toEqual([
+    "rakazo-session.bin",
+  ]);
+
+  // Reads of the saved session that are under way don't bring it back after its sign-out.
+  await using relay = await start();
+  const resume = () => relay.ask("/session/resume", newer);
+  const resumes = () => Array.from({ length: 6 }, resume);
+  await Promise.all([...resumes(), relay.post("/api/auth/sign-out", {}, newer), ...resumes()]);
+  expect(await resume()).toBe(401);
+});
 
 it("passes on a model-only task update, a computer's status and each task action, only in a named workspace", async () => {
   await withRelay(async (send, received) => {

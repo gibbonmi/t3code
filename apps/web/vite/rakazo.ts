@@ -1,7 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Vite's Connect middleware streams the HTTP response, including server-sent events.
 import * as NodeHttp from "node:http";
-import type { Plugin } from "vite-plus";
+import * as NodeOS from "node:os";
+import { type Plugin, resolveConfig } from "vite-plus";
 
+const signIn = "/api/auth/sign-in/email";
+const signOut = "/api/auth/sign-out";
+// The relay answers these itself.
+const resumeSession = "/session/resume";
+const saveSession = "/session/save";
 const taskChat = "/rpc/threads/get";
 const olderMessages = "/rpc/threads/messages";
 const sendMessage = "/rpc/threads/send";
@@ -47,8 +53,10 @@ const inspected = new Set([
 const worded = new Set([sendMessage, answerPrompt, answerForm]);
 const paths = new Set([
   ...mustNameWorkspace,
-  "/api/auth/sign-in/email",
-  "/api/auth/sign-out",
+  signIn,
+  signOut,
+  resumeSession,
+  saveSession,
   "/rpc/devWorkspace/capabilities",
   "/rpc/devWorkspace/projects/list",
   "/rpc/devWorkspace/tasks/list",
@@ -154,17 +162,42 @@ function namesOneTask(path: string, body: string) {
   }
 }
 
+// Rakazo's own shape for a refused session, so the page treats an unknown handle the same way.
+const unknownSession = {
+  json: { defined: false, code: "UNAUTHORIZED", status: 401, message: "Sign in to Rakazo" },
+};
+
 // The desktop renderer has its own origin and no Rakazo browser cookies.
-// Relay only explicit native requests. Neither direction forwards cookies.
-export function rakazoDesktopPlugin(api: string): Plugin {
+// Relay only explicit native requests. Neither direction forwards cookies, and the renderer never
+// sees a Rakazo token: it signs in for a handle, which the relay swaps for the token it holds.
+export function rakazoDesktopPlugin(
+  api: string,
+  environment: { readonly HOME?: string; readonly T3CODE_HOME?: string } = process.env,
+): Plugin {
   const target = new URL(api);
   if (target.origin !== api || target.protocol !== "http:" || target.hostname !== "127.0.0.1") {
     throw new Error("The desktop Rakazo API must be on IPv4 loopback");
   }
+  async function openSessions() {
+    const { open } = await import("../../server/src/rakazo/RakazoSession.ts");
+    return open({
+      api,
+      userHome: environment.HOME || NodeOS.homedir(),
+      t3Home: environment.T3CODE_HOME,
+    });
+  }
   return {
     name: "rakazo-desktop",
     apply: "serve",
+    // A worktree keeps its T3 home, and so the saved session, inside the folder Vite serves.
+    // Vite drops its own list when it is given one.
+    async config({ server }) {
+      const { fs } = (await resolveConfig({ configFile: false }, "serve")).server;
+      const deny = [...(server?.fs?.deny ?? fs.deny), "**/{userdata,dev}/secrets/**"];
+      return { server: { fs: { deny } } };
+    },
     configureServer(server) {
+      let opened: ReturnType<typeof openSessions> | undefined;
       server.middlewares.use("/__rakazo", (req, res) => {
         // Packaged T3 removes the desktop Origin on outbound main-frame requests.
         if (
@@ -197,57 +230,120 @@ export function rakazoDesktopPlugin(api: string): Plugin {
           res.writeHead(403).end();
           return;
         }
-        const forward = (send: (upstream: NodeHttp.ClientRequest) => void) => {
+        const path = req.url ?? "";
+        const reply = (status: number, body: unknown) => {
+          if (res.headersSent) res.destroy();
+          else
+            res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+        };
+        const forward = (
+          token: string | null,
+          send: (upstream: NodeHttp.ClientRequest) => void,
+          receive: (answer: NodeHttp.IncomingMessage) => void,
+        ) => {
           const upstream = NodeHttp.request(
             target,
             {
               method: "POST",
-              path: req.url,
+              path,
               headers: {
                 "content-type": "application/json",
-                ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}),
+                ...(token === null ? {} : { authorization: `Bearer ${token}` }),
                 ...(typeof workspaceId === "string" ? { "x-rakazo-space-id": workspaceId } : {}),
               },
             },
-            (reply) => {
-              res.writeHead(reply.statusCode ?? 502, {
-                "content-type": reply.headers["content-type"] ?? "application/json",
-              });
-              res.flushHeaders();
-              reply.on("error", () => res.destroy());
-              reply.pipe(res);
-            },
+            receive,
           );
-          upstream.on("error", () => {
-            if (!res.headersSent) res.writeHead(502).end();
-            else res.destroy();
-          });
+          upstream.on("error", () => reply(502, {}));
           res.on("close", () => upstream.destroy());
           send(upstream);
         };
-        const path = req.url ?? "";
-        if (!inspected.has(path)) {
-          forward((upstream) => req.pipe(upstream));
-          return;
-        }
-        // Nothing reaches Rakazo until the whole input names one task.
-        const chunks: Buffer[] = [];
-        let size = 0;
-        const limit = worded.has(path) ? 640 * 1024 : 8192;
-        req.on("data", (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > limit) {
-            if (!res.writableEnded) res.writeHead(413).end();
+        const pass = (answer: NodeHttp.IncomingMessage) => {
+          res.writeHead(answer.statusCode ?? 502, {
+            "content-type": answer.headers["content-type"] ?? "application/json",
+          });
+          res.flushHeaders();
+          answer.on("error", () => res.destroy());
+          answer.pipe(res);
+        };
+        const handleRequest = async () => {
+          const sessions = await (opened ??= openSessions());
+          if (path === signIn) {
+            forward(
+              null,
+              (upstream) => req.pipe(upstream),
+              (answer) => {
+                const chunks: Buffer[] = [];
+                answer.on("data", (chunk: Buffer) => chunks.push(chunk));
+                answer.on("error", () => reply(502, {}));
+                answer.on("end", () => {
+                  const status = answer.statusCode ?? 502;
+                  if (status !== 200) return reply(status, {});
+                  sessions.signIn(Buffer.concat(chunks).toString("utf8")).then(
+                    (session) => reply(200, session ?? {}),
+                    () => reply(503, {}),
+                  );
+                });
+              },
+            );
             return;
           }
-          chunks.push(chunk);
-        });
-        req.on("end", () => {
-          if (res.writableEnded) return;
-          const body = Buffer.concat(chunks);
-          if (namesOneTask(path, body.toString("utf8"))) forward((upstream) => upstream.end(body));
-          else res.writeHead(403).end();
-        });
+          const handle = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
+          const session = handle ? await sessions.find(handle) : null;
+          if (!handle || !session) return reply(401, unknownSession);
+          if (path === resumeSession) {
+            const saved = await sessions.isSaved(handle).catch(() => false);
+            return reply(200, { handle, email: session.email, saved });
+          }
+          if (path === saveSession) {
+            const saved = await sessions.save(handle).catch((error: unknown) => {
+              const reason = error instanceof Error ? error.message : "unknown error";
+              server.config.logger.warn(`Rakazo sign-in: not saved. ${reason}`);
+              return false;
+            });
+            return reply(200, { saved });
+          }
+          if (path === signOut) {
+            const removed = await sessions.forget(handle);
+            forward(
+              session.token,
+              (upstream) => upstream.end("{}"),
+              (answer) => {
+                answer.resume();
+                reply(removed ? (answer.statusCode ?? 502) : 500, {});
+              },
+            );
+            return;
+          }
+          relayTask(session.token);
+        };
+        const relayTask = (token: string) => {
+          if (!inspected.has(path)) {
+            forward(token, (upstream) => req.pipe(upstream), pass);
+            return;
+          }
+          // Nothing reaches Rakazo until the whole input names one task.
+          const chunks: Buffer[] = [];
+          let size = 0;
+          const limit = worded.has(path) ? 640 * 1024 : 8192;
+          req.on("data", (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > limit) {
+              if (!res.writableEnded) res.writeHead(413).end();
+              return;
+            }
+            chunks.push(chunk);
+          });
+          req.on("end", () => {
+            if (res.writableEnded) return;
+            const body = Buffer.concat(chunks);
+            if (namesOneTask(path, body.toString("utf8")))
+              forward(token, (upstream) => upstream.end(body), pass);
+            else res.writeHead(403).end();
+          });
+        };
+        // Not a 401, which would end a session that only couldn't be read just now.
+        handleRequest().catch(() => reply(503, {}));
       });
     },
   };

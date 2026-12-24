@@ -1,99 +1,117 @@
-import {
-  ConnectionCatalogDocument,
-  EMPTY_CONNECTION_CATALOG_DOCUMENT,
-} from "@t3tools/client-runtime/platform";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EMPTY_CONNECTION_CATALOG_DOCUMENT } from "@t3tools/client-runtime/platform";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
-import * as Schema from "effect/Schema";
-import * as Struct from "effect/Struct";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render, stubGlobal } from "../../test/render";
 
-// The released app writes the same catalog, and drops every field it doesn't know.
-const ReleasedCatalog = Schema.fromJsonString(
-  Schema.Struct(
-    Struct.pick(ConnectionCatalogDocument.fields, Struct.keys(EMPTY_CONNECTION_CATALOG_DOCUMENT)),
-  ),
-);
-const decodeReleased = Schema.decodeSync(ReleasedCatalog);
-const encodeReleased = Schema.encodeSync(ReleasedCatalog);
+const origin = "http://127.0.0.1:5173";
+const relayUrl = "http://127.0.0.1:5174/__rakazo";
+const sessionOf = (name: string) => ({ handle: `${name}-handle`, email: `${name}@example.com` });
+
+/** The relay's own contract is tested in rakazoRelay.test.ts. */
+function serveRelay() {
+  const relay = {
+    canSave: true as boolean | Promise<boolean>,
+    refusal: null as 401 | 403 | null,
+    saved: null as string | null,
+    calls: [] as string[],
+    callsTo: (path: string) => relay.calls.filter((call) => call.startsWith(`${path} `)),
+    async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      const url = input instanceof Request ? input.url : String(input);
+      const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+      const handle = headers.get("Authorization")?.replace("Bearer ", "") ?? "";
+      const path = url.replace(relayUrl, "");
+      relay.calls.push(`${path} ${handle}`);
+      switch (path) {
+        case "/api/auth/sign-in/email": {
+          const { email } = JSON.parse(String(init?.body)) as { email: string };
+          return Response.json(sessionOf(email.split("@")[0]!));
+        }
+        case "/session/resume":
+          return relay.saved === handle
+            ? Response.json({ ...sessionOf(handle.replace("-handle", "")), saved: true })
+            : Response.json({}, { status: 401 });
+        case "/session/save":
+          if (!(await relay.canSave)) return Response.json({ saved: false });
+          relay.saved = handle;
+          return Response.json({ saved: true });
+        case "/api/auth/sign-out":
+          if (relay.saved === handle) relay.saved = null;
+          return Response.json({});
+        case "/rpc/spaces/list":
+          if (relay.refusal) {
+            const code = relay.refusal === 403 ? "FORBIDDEN" : "UNAUTHORIZED";
+            const json = { defined: false, code, status: relay.refusal, message: "Access denied" };
+            return Response.json({ json }, { status: relay.refusal });
+          }
+      }
+      throw new TypeError("Offline");
+    },
+  };
+  return relay;
+}
+
+const desktopBridge = {
+  getClientPlatform: () => "linux",
+  getSystemLocale: () => "en-US",
+  getAppBranding: () => null,
+  getRelayTelemetryEnabled: () => false,
+  getLocalEnvironmentEnabled: () => false,
+  getLocalEnvironmentBootstraps: () => [],
+};
 
 it("keeps the desktop session until Rakazo rejects it or the person signs out", async () => {
-  const origin = "http://127.0.0.1:5173";
-  const scope = {
-    origin,
-    apiOrigin: import.meta.env.VITE_RAKAZO_API_ORIGIN?.trim() || origin,
-    relayUrl: "http://127.0.0.1:5174/__rakazo",
-  };
-  const pinnedEnvironmentIds = [EnvironmentId.make("work")];
-  let writable = true;
-  let catalog = JSON.stringify(EMPTY_CONNECTION_CATALOG_DOCUMENT);
+  const relay = serveRelay();
+  const pinnedEnvironmentIds = ["work"];
+  let catalog = JSON.stringify({
+    ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+    pinnedEnvironmentIds,
+    credentials: [
+      {
+        connectionId: "rakazo:session",
+        credential: { _tag: "BearerConnectionCredential", token: '{"token":"rakazo-token"}' },
+      },
+    ],
+  });
   using _bridge = stubGlobal("desktopBridge", {
-    getClientPlatform: () => "linux",
-    getSystemLocale: () => "en-US",
-    getAppBranding: () => null,
-    getRelayTelemetryEnabled: () => false,
-    getLocalEnvironmentEnabled: () => false,
-    getLocalEnvironmentBootstraps: () => [],
+    ...desktopBridge,
     getConnectionCatalog: async () => catalog,
     setConnectionCatalog: async (value: string) => {
-      if (!writable) return false;
       catalog = value;
       return true;
     },
   });
-  const authorizations: Array<string | null> = [];
-  let refusal: 401 | 403 | null = 403;
-  using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = new Request(input, init);
-    if (request.url === scope.relayUrl + "/api/auth/sign-in/email") {
-      const { email } = (await request.json()) as { email: string };
-      return Response.json({ token: `${email.split("@")[0]}-session`, user: { email } });
-    }
-    if (request.url === scope.relayUrl + "/rpc/spaces/list") {
-      authorizations.push(request.headers.get("Authorization"));
-      if (refusal) {
-        const code = refusal === 403 ? "FORBIDDEN" : "UNAUTHORIZED";
-        const json = { defined: false, code, status: refusal, message: "Access denied" };
-        return Response.json({ json }, { status: refusal });
-      }
-    }
-    throw new TypeError("Offline");
-  });
-  vi.stubEnv("RAKAZO_DESKTOP_URL", scope.relayUrl);
+  using _fetch = stubGlobal("fetch", relay.fetch);
+  vi.stubEnv("RAKAZO_DESKTOP_URL", relayUrl);
   const { rakazoSessions } = await import("../connection/rakazoSession");
   const sessions = rakazoSessions(origin);
-  await sessions.save({
-    resumeId: "first-login",
-    token: "saved-session",
-    email: "person@example.com",
-  });
-  // A crash loses what browser storage hadn't written yet.
-  localStorage.clear();
-  catalog = encodeReleased({ ...decodeReleased(catalog), pinnedEnvironmentIds });
+  await sessions.save(sessionOf("saved"));
+  relay.refusal = 403;
   const { RakazoHome } = await import("./RakazoHome");
   const { liveT3Models } = await import("./RakazoAsk.logic");
   const models = liveT3Models([], DEFAULT_UNIFIED_SETTINGS, null);
   await using screen = await render(<RakazoHome origin={origin} t3Models={models} />);
   const sessionButton = screen.getByRole("button", { name: /Sign .* Rakazo/ });
-  await expect.element(sessionButton).toBeVisible();
-  expect(sessionButton.element().textContent).toBe("Sign out of Rakazo");
+  await expect.element(sessionButton).toHaveTextContent("Sign out of Rakazo");
   const offline = screen.getByText(/Rakazo disconnected/);
   await expect.element(offline).toBeVisible();
-  expect(authorizations).toEqual(["Bearer saved-session"]);
-  expect(catalog).toContain("saved-session");
+  expect(relay.callsTo("/rpc/spaces/list")).toEqual(["/rpc/spaces/list saved-handle"]);
+  expect(relay.saved).toBe("saved-handle");
+  // The token that an earlier version kept in the catalog is dropped, and nothing else.
+  await vi.waitFor(() =>
+    expect(JSON.parse(catalog)).toEqual({
+      ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      pinnedEnvironmentIds,
+    }),
+  );
 
-  refusal = 401;
+  relay.refusal = 401;
   window.dispatchEvent(new Event("focus"));
   await expect.element(screen.getByLabelText("Email")).toBeVisible();
-  expect(authorizations).toEqual(["Bearer saved-session", "Bearer saved-session"]);
-  expect(JSON.parse(catalog)).toEqual({
-    ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
-    pinnedEnvironmentIds,
-  });
+  expect(relay.saved).toBeNull();
+  await expect(sessions.restore()).resolves.toBeNull();
 
-  refusal = null;
+  relay.refusal = null;
   async function signIn(email: string) {
     await screen.getByLabelText("Email").fill(email);
     await screen.getByLabelText("Password").fill("test-password");
@@ -101,98 +119,65 @@ it("keeps the desktop session until Rakazo rejects it or the person signs out", 
   }
   await signIn("other@example.com");
   await expect.element(offline).toBeVisible();
-  expect(authorizations.at(-1)).toBe("Bearer other-session");
-  await expect(sessions.restore()).resolves.toMatchObject({
-    ...scope,
-    resumeId: expect.not.stringMatching("first-login"),
-    token: "other-session",
-    email: "other@example.com",
-  });
-  const unsaved = screen.getByText(/secure storage is unavailable/);
+  expect(relay.callsTo("/rpc/spaces/list").at(-1)).toBe("/rpc/spaces/list other-handle");
+  await expect(sessions.restore()).resolves.toEqual({ ...sessionOf("other"), saved: true });
+  const unsaved = screen.getByText(/couldn't save your Rakazo sign-in/);
   expect(unsaved.query()).toBeNull();
-  expect(JSON.parse(catalog)).toMatchObject({ pinnedEnvironmentIds });
-  writable = false;
   await sessionButton.click();
   await expect.element(screen.getByLabelText("Email")).toBeVisible();
-
-  await signIn("third@example.com");
-  await expect.element(offline).toBeVisible();
-  await expect.element(unsaved).toBeVisible();
-  await sessionButton.click();
-  await expect.element(screen.getByLabelText("Email")).toBeVisible();
-  expect(catalog).toContain("other-session");
-  const restarted: typeof import("../connection/rakazoSession") = await import(
-    /* @vite-ignore */ new URL("../connection/rakazoSession.ts?restarted", import.meta.url).href
-  );
-  await expect(restarted.rakazoSessions(origin).restore()).resolves.toBeNull();
+  expect(relay.saved).toBeNull();
 
   // The window can regain focus as soon as the warning shows.
+  relay.canSave = false;
   const refocused = new MutationObserver(() => {
     if (!unsaved.query()) return;
     refocused.disconnect();
-    writable = true;
+    relay.canSave = true;
     window.dispatchEvent(new Event("focus"));
   });
   refocused.observe(screen.container, { childList: true, subtree: true });
-  await signIn("fourth@example.com");
-  await vi.waitFor(() => expect(writable).toBe(true));
+  await signIn("later@example.com");
+  await vi.waitFor(() => expect(relay.canSave).toBe(true));
   await expect.element(unsaved).not.toBeInTheDocument();
-  await expect(restarted.rakazoSessions(origin).restore()).resolves.toMatchObject({
-    token: "fourth-session",
-  });
+  await expect(sessions.restore()).resolves.toEqual({ ...sessionOf("later"), saved: true });
 });
 
-it("never saves an older sign-in over another window's later sign-in or sign-out", async () => {
-  let writable: boolean | Promise<boolean> = false;
-  let writes = 0;
-  let catalog = JSON.stringify(EMPTY_CONNECTION_CATALOG_DOCUMENT);
-  const desktopBridge = {
-    getClientPlatform: () => "linux",
-    getSystemLocale: () => "en-US",
-    getAppBranding: () => null,
-    getRelayTelemetryEnabled: () => false,
-    getLocalEnvironmentEnabled: () => false,
-    getLocalEnvironmentBootstraps: () => [],
-    getConnectionCatalog: async () => catalog,
-    setConnectionCatalog: async (value: string) => {
-      writes += 1;
-      if (!(await writable)) return false;
-      catalog = value;
-      return true;
-    },
-  };
-  vi.stubEnv("RAKAZO_DESKTOP_URL", "http://127.0.0.1:5174/__rakazo");
+it("never saves an older sign-in over another window's later one, or sends it to another relay", async () => {
+  const relay = serveRelay();
   using frames = new DisposableStack();
   // Like a window, a frame loads its own modules and shares browser storage and locks.
-  const openWindow = async () => {
+  const openWindow = async (url = relayUrl, fetch = relay.fetch) => {
+    vi.stubEnv("RAKAZO_DESKTOP_URL", url);
     const frame = frames.adopt(document.createElement("iframe"), (opened) => opened.remove());
     document.body.append(frame);
     const frameWindow = frame.contentWindow as Window & typeof globalThis;
     Object.assign(frameWindow, {
-      desktopBridge,
-      fetch: () => Promise.reject(new TypeError("Offline")),
+      desktopBridge: {
+        ...desktopBridge,
+        getConnectionCatalog: async () => null,
+        setConnectionCatalog: async () => false,
+      },
+      fetch,
       __vitest_browser_runner__: Reflect.get(window, "__vitest_browser_runner__"),
       __vitest_worker__: Reflect.get(window, "__vitest_worker__"),
     });
     const load = frameWindow.eval("(url) => import(url)") as (
       url: string,
     ) => Promise<typeof import("../connection/rakazoSession")>;
-    const module = await load(new URL("../connection/rakazoSession.ts", import.meta.url).href);
-    return module.rakazoSessions("http://127.0.0.1:5173");
+    return load(new URL("../connection/rakazoSession.ts", import.meta.url).href);
   };
-  const [oneWindow, otherWindow] = await Promise.all([openWindow(), openWindow()]);
-  const login = (name: string) => ({ resumeId: name, token: `${name}-session`, email: name });
-  const [older, newer, newest] = [login("older"), login("newer"), login("newest")];
-  const saved = () => catalog.match(/\w+-session/)?.[0];
+  const oneWindow = (await openWindow()).rakazoSessions(origin);
+  const otherWindow = (await openWindow()).rakazoSessions(origin);
+  const [older, newer, newest] = [sessionOf("older"), sessionOf("newer"), sessionOf("newest")];
+  relay.canSave = false;
   await expect(oneWindow.save(older)).resolves.toBe(false);
 
-  // The other window signs in between the first window's read and write.
+  // The other window signs in while the relay still saves the first one's.
   const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
-  writable = held;
-  const before = writes;
+  relay.canSave = held;
   const savedAgain = oneWindow.saveAgain(older);
-  await vi.waitFor(() => expect(writes).toBe(before + 1));
-  writable = true;
+  await vi.waitFor(() => expect(relay.callsTo("/session/save")).toHaveLength(2));
+  relay.canSave = true;
   let settled = false;
   const signedIn = otherWindow.save(newer).finally(() => (settled = true));
   await vi.waitFor(async () => {
@@ -202,22 +187,37 @@ it("never saves an older sign-in over another window's later sign-in or sign-out
   release(true);
   await expect(savedAgain).resolves.toBe(true);
   await expect(signedIn).resolves.toBe(true);
-  expect(saved()).toBe("newer-session");
+  expect(relay.saved).toBe(newer.handle);
 
   await expect(oneWindow.saveAgain(older)).resolves.toBe(false);
-  expect(saved()).toBe("newer-session");
-  await otherWindow.clear("newer");
+  expect(relay.saved).toBe(newer.handle);
+  await otherWindow.forget(newer);
+  await otherWindow.signOut(newer);
   await expect(oneWindow.saveAgain(older)).resolves.toBe(false);
-  expect(saved()).toBeUndefined();
+  expect(relay.saved).toBeNull();
 
-  // A sign-in that storage refused is still the newest, until its own sign-out.
-  writable = false;
+  // A sign-in that the relay couldn't save is still the newest, until its own sign-out.
+  relay.canSave = false;
   await expect(otherWindow.save(newest)).resolves.toBe(false);
-  writable = true;
+  relay.canSave = true;
   await expect(oneWindow.saveAgain(older)).resolves.toBe(false);
+  await oneWindow.forget(older);
   await expect(otherWindow.saveAgain(newest)).resolves.toBe(true);
-  expect(saved()).toBe("newest-session");
-  await otherWindow.clear("newest");
+  expect(relay.saved).toBe(newest.handle);
+
+  // T3 now starts with another relay, Rakazo web app or Rakazo API.
+  const elsewhere = vi.fn<typeof fetch>(async () => Response.json({ ...newest, saved: true }));
+  const otherRelay = await openWindow("http://127.0.0.1:5184/__rakazo", elsewhere);
+  await expect(otherRelay.rakazoSessions(origin).restore()).resolves.toBeNull();
+  const moved = await openWindow(relayUrl, elsewhere);
+  await expect(moved.rakazoSessions("http://127.0.0.1:5183").restore()).resolves.toBeNull();
+  vi.stubEnv("VITE_RAKAZO_API_ORIGIN", "http://127.0.0.1:3110");
+  await expect(moved.rakazoSessions(origin).restore()).resolves.toBeNull();
+  vi.stubEnv("VITE_RAKAZO_API_ORIGIN", undefined);
+  expect(elsewhere).not.toHaveBeenCalled();
+  await expect(oneWindow.restore()).resolves.toEqual({ ...newest, saved: true });
+
+  await otherWindow.forget(newest);
   await expect(otherWindow.saveAgain(newest)).resolves.toBe(false);
-  expect(saved()).toBeUndefined();
+  await expect(oneWindow.restore()).resolves.toBeNull();
 });

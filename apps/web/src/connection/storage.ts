@@ -27,7 +27,6 @@ import { TokenStore } from "@t3tools/client-runtime/authorization";
 import { getMessages, msg } from "gt-react";
 import { translatableDetail, translatableMessage } from "@t3tools/client-runtime/errors";
 import {
-  BearerConnectionCredential,
   ConnectionTransientError,
   ConnectionBlockedError,
   CredentialStore,
@@ -759,29 +758,13 @@ const yieldToBrowserTask = Effect.callback<void>((resume) => {
   return Effect.sync(() => port1.close());
 });
 
+/** Rakazo sign-ins that earlier versions saved in this catalog as `rakazo:session`. */
 export class RakazoSessionStore extends Context.Service<
   RakazoSessionStore,
-  {
-    readonly read: Effect.Effect<unknown, ConnectionTransientError>;
-    readonly update: (
-      change: (previous: unknown) => unknown,
-    ) => Effect.Effect<void, ConnectionTransientError>;
-  }
+  { readonly drop: Effect.Effect<void, ConnectionTransientError> }
 >()("@t3tools/web/connection/storage/RakazoSessionStore") {}
 
-// The released app shares this catalog and drops fields it doesn't know, but keeps credentials
-// whose connection it doesn't have.
 const RAKAZO_SESSION_ID = "rakazo:session";
-const RakazoSessionJson = Schema.fromJsonString(Schema.Unknown);
-const decodeRakazoSession = Schema.decodeOption(RakazoSessionJson);
-const encodeRakazoSession = Schema.encodeSync(RakazoSessionJson);
-
-function rakazoSessionIn({ credentials }: ConnectionCatalogDocumentType): unknown {
-  const saved = credentials.find((entry) => entry.connectionId === RAKAZO_SESSION_ID)?.credential;
-  return saved?._tag === "BearerConnectionCredential"
-    ? Option.getOrUndefined(decodeRakazoSession(saved.token))
-    : undefined;
-}
 
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
@@ -1218,25 +1201,23 @@ export const layer = Layer.effectContext(
 
     return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(
       Context.add(RakazoSessionStore, {
-        read: catalog.readStored.pipe(Effect.map(rakazoSessionIn)),
-        update: (change) =>
-          catalog.update((document) => {
-            const next = change(rakazoSessionIn(document));
-            const credentials =
-              next === undefined
-                ? removeCatalogValue(
+        drop: catalog.readStored.pipe(
+          Effect.map(({ credentials }) =>
+            credentials.some(({ connectionId }) => connectionId === RAKAZO_SESSION_ID),
+          ),
+          Effect.flatMap((found) =>
+            found
+              ? catalog.update((document) => ({
+                  ...document,
+                  credentials: removeCatalogValue(
                     document.credentials,
                     (value) => value.connectionId,
                     RAKAZO_SESSION_ID,
-                  )
-                : replaceCatalogValue(document.credentials, (value) => value.connectionId, {
-                    connectionId: RAKAZO_SESSION_ID,
-                    credential: new BearerConnectionCredential({
-                      token: encodeRakazoSession(next),
-                    }),
-                  });
-            return { ...document, credentials };
-          }),
+                  ),
+                }))
+              : Effect.void,
+          ),
+        ),
       }),
       Context.add(PullRequestRoutingPermissions, pullRequestRoutingPermissions),
       Context.add(Persistence.ConnectionRegistrationStore, registrationStore),

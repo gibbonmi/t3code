@@ -237,14 +237,14 @@ it("uses native authorization only on the local desktop relay and never includes
     expect(request.redirect).toBe("error");
     return Response.json({ json: {} });
   };
-  await rakazoClient(web, browser, undefined, { url: relay, token: "example" }).spaces.list(
+  await rakazoClient(web, browser, undefined, { url: relay, handle: "example" }).spaces.list(
     undefined,
     { context: { spaceId: "work" } },
   );
   expect(() =>
     rakazoClient(web, browser, undefined, {
       url: "https://example.org/__rakazo",
-      token: "example",
+      handle: "example",
     }),
   ).toThrow();
 });
