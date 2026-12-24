@@ -227,7 +227,11 @@ function serveRakazo({
   const createReply = Promise.withResolvers<void>();
   const taskReply = Promise.withResolvers<void>();
   const updates = { hold: null as Promise<void> | null, lose: false };
-  const approvals = { lose: false };
+  const approvals = {
+    lose: false,
+    hold: null as Promise<void> | null,
+    refuse: null as string | null,
+  };
   const access = { readOnly: false };
   const imports = {
     end: "saved" as "saved" | "lost" | { code: string; status: number; message: string },
@@ -449,7 +453,13 @@ function serveRakazo({
         }
         return Response.json({ json: task && taskDetail(task) });
       case "/rpc/devWorkspace/plans/approve":
+        await approvals.hold;
         if (approvals.lose) throw new TypeError("Failed to fetch");
+        if (approvals.refuse)
+          return Response.json(
+            { json: { defined: false, code: "CONFLICT", status: 409, message: approvals.refuse } },
+            { status: 409 },
+          );
         return Response.json({ json: {} });
       case "/rpc/threads/get": {
         const chatTask = findTask(sent.devTaskId);
@@ -1187,6 +1197,37 @@ it("shows the model Rakazo reports for a bot without its own, and leaves the cho
     .toBe("/rpc/devWorkspace/tasks/get");
   await next("Chief default · Claude Opus 5.5 · Claude");
   expect(toast).not.toHaveBeenCalled();
+});
+
+it("never shows the default an earlier visit read while Rakazo may run another", async () => {
+  const report = (modelId: string) => ({ provider: "openai-compatible", modelId });
+  const reported = { chief: report(opus) as Record<string, unknown> };
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    connections: [t3CodeConnection],
+    botModel: { provider: null, modelId: null },
+    reported,
+  });
+  const model = { name: /^Model for Chief/ };
+  {
+    await using left = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+    await left.getByRole("textbox", { name: "Ask Chief" }).fill("Fix the clock");
+    await expect.element(left.getByRole("button", model)).toHaveAccessibleName(/Claude Opus 5.5/);
+  }
+  reported.chief = report(gpt);
+  const listed = Promise.withResolvers<void>();
+  rakazo.controls.holdListing = listed.promise;
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const ask = screen.getByRole("button", { name: "Ask Chief" });
+  await expect
+    .element(screen.getByRole("button", model))
+    .toHaveAccessibleName("Model for Chief: Loading…");
+  await expect.element(ask).toHaveAttribute("aria-disabled", "true");
+  listed.resolve();
+  await expect
+    .element(screen.getByRole("button", model))
+    .toHaveAccessibleName("Model for Chief: Chief default · GPT-5.5 · Codex");
+  await expect.element(ask).not.toHaveAttribute("aria-disabled");
 });
 
 it("names a model T3 or Rakazo can't run now and asks nothing until another is picked", async () => {
@@ -2214,6 +2255,105 @@ it("approves a draft plan beside an open question, and keeps the answer being ty
     ["/rpc/devWorkspace/plans/approve", undefined],
     ["/rpc/threads/answer", "Yes, and keep the seconds"],
   ]);
+});
+
+/** Chief saved a draft plan and asked a question in one turn, so an answer or a message resumes it. */
+function servePlanBesideQuestion() {
+  const task = savedTask("clock", "Fix the clock", { phase: "asking" });
+  const [plan] = taskDetail(task).plans;
+  task.detail = { plans: [{ ...plan, status: "draft" }], planApprovableWhileAsking: true };
+  const rakazo = serveRakazo({ projectIn: ["home"], savedTasks: [task] });
+  const question = { kind: "ask", text: "Round it down?", status: "pending" };
+  rakazo.chat.messages = [
+    said(1, "user", "Fix it."),
+    { id: "question", seq: 2, role: "bot", runId: "run", blocks: [question] },
+  ];
+  rakazo.chat.activeRuns = [{ id: "run", status: "waiting_input" }];
+  return rakazo;
+}
+
+it("holds an answer back while an approval beside its question is on its way", async () => {
+  const rakazo = servePlanBesideQuestion();
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await screen.getByRole("button", { name: /^Fix the clock/ }).click();
+  const words = screen.getByRole("textbox", { name: "Your answer" });
+  const answer = screen.getByRole("button", { name: "Answer" });
+  await words.fill("Yes");
+  const lost = Promise.withResolvers<void>();
+  Object.assign(rakazo.approvals, { hold: lost.promise, lose: true });
+  await screen.getByRole("button", { name: "Approve plan v1" }).click();
+  await expect.element(answer).toHaveAttribute("aria-disabled", "true");
+  await expect.element(screen.getByText("Available when the current work ends.")).toBeVisible();
+  await words.click();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  lost.resolve();
+  await expect.element(answer).not.toHaveAttribute("aria-disabled");
+  expect(rakazo.writes.map(({ path }) => path)).toEqual(["/rpc/devWorkspace/plans/approve"]);
+
+  const landed = Promise.withResolvers<void>();
+  Object.assign(rakazo.approvals, { hold: landed.promise, lose: false });
+  await screen.getByRole("button", { name: "Try again" }).click();
+  await expect.element(answer).toHaveAttribute("aria-disabled", "true");
+  landed.resolve();
+  await expect.element(screen.getByText(/still needs your answer to go on/)).toBeVisible();
+  await expect.element(answer).not.toHaveAttribute("aria-disabled");
+});
+
+it("holds a message back while an approval beside a question is on its way, also after leaving the page", async () => {
+  const rakazo = servePlanBesideQuestion();
+  const refused = Promise.withResolvers<void>();
+  Object.assign(rakazo.approvals, { hold: refused.promise, refuse: "Another approval is open" });
+  {
+    await using left = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+    await left.getByRole("button", { name: /^Fix the clock/ }).click();
+    await left.getByRole("textbox", { name: "Message Chief" }).fill("Yes");
+    await left.getByRole("button", { name: "Approve plan v1" }).click();
+    await expect
+      .element(left.getByRole("button", { name: "Send" }))
+      .toHaveAttribute("aria-disabled", "true");
+  }
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await screen.getByRole("button", { name: /^Fix the clock/ }).click();
+  const send = screen.getByRole("button", { name: "Send" });
+  await expect.element(send).toHaveAttribute("aria-disabled", "true");
+  await expect
+    .element(screen.getByRole("button", { name: "Approve plan v1" }))
+    .toHaveAttribute("aria-disabled", "true");
+  refused.resolve();
+  await expect.element(send).not.toHaveAttribute("aria-disabled");
+  expect(rakazo.writes.map(({ path }) => path)).toEqual(["/rpc/devWorkspace/plans/approve"]);
+});
+
+it("holds an approval and an answer back from a message until the page has read it", async () => {
+  const rakazo = servePlanBesideQuestion();
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await screen.getByRole("button", { name: /^Fix the clock/ }).click();
+  const approve = screen.getByRole("button", { name: "Approve plan v1" });
+  const answer = screen.getByRole("button", { name: "Answer" });
+  const send = screen.getByRole("button", { name: "Send" });
+  await screen.getByRole("textbox", { name: "Your answer" }).fill("Yes");
+  await screen.getByRole("textbox", { name: "Message Chief" }).fill("Round it up.");
+  const refused = Promise.withResolvers<void>();
+  Object.assign(rakazo.chat, {
+    hold: refused.promise,
+    refuse: { code: "CONFLICT", status: 409, message: "Try again later" },
+  });
+  await send.click();
+  await expect.element(approve).toHaveAttribute("aria-disabled", "true");
+  await expect.element(answer).toHaveAttribute("aria-disabled", "true");
+  refused.resolve();
+  await expect.element(approve).not.toHaveAttribute("aria-disabled");
+  await expect.element(answer).not.toHaveAttribute("aria-disabled");
+
+  const read = Promise.withResolvers<void>();
+  rakazo.controls.holdLists = read.promise;
+  rakazo.chat.refuse = null;
+  await send.click();
+  await expect.element(screen.getByRole("textbox", { name: "Message Chief" })).toHaveValue("");
+  await expect.element(approve).toHaveAttribute("aria-disabled", "true");
+  read.resolve();
+  await expect.element(screen.getByText("Round it up.")).toBeVisible();
+  await expect.element(approve).not.toHaveAttribute("aria-disabled");
 });
 
 it("offers a revised plan for approval beside the change it would replace", async () => {
