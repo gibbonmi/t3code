@@ -4,7 +4,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import { fakeTimers, render, stubGlobal } from "../../test/render";
-import { createWorkspaceFocusController } from "../lib/workspaceFocus";
 import { liveT3Models } from "./RakazoAsk.logic";
 import { RakazoHome } from "./RakazoHome";
 import { forgetVisit } from "./RakazoVisit";
@@ -212,6 +211,10 @@ function unanswered(request: Request) {
   });
 }
 
+function fakeNow() {
+  return vi.getMockedSystemTime()?.getTime() ?? 0;
+}
+
 /** Rakazo's API for two workspaces both named Personal, each with an idle Chief. */
 function serveRakazo({
   projectIn = [] as string[],
@@ -265,6 +268,7 @@ function serveRakazo({
     spaceId: string | null;
     expected: string | null;
     as: string | null;
+    at: number;
   }> = [];
   const chatReads: Write[] = [];
   const chat = {
@@ -312,7 +316,7 @@ function serveRakazo({
     const body = (await request.json().catch(() => ({}))) as { json?: Record<string, string> };
     const sent = body.json ?? {};
     const expected = request.headers.get("x-rakazo-expected-user-id");
-    requests.push({ path, spaceId: requested, expected, as: signedIn.as });
+    requests.push({ path, spaceId: requested, expected, as: signedIn.as, at: fakeNow() });
     if (reach.state === "refusing") throw new TypeError("Failed to fetch");
     if (reach.state === "hanging") return unanswered(request);
     if (signedIn.as === null || (expected !== null && expected !== signedIn.as))
@@ -1602,22 +1606,17 @@ it("keeps the project it opened by default, and opens no other once that one is 
   await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
   const prompt = screen.getByRole("textbox", { name: "Ask Chief" });
   const project = screen.getByRole("combobox", { name: "Project" });
-  using _focus = { [Symbol.dispose]: createWorkspaceFocusController(document).dispose };
   await prompt.fill("Only for rakazo");
 
   window.dispatchEvent(new Event("offline"));
   await expect.element(screen.getByText(/Rakazo disconnected/)).toBeVisible();
-  await expect.poll(() => document.activeElement).not.toBe(document.body);
-  await expect.element(screen.getByRole("button", { name: "Refresh" })).not.toHaveFocus();
-  const resting = document.activeElement;
   // Rakazo lists the latest change first, so work elsewhere moves the open project down.
   rakazo.projects.unshift({ id: "home-t3code", spaceId: "home", repositoryKey: "t3code" });
   window.dispatchEvent(new Event("online"));
+  await expect.element(screen.getByText(/Rakazo disconnected/)).not.toBeInTheDocument();
   await expect.element(project).toMatchTextContent("rakazo");
   await expect.element(prompt).toHaveValue("Only for rakazo");
-  expect(document.activeElement).toBe(resting);
-  await userEvent.keyboard(" {Tab}");
-  await expect.element(project).toHaveFocus();
+  await expect.element(prompt).toHaveFocus();
   await screen.rerender(<></>);
   await screen.rerender(<RakazoHome origin={origin} t3Models={t3Models} />);
   await expect.element(project).toMatchTextContent("rakazo");
@@ -2708,7 +2707,7 @@ it("keeps the open task and every draft while Rakazo restarts, and comes back by
   rakazo.reach.state = "refusing";
   rakazo.endStream();
   await expect.element(screen.getByText(retrying)).toBeVisible();
-  await expect.element(screen.getByText(/Showing what was read at/)).toBeVisible();
+  await expect.element(screen.getByText(/^Last read: /)).toBeVisible();
   await expect.element(screen.getByText("Round it down?")).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: /^Model for Chief/ }))
@@ -2735,7 +2734,7 @@ it("keeps the open task and every draft while Rakazo restarts, and comes back by
 
 it.each([
   { how: "refuses every call", state: "refusing" as const, answerTime: 0 },
-  { how: "never answers", state: "hanging" as const, answerTime: 30 },
+  { how: "never answers", state: "hanging" as const, answerTime: 30_000 },
 ])(
   "tries a Rakazo that $how less and less often, and never while the browser is offline",
   async ({ state, answerTime }) => {
@@ -2749,16 +2748,14 @@ it.each([
     await expect.element(button(/Sending/)).toBeVisible();
 
     using _timers = fakeTimers();
-    const attempts = () => rakazo.requests.filter(({ path }) => path === "/rpc/me").length;
-    async function attemptsDuring(seconds: number) {
-      const at: number[] = [];
-      for (let second = 1; second <= seconds; second++) {
-        const before = attempts();
-        await vi.advanceTimersByTimeAsync(1_000);
-        if (attempts() > before) at.push(second);
-      }
-      return at;
+    const attempts = () =>
+      rakazo.requests.filter(({ path }) => path === "/rpc/me").map(({ at }) => at);
+    const showPageAgain = () => document.dispatchEvent(new Event("visibilitychange"));
+    async function pass(seconds: number) {
+      for (let second = 0; second < seconds; second++) await vi.advanceTimersByTimeAsync(1_000);
     }
+    const attemptsBefore = attempts().length;
+    const lostAt = fakeNow();
     rakazo.reach.state = state;
     rakazo.endStream();
     lost.resolve();
@@ -2767,26 +2764,32 @@ it.each([
     await expect.element(button("Try again")).toHaveAttribute("aria-disabled", "true");
     await expect.element(button("Stop run")).toHaveAttribute("aria-disabled", "true");
 
-    const at = await attemptsDuring(1_200);
-    expect(at[0]).toBeLessThanOrEqual(2);
-    const waits = at.slice(1).map((second, index) => second - at[index]! - answerTime);
+    // React starts an attempt up to two of these one-second steps after its timer fires.
+    const lag = 3_000;
+    await pass(1_200);
+    const [first = Infinity, ...later] = attempts().slice(attemptsBefore);
+    expect(first - lostAt).toBeLessThan(250 + lag);
+    const waits = later.map((at, index) => at - [first, ...later][index]! - answerTime);
     expect(waits.length).toBeGreaterThanOrEqual(7);
     for (const [index, wait] of waits.entries()) {
-      const longest = Math.min(300, 4 * 2 ** index);
-      expect(wait).toBeGreaterThanOrEqual(Math.floor(longest / 2) - 1);
-      expect(wait).toBeLessThanOrEqual(longest + 3);
+      const longest = Math.min(300_000, 4_000 * 2 ** index);
+      expect(wait).toBeGreaterThanOrEqual(longest / 2 - lag);
+      expect(wait).toBeLessThan(longest + lag);
     }
 
-    // The person comes back to the page, so the waits start short again.
-    const before = attempts();
-    document.dispatchEvent(new Event("visibilitychange"));
-    await expect.poll(attempts).toBeGreaterThan(before);
-    expect((await attemptsDuring(4 + answerTime)).length).toBeGreaterThanOrEqual(1);
+    const wokenAt = fakeNow();
+    showPageAgain();
+    await expect.poll(() => attempts().at(-1)).toBeGreaterThanOrEqual(wokenAt);
+    const woken = attempts().length;
+    await pass(4 + answerTime / 1_000);
+    expect(attempts().length).toBeGreaterThan(woken);
 
     window.dispatchEvent(new Event("offline"));
     await expect.element(screen.getByText(/Check your connection and refresh/)).toBeVisible();
     await expect.element(screen.getByRole("heading", { name: "Fix the clock" })).toBeVisible();
-    expect(await attemptsDuring(400)).toEqual([]);
+    const parked = rakazo.requests.length;
+    await pass(400);
+    expect(rakazo.requests).toHaveLength(parked);
 
     rakazo.reach.state = "up";
     rakazo.chat.lose = false;

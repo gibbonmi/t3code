@@ -253,7 +253,8 @@ export function RakazoChat({
   workspaceId,
   project,
   task,
-  chat,
+  chat: lastRead,
+  unreachable,
   errorShownWithRetry,
   taskIsBusy,
   taskUrl,
@@ -265,6 +266,7 @@ export function RakazoChat({
   task: OpenTask;
   /** The newest read of this task's chat, or null when it failed or was not this chat. */
   chat: TaskChat | null;
+  unreachable: boolean;
   errorShownWithRetry: boolean;
   taskIsBusy: boolean;
   taskUrl: string;
@@ -275,10 +277,15 @@ export function RakazoChat({
   const replyKey = replyKeyOf(workspaceId, task.id);
   const forms = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).forms);
   const answers = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).answers);
+  const chat = unreachable ? null : lastRead;
   const answerMustWait = useMustWait("answer", visit, replyKey, task.phase, chat);
-  const [held, setHeld] = useState(() => ({ read: chat, pages: 1, ...withItems(chat) }));
-  if (chat && chat !== held.read)
-    setHeld({ ...held, read: chat, ...withItems(joinChat(held.shown, chat, held.pages)) });
+  const [held, setHeld] = useState(() => ({ read: lastRead, pages: 1, ...withItems(lastRead) }));
+  if (lastRead && lastRead !== held.read)
+    setHeld({
+      ...held,
+      read: lastRead,
+      ...withItems(joinChat(held.shown, lastRead, held.pages)),
+    });
   const { shown, items } = held;
   const [older, setOlder] = useState<"idle" | "reading" | "failed">("idle");
   const log = useRef<HTMLDivElement>(null);
@@ -343,7 +350,7 @@ export function RakazoChat({
       <h3 className="font-medium">
         <T>Conversation</T>
       </h3>
-      {!chat && (
+      {!lastRead && (
         <p id={unreadId} role="status" className="flex items-start gap-1.5 text-warning-foreground">
           <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
           <T>This conversation couldn't be read. Refresh to try again.</T>
@@ -366,7 +373,7 @@ export function RakazoChat({
                   variant="ghost"
                   size="sm"
                   aria-disabled={!chat || older === "reading" || undefined}
-                  aria-describedby={chat ? undefined : unreadId}
+                  aria-describedby={lastRead ? undefined : unreadId}
                   onClick={() => void showOlder(shown, olderCursor)}
                 >
                   {older === "reading" && <Spinner />}

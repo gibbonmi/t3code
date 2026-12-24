@@ -49,6 +49,7 @@ export function RakazoAsk({
   connections,
   newTaskModelsOutdated,
   defaultWentStale,
+  unreachable,
   t3Models,
   onCreated,
   onDenied,
@@ -63,6 +64,7 @@ export function RakazoAsk({
   newTaskModelsOutdated: boolean;
   /** Checked as an ask leaves the model to Rakazo: a browser asleep until now has not yet noticed a dead stream. */
   defaultWentStale: () => boolean;
+  unreachable: boolean;
   t3Models: T3Catalog;
   onCreated: (taskId: string) => void;
   onDenied: () => void;
@@ -132,7 +134,7 @@ export function RakazoAsk({
   const unanswered = replay !== null && !replay.answered && status.kind === "idle";
 
   async function ask() {
-    if (!request || sending.current) return;
+    if (!request || unreachable || sending.current) return;
     if (!replay && request.model === null && defaultWentStale()) return;
     const sent = replay ?? { request, clientNonce: `t3:${randomUUID()}` };
     // Until Rakazo answers, leaving the page counts as no answer.
@@ -330,7 +332,7 @@ export function RakazoAsk({
           type="submit"
           size="sm"
           className="ms-auto min-w-0 shrink"
-          aria-disabled={!request || busy || undefined}
+          aria-disabled={!request || busy || unreachable || undefined}
         >
           {busy ? (
             <>

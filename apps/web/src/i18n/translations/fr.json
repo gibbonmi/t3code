@@ -23625,6 +23625,7 @@
   "d807e2b1f5980cf0": ["Accepté sur ", ["branch"]],
   "1e3d0484912fe886": "Cette modification n'est pas acceptée dans Rakazo. Vérifiez-la avant de l'accepter à nouveau.",
   "28bbfdc488dba5a8": ["Approuver le plan v", ["version"]],
+  "7bdc27cb3a9a6c7e": ["Dernière lecture : ", ["time"]],
   "0a892fe8498f1481": [
     "Le plan v",
     ["version"],
@@ -23636,6 +23637,7 @@
   "eafd43ccc01b3a32": "Rakazo n'a pas répondu. Réessayer renvoie la même requête.",
   "5012a6581e6c83ee": "Ouvrez l’ordinateur dans Rakazo et redémarrez-le. Si cela échoue, restaurez sa dernière sauvegarde.",
   "30ff41e82482fa32": "Approbation…",
+  "6be600ae098572e6": "Rakazo est déconnecté. Nouvelle tentative…",
   "3e2e8cd2c3060d01": "Vérifications locales",
   "c1fa59116f36c02c": "CI distante indisponible",
   "e878c2815c0c1d96": "Accepter sur une nouvelle branche",

@@ -574,14 +574,16 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
       checks.set(check.checkName, check);
   }
   const { acceptedRef, acceptedCommit, acceptedAt, acceptedRefState } = candidate;
+  const planApproved = plan !== undefined && isApproved(detail, plan);
+  const planIsNew =
+    plan !== undefined &&
+    candidate.planVersion !== undefined &&
+    candidate.planVersion < plan.version;
   return {
     kind: "current",
     plan: plan ?? null,
-    planApproved: plan !== undefined && isApproved(detail, plan),
-    planIsNew:
-      plan !== undefined &&
-      candidate.planVersion !== undefined &&
-      candidate.planVersion < plan.version,
+    planApproved,
+    planIsNew,
     approval: plan ? planApproval(detail, plan) : null,
     threadId: detail.threadId,
     sequence: candidate.sequence,
@@ -595,6 +597,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
       acceptedAt === null &&
       candidate.changedFiles.length > 0 &&
       ACCEPTABLE_PHASES.has(detail.phase) &&
+      !(planApproved && planIsNew) &&
       !recovering(detail)
         ? { taskId: detail.id, candidateId: candidate.id }
         : null,
@@ -1376,6 +1379,12 @@ export function outdateNewTaskModels(shown: RakazoState): RakazoState {
   };
 }
 
+export function outdatePage(shown: RakazoState): RakazoState {
+  const outdated = outdateNewTaskModels(shown);
+  if (outdated.kind !== "ready") return outdated;
+  return { kind: "ready", data: { ...outdated.data, outdated: outdated.data.task !== undefined } };
+}
+
 export function withdrawTask(shown: RakazoState, taskId: string): RakazoState {
   if (shown.kind !== "ready" || shown.data.task?.id !== taskId) return shown;
   return { kind: "ready", data: { ...shown.data, task: undefined, evidence: null, chat: null } };
@@ -1459,7 +1468,7 @@ const ANNOUNCEMENT_TIMEOUT_MS = 1_000;
 // this Rakazo never sends.
 const FAILED_KIND_MS = 35_000;
 
-function wallClock() {
+export function wallClock() {
   // oxlint-disable-next-line effecttsgo/global-date -- plain promises, and a monotonic clock can stop while the computer sleeps
   return Date.now();
 }
@@ -1482,6 +1491,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
   let streamIsOpen = false;
   let listed: ProjectList | null = null;
   let heardAt = 0;
+  let everSpoke = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   function heard() {
     heardAt = wallClock();
@@ -1492,6 +1502,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
   const isSilent = () => wallClock() - heardAt >= STREAM_SILENCE_MS;
   function replace() {
     if (signal.aborted) return;
+    if (!everSpoke) return fail(new Error("Rakazo opened no stream"));
     close();
     silent();
   }
@@ -1538,6 +1549,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
     watcher?.streamOpened();
     for await (const { type } of stream) {
       if (signal.aborted) return;
+      everSpoke = true;
       heard();
       const neverSent = unannounced.size > 0 && heardAt - openedAt >= FAILED_KIND_MS;
       if (neverSent) unannounced.clear();
@@ -1623,6 +1635,12 @@ export function watchProject(
     failed.abort();
     publish({ kind: "silent" });
   });
+  // oxlint-disable-next-line effecttsgo/global-timers -- this reader is plain promises, without an Effect runtime
+  const untilStreamDeadline = setTimeout(
+    () => void fail(new Error("Rakazo didn't answer")),
+    STREAM_SILENCE_MS,
+  );
+  signal.addEventListener("abort", () => clearTimeout(untilStreamDeadline));
   function end(error: unknown) {
     if (stopped.signal.aborted) return;
     signals.close();
@@ -1651,6 +1669,7 @@ export function watchProject(
     let selection = { ...chosen, spaceId };
     if (signal.aborted) return;
     const space = signals.follow(client, spaceId);
+    clearTimeout(untilStreamDeadline);
     // Model connections change in Rakazo's settings; focus and reconnect read them again.
     const connections = readModelConnections(client, spaceId, signal);
     const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
@@ -1745,9 +1764,17 @@ export function watchProject(
     });
     refresh();
   }
-  void enter(stopped.signal).then((entered) => {
-    if (entered) return start(entered).catch(fail);
-    if (!stopped.signal.aborted) signals.close();
-  }, end);
+  void enter(stopped.signal).then(
+    (entered) => {
+      if (entered) return start(entered).catch(fail);
+      clearTimeout(untilStreamDeadline);
+      if (!stopped.signal.aborted) signals.close();
+    },
+    (error) => {
+      if (signal.aborted) return;
+      failed.abort();
+      end(error);
+    },
+  );
   return () => stopped.abort();
 }

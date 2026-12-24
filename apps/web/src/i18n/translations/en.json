@@ -23220,6 +23220,7 @@
   "d807e2b1f5980cf0": ["Accepted on ", ["branch"]],
   "1e3d0484912fe886": "This change isn't accepted in Rakazo. Check it before you accept again.",
   "28bbfdc488dba5a8": ["Approve plan v", ["version"]],
+  "7bdc27cb3a9a6c7e": ["Last read: ", ["time"]],
   "0a892fe8498f1481": [
     "Plan v",
     ["version"],
@@ -23231,6 +23232,7 @@
   "eafd43ccc01b3a32": "Rakazo didn't answer. A retry repeats the same request.",
   "5012a6581e6c83ee": "Open the computer in Rakazo and restart it. If that fails, restore its last save.",
   "30ff41e82482fa32": "Approving…",
+  "6be600ae098572e6": "Rakazo disconnected. Trying again…",
   "3e2e8cd2c3060d01": "Local checks",
   "c1fa59116f36c02c": "Remote CI unavailable",
   "e878c2815c0c1d96": "Accept on new branch",

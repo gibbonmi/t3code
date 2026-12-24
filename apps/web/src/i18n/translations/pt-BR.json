@@ -23526,6 +23526,7 @@
   "d807e2b1f5980cf0": ["Aceito em ", ["branch"]],
   "1e3d0484912fe886": "Esta alteração não está aceita no Rakazo. Confira-a antes de aceitar novamente.",
   "28bbfdc488dba5a8": ["Aprovar plano v", ["version"]],
+  "7bdc27cb3a9a6c7e": ["Última leitura: ", ["time"]],
   "0a892fe8498f1481": [
     "O plano v",
     ["version"],
@@ -23537,6 +23538,7 @@
   "eafd43ccc01b3a32": "O Rakazo não respondeu. Tentar novamente repete a mesma solicitação.",
   "5012a6581e6c83ee": "Abra o computador no Rakazo e reinicie-o. Se não funcionar, restaure o último estado salvo.",
   "30ff41e82482fa32": "Aprovando…",
+  "6be600ae098572e6": "Rakazo desconectado. Tentando novamente…",
   "3e2e8cd2c3060d01": "Verificações locais",
   "c1fa59116f36c02c": "CI remoto indisponível",
   "e878c2815c0c1d96": "Aceitar em um novo branch",
