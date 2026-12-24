@@ -2190,6 +2190,7 @@ it("approves a draft plan beside an open question, and keeps the answer being ty
   await expect.element(answerNext).toBeVisible();
   await expect.element(approve).not.toBeInTheDocument();
   task.detail = {
+    plans: [{ ...plan, summary: "Read after the approval" }],
     grants: [
       {
         planVersion: 1,
@@ -2200,6 +2201,7 @@ it("approves a draft plan beside an open question, and keeps the answer being ty
     ],
   };
   await screen.getByRole("button", { name: "Refresh" }).click();
+  await expect.element(screen.getByText("Read after the approval")).toBeVisible();
   await expect.element(answerNext).toBeVisible();
   await expect.element(words).toHaveValue("Yes, and keep");
   expect(words.element()).toBe(typedIn);
