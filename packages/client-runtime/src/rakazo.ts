@@ -101,7 +101,6 @@ const Detail = Schema.Struct({
   modelId: Schema.NullOr(Schema.String),
   thinkingLevel: Schema.NullOr(Schema.String),
   effectiveModel: ModelReport,
-  // Rakazo reports a draft plan it would take an approval for only while the task is "asking".
   planApprovableWhileAsking: Schema.optional(Schema.Boolean),
   reconciliation: Schema.Struct({
     driftDetected: Schema.Boolean,
@@ -139,6 +138,7 @@ const Detail = Schema.Struct({
       id: Schema.String,
       taskId: Schema.String,
       sequence: Schema.Number,
+      planVersion: Schema.optional(Schema.Number),
       workspaceGeneration: Schema.Number,
       patchText: Schema.String,
       changedFiles: Schema.Array(Schema.Struct({ path: Schema.String })),
@@ -541,6 +541,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         kind: "plan",
         plan,
         planApproved: isApproved(detail, plan),
+        planIsNew: true,
         approval: planApproval(detail, plan),
         interruptionReason,
         hasAnswer,
@@ -574,6 +575,10 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
     kind: "current",
     plan: plan ?? null,
     planApproved: plan !== undefined && isApproved(detail, plan),
+    planIsNew:
+      plan !== undefined &&
+      candidate.planVersion !== undefined &&
+      candidate.planVersion < plan.version,
     approval: plan ? planApproval(detail, plan) : null,
     threadId: detail.threadId,
     sequence: candidate.sequence,
@@ -607,12 +612,10 @@ function withChat(evidence: ReturnType<typeof currentEvidence>, chat: TaskChat |
   const prompts = chat?.messages.filter((message) => message.role === "user") ?? [];
   const promptSeq =
     openRuns === 0 && prompts.length > 0 ? Math.max(...prompts.map(({ seq }) => seq)) : null;
-  const approval: PlanApproval | null =
-    evidence.approval && (evidence.approval.besideQuestion || !openRuns)
-      ? { ...evidence.approval, promptSeq }
-      : null;
-  return { ...evidence, approval, promptSeq };
+  const approval: PlanApproval | null = evidence.approval && { ...evidence.approval, promptSeq };
+  return { ...evidence, approval, promptSeq, runIsOpen: Boolean(openRuns) };
 }
+export type PlannedEvidence = Extract<ReturnType<typeof withChat>, { runIsOpen: boolean }>;
 
 // Rakazo keeps a task it only answered "new", so no other phase can read as answered.
 function taskStatus(
@@ -660,8 +663,8 @@ function readCapabilities(client: Router, spaceId: string, signal: AbortSignal) 
 type Capabilities = Awaited<ReturnType<typeof readCapabilities>>;
 
 /**
- * What each client last read, by workspace. Rakazo inspects every checkout to list repositories,
- * which can take seconds, so a task's own reads use the last listing until the next one arrives.
+ * Rakazo inspects every checkout to list repositories, which can take seconds, so a task's reads
+ * use the last listing.
  */
 const lastCapabilities = new WeakMap<Router, Map<string, Capabilities>>();
 
@@ -737,11 +740,7 @@ async function readList(
   client: Router,
   selection: RakazoSelection & { spaceId: string },
   signal: AbortSignal,
-  capabilitiesRead: Promise<Capabilities | undefined> = readCapabilities(
-    client,
-    selection.spaceId,
-    signal,
-  ),
+  capabilitiesRead = readCapabilities(client, selection.spaceId, signal),
   connections = readModelConnections(client, selection.spaceId, signal),
 ) {
   const options = { signal, context: { spaceId: selection.spaceId } };
@@ -1207,7 +1206,7 @@ export async function approvePlan(
         { taskId, planVersion, workspaceGeneration, ...grant },
         options,
       );
-    // Rakazo refuses a go-ahead while the bot asks. The person's answer is what resumes it.
+    // Rakazo refuses a go-ahead while the bot asks; the answer resumes it.
     if (approval.besideQuestion) return { kind: "approved" } as const;
     await client.threads.send(
       {
@@ -1435,8 +1434,7 @@ export function watchProject(
       end(enterError);
     }
   }
-  /** Runs one read at a time. Requests made while one waits to start share it. */
-  function oneAtATime(read: () => Promise<void>) {
+  function coalescedReads(read: () => Promise<void>) {
     let newest = Promise.resolve();
     let waiting = false;
     return {
@@ -1468,15 +1466,15 @@ export function watchProject(
     let bots: ProjectList["bots"] | null = null;
     const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
     let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
-    const lists = oneAtATime(refreshList);
+    const lists = coalescedReads(refreshList);
     const refresh = () => void lists.request();
-    const capabilities = oneAtATime(async () => {
+    const capabilities = coalescedReads(async () => {
       const last = known.get(spaceId);
       const next = await readCapabilities(client, spaceId, signal);
       known.set(spaceId, next);
       if (last !== undefined && JSON.stringify(last) !== JSON.stringify(next)) refresh();
     });
-    const computerChecks = oneAtATime(async () => {
+    const computerChecks = coalescedReads(async () => {
       await lists.newest();
       if (signal.aborted) return;
       const computers = await readBrokenComputers(client, spaceId, bots ?? [], lastRead, signal);
@@ -1488,7 +1486,7 @@ export function watchProject(
         client,
         selection,
         signal,
-        listing.then(() => known.get(spaceId)),
+        listing.then(() => known.get(spaceId) ?? null),
         connections,
       );
       if (signal.aborted) return;

@@ -23,11 +23,11 @@ import { Textarea } from "./ui/textarea";
 const INPUT_TYPES = { email: "email", uri: "url", date: "date", "date-time": "datetime-local" };
 const OWN_WORDS = "words";
 
-/** A bot's own words. They name no T3 thread or folder, so their links reach no file here. */
 export function BotText({ text }: { text: string }) {
   return (
     <ChatMarkdown
       text={text}
+      // A Rakazo bot's paths name no folder T3 can open.
       cwd={undefined}
       parseRawHtml={false}
       lineBreaks={shouldPreserveAssistantLineBreaks(text)}

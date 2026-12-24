@@ -757,7 +757,7 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   await expect.element(approveRevised).toBeVisible();
   const reread = Promise.withResolvers<void>();
   rakazo.controls.holdLists = reread.promise;
-  // Rakazo takes seconds to list many repositories, and signals each approval as a project change.
+  // Each approval makes Rakazo signal "projects", which starts another slow repository listing.
   const listing = Promise.withResolvers<void>();
   rakazo.controls.holdListing = listing.promise;
   await approveRevised.click();
@@ -2167,16 +2167,25 @@ it("approves a draft plan beside an open question, and keeps the answer being ty
   await expect.element(approve).toBeVisible();
   await words.fill("Yes, and keep");
   const typedIn = words.element();
-  // This read began before the approval, so it still offers the plan.
-  const lateRead = Promise.withResolvers<void>();
-  rakazo.controls.holdLists = lateRead.promise;
+  // An answer resumes the bot, so an approval that follows it needs the go-ahead this one lacks.
+  const refused = Promise.withResolvers<void>();
+  rakazo.chat.hold = refused.promise;
+  rakazo.chat.refuse = { code: "CONFLICT", status: 409, message: "Try again later" };
+  await screen.getByRole("button", { name: "Answer" }).click();
+  await expect.element(approve).toHaveAttribute("aria-disabled", "true");
+  refused.resolve();
+  await expect.element(screen.getByText("Try again later")).toBeVisible();
+  await expect.element(approve).not.toHaveAttribute("aria-disabled");
+  rakazo.chat.refuse = null;
+  const readFromBeforeApproval = Promise.withResolvers<void>();
+  rakazo.controls.holdLists = readFromBeforeApproval.promise;
   await approve.click();
   const answerNext = screen.getByText(
     "Plan v1 is approved. Chief still needs your answer to go on.",
   );
   await expect.element(answerNext).toBeVisible();
   const readsBefore = rakazo.chatReads.length;
-  lateRead.resolve();
+  readFromBeforeApproval.resolve();
   await expect.poll(() => rakazo.chatReads.length).toBeGreaterThan(readsBefore);
   await expect.element(answerNext).toBeVisible();
   await expect.element(approve).not.toBeInTheDocument();
@@ -2199,6 +2208,7 @@ it("approves a draft plan beside an open question, and keeps the answer being ty
   await userEvent.keyboard("{End} the seconds{Control>}{Enter}{/Control}");
   await expect.element(words).not.toBeInTheDocument();
   expect(rakazo.writes.map(({ path, input }) => [path, input.answer])).toEqual([
+    ["/rpc/threads/answer", "Yes, and keep"],
     ["/rpc/devWorkspace/plans/approve", undefined],
     ["/rpc/threads/answer", "Yes, and keep the seconds"],
   ]);
@@ -2226,11 +2236,7 @@ it("offers a revised plan for approval beside the change it would replace", asyn
   const grant = { workspaceGeneration: 1, operation: "workspace.write", status: "granted" };
   revised.detail = { grants: [{ ...grant, planVersion: 2 }] };
   const words = "is approved. Continue implementing the approved plan.";
-  rakazo.chat.messages = [
-    said(1, "user", `Plan v2 ${words}`),
-    // Rakazo has no approval of this one, so it stays the person's own message.
-    said(2, "user", `Plan v3 ${words}`),
-  ];
+  rakazo.chat.messages = [said(1, "user", `Plan v2 ${words}`), said(2, "user", `Plan v3 ${words}`)];
   rakazo.signal("projects");
   await expect.element(screen.getByRole("heading", { name: "Plan v2" })).not.toBeInTheDocument();
   await expect.element(screen.getByText("+export const minutes = 1;")).toBeVisible();

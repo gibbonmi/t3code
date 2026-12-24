@@ -1,4 +1,4 @@
-import type { FormDraft, Question } from "./rakazoChat.ts";
+import { chatItems, type FormDraft, type Question, type TaskChat } from "./rakazoChat.ts";
 
 export type Refusal = { kind: "refused" } | { kind: "rejected"; message: string };
 /** A failed write got no answer, so it may still have arrived. */
@@ -68,6 +68,15 @@ export function dropAnswer(reply: Reply, messageId: string): Reply {
     forms: without(reply.forms, messageId),
     answers: without(reply.answers, messageId),
   };
+}
+
+/** Whether an answer has gone out to a question that this read still shows as open. */
+export function isAnswering(chat: TaskChat, answers: Reply["answers"]) {
+  return chatItems(chat).some((item) => {
+    if (item.kind !== "question" || item.question.state !== "open") return false;
+    const kind = answers[item.question.messageId]?.kind;
+    return kind === "sending" || kind === "sent";
+  });
 }
 
 /** A refused answer keeps its card, so what was typed stays even once the question has closed. */

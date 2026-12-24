@@ -716,7 +716,6 @@ it("approves exactly the reviewed plan under Rakazo's keys and offers nothing on
   expect(approvalOf({ ...approved, grants })).toBeNull();
   expect(approvalOf({ reconciliation: { driftDetected: true, interrupted: false } })).toBeNull();
   expect(approvalOf({}, "working")).toBeNull();
-  // An older Rakazo never says that it would take an approval beside a question.
   expect(approvalOf({}, "asking")).toBeNull();
   const beside = { planApprovableWhileAsking: true };
   expect(approvalOf(beside, "asking")).toMatchObject({ planVersion: 3, besideQuestion: true });
@@ -1639,7 +1638,7 @@ it("keeps a page of messages for the newest read and each older page asked for, 
     threadId: "thread",
     messages: messages(to - 99, to),
     olderCursor: to - 99,
-    approvedPlans: [],
+    approvedPlanVersions: [],
     run: null,
   });
   const span = (chat: { messages: ReadonlyArray<{ seq: number }>; olderCursor: number | null }) => [

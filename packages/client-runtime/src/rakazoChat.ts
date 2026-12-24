@@ -99,8 +99,7 @@ const isToolQuestionBlock = Schema.is(
 );
 
 export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId"> & {
-  /** The plan versions Rakazo recorded an approval for. */
-  approvedPlans: ReadonlyArray<number>;
+  approvedPlanVersions: ReadonlyArray<number>;
 };
 export type TaskRun = typeof Run.Type;
 export type ChatOwner = { spaceId: string; threadId: string; botId: string };
@@ -112,7 +111,7 @@ function bySeq<Message extends { seq: number }>(messages: ReadonlyArray<Message>
 export function taskChat(
   expected: ChatOwner,
   read: unknown,
-  approvedPlans: ReadonlyArray<number>,
+  approvedPlanVersions: ReadonlyArray<number>,
 ): TaskChat | null {
   if (
     !isThread(read) ||
@@ -121,7 +120,7 @@ export function taskChat(
     read.botId !== expected.botId
   )
     return null;
-  return { ...read, messages: bySeq(read.messages), approvedPlans };
+  return { ...read, messages: bySeq(read.messages), approvedPlanVersions };
 }
 
 /** The most messages Rakazo sends in one read of a chat. */
@@ -206,7 +205,6 @@ export type ChatItem = { key: string } & (
   | { kind: "approval"; planVersion: number }
 );
 
-/** What starts the bot on an approved plan. */
 export function goAhead(planVersion: number) {
   // oxlint-disable-next-line t3code/no-untranslated-copy -- the bot reads it; Rakazo's own client sends the same words
   return `Plan v${planVersion} is approved. Continue implementing the approved plan.`;
@@ -281,10 +279,10 @@ export function chatItems(chat: TaskChat): ChatItem[] {
         const text = block.text.trim();
         if (!text) return [];
         const by = speaker(message.role);
-        // Rakazo sends no key back with a message, so its exact words and a recorded approval tell.
+        // Rakazo returns no nonce with a message, so match its exact words to a recorded approval.
         const planVersion =
           by === "you"
-            ? chat.approvedPlans.find((version) => text === goAhead(version))
+            ? chat.approvedPlanVersions.find((version) => text === goAhead(version))
             : undefined;
         return planVersion === undefined
           ? [{ key, kind: "said", by, text }]

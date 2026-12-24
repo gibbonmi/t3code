@@ -3,6 +3,7 @@ import {
   approvePlan,
   desktopSession,
   importRepository,
+  missingGrants,
   rakazoClient,
   readAccount,
   savesPick,
@@ -21,8 +22,14 @@ import {
   type ReadRequest,
   type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
+import type { TaskChat } from "@t3tools/client-runtime/rakazo-chat";
 import { type BotOffer, nextTurnShown } from "@t3tools/client-runtime/rakazo-models";
-import { taskActions, type TaskOffer } from "@t3tools/client-runtime/rakazo-task-actions";
+import { isAnswering, noReply } from "@t3tools/client-runtime/rakazo-reply";
+import {
+  planStanding,
+  taskActions,
+  type TaskOffer,
+} from "@t3tools/client-runtime/rakazo-task-actions";
 import { T, useGT, useLocale } from "gt-react";
 import {
   ArchiveRestoreIcon,
@@ -39,6 +46,7 @@ import {
   RefreshCwIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
+import { useStore } from "zustand";
 import { type DesktopSession, rakazoSessions } from "../connection/rakazoSession";
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -50,7 +58,7 @@ import { RakazoChat } from "./RakazoChat";
 import { RakazoModelPicker, useShownModelName, useSubstituteWarning } from "./RakazoModelPicker";
 import { RakazoPlan } from "./RakazoPlan";
 import { RakazoTaskActions, useRakazoTaskActions } from "./RakazoTaskActions";
-import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
+import { forgetVisit, openVisit, replyKeyOf, type RakazoVisit } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -185,6 +193,51 @@ function WriteAction({
         </div>
       )}
     </>
+  );
+}
+
+/** An answer on its way ends the question, and an approval beside it would then start nothing. */
+function PlanWriteAction({
+  visit,
+  replyKey,
+  chat,
+  approval,
+  status,
+  writing,
+  outdated,
+  repeatable,
+  onApprove,
+}: {
+  visit: RakazoVisit;
+  replyKey: string;
+  chat: TaskChat | null;
+  approval: PlanApproval | null;
+  status: WriteStatus | undefined;
+  writing: boolean;
+  outdated: boolean;
+  repeatable: boolean;
+  onApprove: (approval: PlanApproval) => void;
+}) {
+  const gt = useGT();
+  const answers = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).answers);
+  const answering =
+    approval?.besideQuestion === true && chat !== null && isAnswering(chat, answers);
+  return (
+    <WriteAction
+      status={status}
+      offered={approval !== null}
+      writing={writing || answering}
+      outdated={outdated}
+      repeatable={repeatable}
+      idle={
+        <>
+          <CheckIcon />
+          {gt`Approve plan v${{ version: approval?.planVersion ?? 0 }}`}
+        </>
+      }
+      busy={<T>Approving…</T>}
+      onPress={() => approval && onApprove(approval)}
+    />
   );
 }
 
@@ -841,7 +894,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const detail = evidence && "detail" in evidence ? evidence.detail : null;
   const actions = detail && taskActions(detail, run);
   taskControls.settle(data?.tasks ?? [], detail, actions);
-  const planned = evidence && "approval" in evidence ? evidence : null;
+  const planned = evidence && "runIsOpen" in evidence ? evidence : null;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();
   const brokenComputers = broken && broken.spaceId === data?.workspace.id ? broken.computers : [];
@@ -884,12 +937,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     accepting?.status.kind === "sending" ||
     switching?.status.kind === "sending" ||
     taskControls.isSending(task?.id);
+  const standing = planned && planStanding(planned, approved);
+  const grantsMissing =
+    detail !== null &&
+    planned?.plan != null &&
+    missingGrants(detail, planned.plan).grants.length > 0;
   // Once a grant has landed the task reads "stopped", and only an unchanged newest prompt shows that
-  // nothing went on since.
+  // nothing went on since. Beside a question it still reads "asking".
   const retryStands =
     planned?.plan != null &&
     planned.plan.version === approving?.approval.planVersion &&
-    (planned.approval !== null ||
+    (standing?.kind === "offered" ||
+      (standing?.kind === "needs_answer" && approving.approval.besideQuestion && grantsMissing) ||
       (task?.status === "stopped" &&
         planned.promptSeq !== null &&
         planned.promptSeq === approving.approval.promptSeq));
@@ -899,38 +958,21 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     (approving.status.kind !== "failed" || retryStands)
       ? approving
       : null;
-  // Rakazo never takes an approval back to a draft, so a read that still offers it began before it.
-  const offeredApproval =
-    planned?.approval &&
-    (planned.approval.taskId !== approved?.taskId ||
-      planned.approval.continueNonce !== approved.continueNonce)
-      ? planned.approval
-      : null;
-  // Until a read carries it, only this page knows that the approval landed.
-  const landedApproval =
-    offeredApproval === null &&
-    approved?.taskId === task?.id &&
-    approved?.planVersion === planned?.plan?.version &&
-    approved?.workspaceGeneration === planned?.plan?.workspaceGeneration
-      ? approved
-      : null;
-  const approvalNotice =
-    task?.phase === "asking" && (landedApproval || planned?.planApproved)
-      ? "asking"
-      : task?.phase === "plan_ready" && landedApproval?.besideQuestion === false
-        ? "starting"
-        : null;
   const approval =
-    offeredApproval ??
-    (heldApproval && heldApproval.status.kind !== "rejected" ? heldApproval.approval : null);
-  // Beside a change, only a plan still to be approved says something the change doesn't.
+    standing?.kind === "offered"
+      ? standing.approval
+      : heldApproval && heldApproval.status.kind !== "rejected"
+        ? heldApproval.approval
+        : null;
+  // Beside a change, only a plan that is newer says something the change doesn't.
   const shownPlan =
-    planned?.kind === "plan" ||
-    planned?.plan?.status === "draft" ||
-    planned?.approval ||
-    heldApproval ||
-    (landedApproval && approvalNotice)
-      ? planned?.plan
+    planned &&
+    (planned.kind === "plan" ||
+      planned.plan?.status === "draft" ||
+      heldApproval ||
+      standing?.kind === "offered" ||
+      (standing && planned.planIsNew))
+      ? planned.plan
       : null;
   const heldAccept =
     accepting &&
@@ -1517,29 +1559,23 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             outdated={data.outdated}
                           />
                         )}
-                        {shownPlan && (
+                        {visit && shownPlan && (
                           <RakazoPlan plan={shownPlan}>
-                            <WriteAction
+                            <PlanWriteAction
+                              visit={visit}
+                              replyKey={replyKeyOf(data.workspace.id, task.id)}
+                              chat={data.chat}
+                              approval={approval}
                               status={heldApproval?.status}
-                              offered={approval !== null}
                               writing={writing}
                               outdated={data.outdated}
                               repeatable={!data.wentOn}
-                              idle={
-                                <>
-                                  <CheckIcon />
-                                  {gt`Approve plan v${{ version: approval?.planVersion ?? 0 }}`}
-                                </>
-                              }
-                              busy={<T>Approving…</T>}
-                              onPress={() =>
-                                approval && approve(data.workspace.id, project, approval)
-                              }
+                              onApprove={(next) => approve(data.workspace.id, project, next)}
                             />
-                            {approvalNotice && (
+                            {standing && standing.kind !== "offered" && !heldApproval && (
                               <p className="flex items-start gap-1.5 text-sm">
                                 <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-success-foreground" />
-                                {approvalNotice === "asking"
+                                {standing.kind === "needs_answer"
                                   ? gt`Plan v${{ version: shownPlan.version }} is approved. ${{ bot: task.bot.name }} still needs your answer to go on.`
                                   : gt`Plan v${{ version: shownPlan.version }} is approved. ${{ bot: task.bot.name }} is starting…`}
                               </p>

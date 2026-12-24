@@ -5,6 +5,8 @@ import {
   recovering,
   refusal,
   type Detail,
+  type PlanApproval,
+  type PlannedEvidence,
   type RecoveryAction,
   type Router,
 } from "./rakazo.ts";
@@ -27,6 +29,28 @@ const TURN_BY_PHASE: Readonly<Record<string, "agent" | "you" | "closed">> = {
   interrupted: "you",
   drifted: "you",
 };
+
+/** `landed` is an approval Rakazo has taken, which a read that began before it still offers. */
+export function planStanding(
+  {
+    approval,
+    detail,
+    planApproved,
+    runIsOpen,
+  }: Pick<PlannedEvidence, "approval" | "detail" | "planApproved" | "runIsOpen">,
+  landed: PlanApproval | null,
+) {
+  const asking = detail.phase === "asking";
+  const stillRead =
+    approval !== null &&
+    approval.taskId === landed?.taskId &&
+    approval.continueNonce === landed.continueNonce;
+  if (asking && (stillRead || planApproved)) return { kind: "needs_answer" } as const;
+  if (stillRead) return landed.besideQuestion ? null : ({ kind: "starting" } as const);
+  return approval && (approval.besideQuestion || !runIsOpen)
+    ? ({ kind: "offered", approval } as const)
+    : null;
+}
 
 type Grants = ReturnType<typeof missingGrants>["grants"];
 type CandidateTarget = { taskId: string; candidateId: string };
