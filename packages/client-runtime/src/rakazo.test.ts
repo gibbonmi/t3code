@@ -702,15 +702,25 @@ it("approves exactly the reviewed plan under Rakazo's keys and offers nothing on
       { operation: "workspace.check", operationKey: "approve:v3:g2:check" },
     ],
     continueNonce: "continue:approve:v3:g2:write",
+    besideQuestion: false,
   });
   // A grant made elsewhere is not made again; an invalidated one is made under a new key.
   const grants = [grant("workspace.write", "granted"), grant("workspace.check", "invalidated")];
   expect(approvalOf({ grants })).toMatchObject({
     grants: [{ operation: "workspace.check", operationKey: "approve:v3:g2:check:1" }],
   });
-  expect(approvalOf({ plans: [{ ...draftPlan, status: "approved" }] })).toBeNull();
+  const approved = { plans: [{ ...draftPlan, status: "approved" }] };
+  expect(
+    approvalOf({ ...approved, grants: [grant("workspace.write", "invalidated")] }),
+  ).toMatchObject({ continueNonce: "continue:approve:v3:g2:write:1" });
+  expect(approvalOf({ ...approved, grants })).toBeNull();
   expect(approvalOf({ reconciliation: { driftDetected: true, interrupted: false } })).toBeNull();
   expect(approvalOf({}, "working")).toBeNull();
+  // An older Rakazo never says that it would take an approval beside a question.
+  expect(approvalOf({}, "asking")).toBeNull();
+  const beside = { planApprovableWhileAsking: true };
+  expect(approvalOf(beside, "asking")).toMatchObject({ planVersion: 3, besideQuestion: true });
+  expect(approvalOf({ ...beside, ...approved, grants }, "asking")).toBeNull();
 });
 
 it("offers to accept only a finished change with files, and names the branch once accepted", () => {
@@ -751,7 +761,11 @@ it("offers to accept only a finished change with files, and names the branch onc
     evidenceOf(
       "accepted",
       {},
-      { acceptedRef: "rakazo/fix-clock", acceptedCommit: "abc1234", acceptedAt: "2026-12-20" },
+      {
+        acceptedRef: "refs/heads/rakazo/fix-clock",
+        acceptedCommit: "abc1234",
+        acceptedAt: "2026-12-20",
+      },
     ),
   ).toMatchObject({ accept: null, accepted: { branch: "rakazo/fix-clock", commit: "abc1234" } });
 });
@@ -1507,6 +1521,7 @@ it("creates one task per request, approves and accepts in its workspace, and rep
     ],
     continueNonce: "continue:approve:v3:g2:write",
     promptSeq: 1,
+    besideQuestion: false,
   };
   const approvedFrom = sent.length;
   await expect(approvePlan(client, "work", approval, signal)).resolves.toEqual({
@@ -1624,6 +1639,7 @@ it("keeps a page of messages for the newest read and each older page asked for, 
     threadId: "thread",
     messages: messages(to - 99, to),
     olderCursor: to - 99,
+    approvedPlans: [],
     run: null,
   });
   const span = (chat: { messages: ReadonlyArray<{ seq: number }>; olderCursor: number | null }) => [

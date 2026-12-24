@@ -1,4 +1,5 @@
 import {
+  branchName,
   decodeDetail,
   missingGrants,
   recovering,
@@ -157,7 +158,7 @@ function checksToRun(detail: Detail, offer: MakeOffer) {
 function acceptance(detail: Detail, offer: MakeOffer) {
   const candidate = detail.activeCandidate;
   if (!candidate?.changedFiles.length || !candidate.acceptedRef) return null;
-  const branch = candidate.acceptedRef.replace(/^refs\/heads\//, "");
+  const branch = branchName(candidate.acceptedRef);
   const undo = (state: AcceptedBranch["state"]) =>
     offer({
       kind: "undo",

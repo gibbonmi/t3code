@@ -263,6 +263,7 @@ function serveRakazo({
     hold: null as Promise<void> | null,
     holdReads: null as Promise<void> | null,
     holdLists: null as Promise<void> | null,
+    holdListing: null as Promise<void> | null,
     lose: false,
     refuse: null as string | null,
     land: () => {},
@@ -333,6 +334,7 @@ function serveRakazo({
           },
         });
       case "/rpc/devWorkspace/capabilities":
+        await controls.holdListing;
         return Response.json({
           json: {
             authorizedRepositories: authorized.map((repository) => ({
@@ -755,11 +757,18 @@ it("asks Chief once on a live T3 model, approves the reviewed plan and accepts t
   await expect.element(approveRevised).toBeVisible();
   const reread = Promise.withResolvers<void>();
   rakazo.controls.holdLists = reread.promise;
+  // Rakazo takes seconds to list many repositories, and signals each approval as a project change.
+  const listing = Promise.withResolvers<void>();
+  rakazo.controls.holdListing = listing.promise;
   await approveRevised.click();
+  await expect.element(screen.getByText("Plan v2 is approved. Chief is starting…")).toBeVisible();
   await expect.element(screen.getByRole("button", { name: /Approv/ })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("heading", { name: "Plan v2" })).toBeVisible();
+  rakazo.signal("projects");
   reread.resolve();
   await expect.element(screen.getByText("Remote CI unavailable")).toBeVisible();
+  await expect.element(screen.getByText(/Chief is starting/)).not.toBeInTheDocument();
+  listing.resolve();
   await expect.element(screen.getByText("1 passed")).toBeVisible();
   const acceptReread = Promise.withResolvers<void>();
   rakazo.controls.holdLists = acceptReread.promise;
@@ -1639,6 +1648,7 @@ async function openTask(state: Partial<ServedTask>) {
     screen,
     task,
     button: (name: string | RegExp) => screen.getByRole("button", { name }),
+    alertDialog: (name: string) => page.getByRole("alertdialog", { name }),
     [Symbol.asyncDispose]: () => opened.disposeAsync(),
   };
 }
@@ -1734,11 +1744,11 @@ it("recovers an interrupted task three ways, and starts over only once confirmed
       reconciliation: { driftDetected: true, interrupted: true, currentTreeDigest: "tree" },
     },
   });
-  const { rakazo, screen, task, button } = page;
+  const { rakazo, screen, task, button, alertDialog } = page;
   await expect.element(screen.getByText("A write stopped partway.")).toBeVisible();
   await expect.element(button("Keep these edits")).toBeVisible();
   await expect.element(button("Run checks")).not.toBeInTheDocument();
-  const dialog = screen.getByRole("alertdialog", { name: "Start over from main?" });
+  const dialog = alertDialog("Start over from main?");
   await button("Start over…").click();
   await expect.element(dialog.getByText(/worktree is discarded/)).toBeVisible();
   await userEvent.keyboard("{Escape}");
@@ -1905,8 +1915,8 @@ it("runs and reruns the checks of the change on screen, and never shows a result
 
 it("undoes an acceptance only once confirmed, and says why when Rakazo leaves the branch", async () => {
   await using page = await openTask({ phase: "accepted" });
-  const { rakazo, screen, task, button } = page;
-  const dialog = screen.getByRole("alertdialog", { name: "Undo accepting this change?" });
+  const { rakazo, screen, task, button, alertDialog } = page;
+  const dialog = alertDialog("Undo accepting this change?");
   await button("Undo acceptance").click();
   await expect.element(dialog.getByText(/deletes the branch rakazo\/fix-clock/)).toBeVisible();
   await userEvent.keyboard("{Escape}");
@@ -1973,11 +1983,13 @@ it("shows a task's whole conversation beside its change, and never another chat'
   await expect.element(log).toMatchTextContent(/You\s*The clock is slow\.\s*Chief\s*I will look\./);
   expect(rakazo.chatReads.at(-1)?.input).toEqual({ devTaskId: "clock", before: 10 });
 
-  rakazo.chat.messages = [...rakazo.chat.messages.slice(1), said(40, "bot", "All done.")];
+  rakazo.chat.messages = [...rakazo.chat.messages.slice(1), said(40, "bot", "**All done.**")];
   rakazo.chat.run = { id: "run", status: "failed", error: "The model is out of credit" };
   rakazo.signal("runs");
   await expect.element(screen.getByText("The model is out of credit")).toBeVisible();
-  await expect.element(log).toMatchTextContent(/The clock is slow.*Line 0.*All done\./s);
+  await expect
+    .element(log)
+    .toMatchTextContent(/The clock is slow.*Line 0.*its detail\s*All done\.$/s);
 
   rakazo.chat.threadId = "other";
   rakazo.chat.messages = [said(50, "bot", "Somebody else's words")];
@@ -2131,6 +2143,67 @@ it("answers a bot's question in the person's words or its choices, and keeps a r
   await expect.element(screen.getByText("Answered: The one in the footer")).toBeVisible();
 });
 
+it("approves a draft plan beside an open question, and keeps the answer being typed", async () => {
+  const task = savedTask("clock", "Fix the clock", { phase: "asking" });
+  const [plan] = taskDetail(task).plans;
+  const draft = { plans: [{ ...plan, status: "draft" }] };
+  task.detail = draft;
+  const rakazo = serveRakazo({ projectIn: ["home"], savedTasks: [task] });
+  const question = { kind: "ask", text: "Approve plan v1?", status: "pending" };
+  rakazo.chat.messages = [
+    said(1, "user", "Fix it."),
+    { id: "question", seq: 2, role: "bot", runId: "run", blocks: [question] },
+  ];
+  rakazo.chat.activeRuns = [{ id: "run", status: "waiting_input" }];
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await screen.getByRole("button", { name: /^Fix the clock/ }).click();
+  const words = screen.getByRole("textbox", { name: "Your answer" });
+  const approve = screen.getByRole("button", { name: "Approve plan v1" });
+  await expect.element(words).toBeVisible();
+  await expect.element(approve).not.toBeInTheDocument();
+
+  task.detail = { ...draft, planApprovableWhileAsking: true };
+  rakazo.signal("projects");
+  await expect.element(approve).toBeVisible();
+  await words.fill("Yes, and keep");
+  const typedIn = words.element();
+  // This read began before the approval, so it still offers the plan.
+  const lateRead = Promise.withResolvers<void>();
+  rakazo.controls.holdLists = lateRead.promise;
+  await approve.click();
+  const answerNext = screen.getByText(
+    "Plan v1 is approved. Chief still needs your answer to go on.",
+  );
+  await expect.element(answerNext).toBeVisible();
+  const readsBefore = rakazo.chatReads.length;
+  lateRead.resolve();
+  await expect.poll(() => rakazo.chatReads.length).toBeGreaterThan(readsBefore);
+  await expect.element(answerNext).toBeVisible();
+  await expect.element(approve).not.toBeInTheDocument();
+  task.detail = {
+    grants: [
+      {
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operation: "workspace.write",
+        status: "granted",
+      },
+    ],
+  };
+  await screen.getByRole("button", { name: "Refresh" }).click();
+  await expect.element(answerNext).toBeVisible();
+  await expect.element(words).toHaveValue("Yes, and keep");
+  expect(words.element()).toBe(typedIn);
+
+  await words.click();
+  await userEvent.keyboard("{End} the seconds{Control>}{Enter}{/Control}");
+  await expect.element(words).not.toBeInTheDocument();
+  expect(rakazo.writes.map(({ path, input }) => [path, input.answer])).toEqual([
+    ["/rpc/devWorkspace/plans/approve", undefined],
+    ["/rpc/threads/answer", "Yes, and keep the seconds"],
+  ]);
+});
+
 it("offers a revised plan for approval beside the change it would replace", async () => {
   const revised = savedTask("clock", "Fix the clock", {
     phase: "plan_ready",
@@ -2150,7 +2223,18 @@ it("offers a revised plan for approval beside the change it would replace", asyn
   expect(rakazo.writes[0]?.input).toMatchObject({ taskId: "clock", planVersion: 2 });
 
   revised.phase = "changed";
+  const grant = { workspaceGeneration: 1, operation: "workspace.write", status: "granted" };
+  revised.detail = { grants: [{ ...grant, planVersion: 2 }] };
+  const words = "is approved. Continue implementing the approved plan.";
+  rakazo.chat.messages = [
+    said(1, "user", `Plan v2 ${words}`),
+    // Rakazo has no approval of this one, so it stays the person's own message.
+    said(2, "user", `Plan v3 ${words}`),
+  ];
   rakazo.signal("projects");
   await expect.element(screen.getByRole("heading", { name: "Plan v2" })).not.toBeInTheDocument();
   await expect.element(screen.getByText("+export const minutes = 1;")).toBeVisible();
+  await expect
+    .element(screen.getByRole("log"))
+    .toMatchTextContent(/^You approved plan v2\s*You\s*Plan v3 is approved\./);
 });

@@ -7,9 +7,12 @@ import {
   type QuestionField,
 } from "@t3tools/client-runtime/rakazo-chat";
 import type { Attempt, Refusal } from "@t3tools/client-runtime/rakazo-reply";
+import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, CircleAlertIcon } from "lucide-react";
 import { useId, useRef } from "react";
+import ChatMarkdown from "./ChatMarkdown";
+import { MESSAGE_HEADING_LEVEL } from "./chat/TimelineRowParts";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
@@ -19,6 +22,19 @@ import { Textarea } from "./ui/textarea";
 
 const INPUT_TYPES = { email: "email", uri: "url", date: "date", "date-time": "datetime-local" };
 const OWN_WORDS = "words";
+
+/** A bot's own words. They name no T3 thread or folder, so their links reach no file here. */
+export function BotText({ text }: { text: string }) {
+  return (
+    <ChatMarkdown
+      text={text}
+      cwd={undefined}
+      parseRawHtml={false}
+      lineBreaks={shouldPreserveAssistantLineBreaks(text)}
+      headingLevelOffset={MESSAGE_HEADING_LEVEL}
+    />
+  );
+}
 
 export function RefusalWords({
   refusal,
@@ -176,7 +192,11 @@ export function RakazoQuestion({
         {gt`${{ bot: botName }} needs your answer`}
       </h3>
       {asks.kind === "form" && <p className="text-muted-foreground text-xs">{asks.source}</p>}
-      <p className="whitespace-pre-wrap">{question.text}</p>
+      {asks.kind === "form" ? (
+        <p className="whitespace-pre-wrap">{question.text}</p>
+      ) : (
+        <BotText text={question.text} />
+      )}
       {question.detail && (
         <pre
           tabIndex={0}

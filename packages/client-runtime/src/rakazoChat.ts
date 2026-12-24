@@ -98,7 +98,10 @@ const isToolQuestionBlock = Schema.is(
   }),
 );
 
-export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId">;
+export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId"> & {
+  /** The plan versions Rakazo recorded an approval for. */
+  approvedPlans: ReadonlyArray<number>;
+};
 export type TaskRun = typeof Run.Type;
 export type ChatOwner = { spaceId: string; threadId: string; botId: string };
 
@@ -106,7 +109,11 @@ function bySeq<Message extends { seq: number }>(messages: ReadonlyArray<Message>
   return [...messages].sort((left, right) => left.seq - right.seq);
 }
 
-export function taskChat(expected: ChatOwner, read: unknown): TaskChat | null {
+export function taskChat(
+  expected: ChatOwner,
+  read: unknown,
+  approvedPlans: ReadonlyArray<number>,
+): TaskChat | null {
   if (
     !isThread(read) ||
     read.spaceId !== expected.spaceId ||
@@ -114,7 +121,7 @@ export function taskChat(expected: ChatOwner, read: unknown): TaskChat | null {
     read.botId !== expected.botId
   )
     return null;
-  return { ...read, messages: bySeq(read.messages) };
+  return { ...read, messages: bySeq(read.messages), approvedPlans };
 }
 
 /** The most messages Rakazo sends in one read of a chat. */
@@ -196,7 +203,14 @@ export type Question = {
 export type ChatItem = { key: string } & (
   | { kind: "said"; by: "you" | "bot" | "system"; text: string }
   | { kind: "question"; question: Question }
+  | { kind: "approval"; planVersion: number }
 );
+
+/** What starts the bot on an approved plan. */
+export function goAhead(planVersion: number) {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- the bot reads it; Rakazo's own client sends the same words
+  return `Plan v${planVersion} is approved. Continue implementing the approved plan.`;
+}
 
 function speaker(role: string) {
   if (role === "user") return "you";
@@ -265,7 +279,16 @@ export function chatItems(chat: TaskChat): ChatItem[] {
       const key = `${message.id}:${index}`;
       if (isTextBlock(block)) {
         const text = block.text.trim();
-        return text ? [{ key, kind: "said", by: speaker(message.role), text }] : [];
+        if (!text) return [];
+        const by = speaker(message.role);
+        // Rakazo sends no key back with a message, so its exact words and a recorded approval tell.
+        const planVersion =
+          by === "you"
+            ? chat.approvedPlans.find((version) => text === goAhead(version))
+            : undefined;
+        return planVersion === undefined
+          ? [{ key, kind: "said", by, text }]
+          : [{ key, kind: "approval", planVersion }];
       }
       const question = questionIn(block, message, runs);
       return question ? [{ key, kind: "question", question }] : [];

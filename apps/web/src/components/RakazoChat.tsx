@@ -26,29 +26,30 @@ import {
   startSend,
 } from "@t3tools/client-runtime/rakazo-reply";
 import { T, useGT } from "gt-react";
-import { CircleAlertIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon } from "lucide-react";
 import { type RefObject, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { randomUUID } from "../lib/utils";
-import { RakazoQuestion, RefusalWords } from "./RakazoQuestion";
+import { BotText, RakazoQuestion, RefusalWords } from "./RakazoQuestion";
 import { changeReply, replyKeyOf, type RakazoVisit } from "./RakazoVisit";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
 
-function Said({ name, text }: { name: string | null; text: string }) {
+function PlanApproved({ planVersion }: { planVersion: number }) {
+  const gt = useGT();
   return (
-    <>
-      {name && <p className="font-medium text-muted-foreground text-xs">{name}</p>}
-      <p className="whitespace-pre-wrap">{text}</p>
-    </>
+    <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
+      <CheckIcon className="size-3.5 shrink-0" />
+      {gt`You approved plan v${{ version: planVersion }}`}
+    </p>
   );
 }
 
 function AskedBefore({ question }: { question: Question }) {
   return (
     <div className="grid gap-1 border-s-2 ps-3">
-      <p className="whitespace-pre-wrap">{question.text}</p>
+      <BotText text={question.text} />
       <p className="text-muted-foreground">
         {question.state === "closed" ? (
           <T>No longer waiting for an answer</T>
@@ -186,8 +187,29 @@ function Composer({
 }
 
 function speakerOf(item: ChatItem | undefined) {
-  if (!item) return null;
-  return item.kind === "said" ? item.by : "bot";
+  switch (item?.kind) {
+    case "said":
+      return item.by;
+    case "question":
+      return "bot";
+    default:
+      return null;
+  }
+}
+
+function ItemBody({ item }: { item: ChatItem }) {
+  switch (item.kind) {
+    case "said":
+      return item.by === "bot" ? (
+        <BotText text={item.text} />
+      ) : (
+        <p className="whitespace-pre-wrap">{item.text}</p>
+      );
+    case "question":
+      return <AskedBefore question={item.question} />;
+    case "approval":
+      return <PlanApproved planVersion={item.planVersion} />;
+  }
 }
 
 function cardOf(item: ChatItem, answers: Reply["answers"]) {
@@ -213,14 +235,8 @@ function Messages({
     const name = by && by !== speakerOf(past[index - 1]) ? names[by] : null;
     return (
       <div key={item.key} className="grid grid-cols-1 gap-1">
-        {item.kind === "said" ? (
-          <Said name={name} text={item.text} />
-        ) : (
-          <>
-            {name && <p className="font-medium text-muted-foreground text-xs">{name}</p>}
-            <AskedBefore question={item.question} />
-          </>
-        )}
+        {name && <p className="font-medium text-muted-foreground text-xs">{name}</p>}
+        <ItemBody item={item} />
       </div>
     );
   });

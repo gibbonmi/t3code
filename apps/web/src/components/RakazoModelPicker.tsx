@@ -221,7 +221,9 @@ export function RakazoModelPicker({
       disabled={disabled}
       open={open && !disabled}
       onOpenChange={setOpen}
-      triggerClassName={"group/model-trigger " + SETTINGS_PICKER_TRIGGER_CLASSNAME + " shrink"}
+      triggerClassName={
+        "group/model-trigger " + SETTINGS_PICKER_TRIGGER_CLASSNAME + " shrink sm:max-w-none"
+      }
       // Without a match the picker would show the first model it lists.
       {...(followsBot || model ? {} : { triggerLabel: name })}
       triggerAriaLabel={labelFor(name)}

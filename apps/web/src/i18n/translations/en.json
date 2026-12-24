@@ -23206,6 +23206,7 @@
   ],
   "400aaaf85b8201e2": "Open Rakazo",
   "301c361b5a75fbb9": "Asking…",
+  "98be9ff77c150537": ["You approved plan v", ["version"]],
   "91e0ff20ea80c1e4": ["Conversation with ", ["bot"]],
   "c1823b57fcb63c04": ["Messages with ", ["bot"]],
   "b1c9796c0d078985": ["Message ", ["bot"]],
@@ -23219,6 +23220,14 @@
   "d807e2b1f5980cf0": ["Accepted on ", ["branch"]],
   "1e3d0484912fe886": "This change isn't accepted in Rakazo. Check it before you accept again.",
   "28bbfdc488dba5a8": ["Approve plan v", ["version"]],
+  "0a892fe8498f1481": [
+    "Plan v",
+    ["version"],
+    " is approved. ",
+    ["bot"],
+    " still needs your answer to go on."
+  ],
+  "76dbc7cd2e4259d7": ["Plan v", ["version"], " is approved. ", ["bot"], " is starting…"],
   "eafd43ccc01b3a32": "Rakazo didn't answer. A retry repeats the same request.",
   "5012a6581e6c83ee": "Open the computer in Rakazo and restart it. If that fails, restore its last save.",
   "30ff41e82482fa32": "Approving…",

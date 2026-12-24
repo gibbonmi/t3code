@@ -906,12 +906,30 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       planned.approval.continueNonce !== approved.continueNonce)
       ? planned.approval
       : null;
+  // Until a read carries it, only this page knows that the approval landed.
+  const landedApproval =
+    offeredApproval === null &&
+    approved?.taskId === task?.id &&
+    approved?.planVersion === planned?.plan?.version &&
+    approved?.workspaceGeneration === planned?.plan?.workspaceGeneration
+      ? approved
+      : null;
+  const approvalNotice =
+    task?.phase === "asking" && (landedApproval || planned?.planApproved)
+      ? "asking"
+      : task?.phase === "plan_ready" && landedApproval?.besideQuestion === false
+        ? "starting"
+        : null;
   const approval =
     offeredApproval ??
     (heldApproval && heldApproval.status.kind !== "rejected" ? heldApproval.approval : null);
   // Beside a change, only a plan still to be approved says something the change doesn't.
   const shownPlan =
-    planned?.kind === "plan" || planned?.plan?.status === "draft" || heldApproval
+    planned?.kind === "plan" ||
+    planned?.plan?.status === "draft" ||
+    planned?.approval ||
+    heldApproval ||
+    (landedApproval && approvalNotice)
       ? planned?.plan
       : null;
   const heldAccept =
@@ -1518,6 +1536,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                 approval && approve(data.workspace.id, project, approval)
                               }
                             />
+                            {approvalNotice && (
+                              <p className="flex items-start gap-1.5 text-sm">
+                                <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-success-foreground" />
+                                {approvalNotice === "asking"
+                                  ? gt`Plan v${{ version: shownPlan.version }} is approved. ${{ bot: task.bot.name }} still needs your answer to go on.`
+                                  : gt`Plan v${{ version: shownPlan.version }} is approved. ${{ bot: task.bot.name }} is starting…`}
+                              </p>
+                            )}
                           </RakazoPlan>
                         )}
                         {evidence?.kind === "changed" ? (
