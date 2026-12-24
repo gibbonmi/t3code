@@ -1553,7 +1553,9 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
   return {
     close,
     replaceIfSilent() {
-      if (isSilent()) replace();
+      const silentNow = isSilent();
+      if (silentNow) replace();
+      return silentNow;
     },
     outdateCapabilities,
     stillCovers: (nextClient: Router, nextSpaceId: string) =>
@@ -1597,7 +1599,7 @@ export function workspaceSignals() {
       return open;
     },
     close: () => open?.close(),
-    replaceIfSilent: () => open?.replaceIfSilent(),
+    replaceIfSilent: () => open?.replaceIfSilent() ?? false,
   };
 }
 

@@ -1354,9 +1354,19 @@ it.each([
     asleepFor: 0,
     happen: () => window.dispatchEvent(new Event("online")),
   },
+  {
+    when: "a browser tab shows again after sleep",
+    asleepFor: 60_000,
+    happen: () => document.dispatchEvent(new Event("visibilitychange")),
+  },
+  {
+    when: "the person asks in a browser that slept",
+    asleepFor: 60_000,
+    happen: (ask: HTMLElement) => ask.click(),
+  },
 ])(
   "outdates the default and follows a new stream as soon as $when",
-  async ({ asleepFor, happen }) => {
+  async ({ asleepFor, happen }: { asleepFor: number; happen: (ask: HTMLElement) => unknown }) => {
     const report = (modelId: string) => ({ provider: "openai-compatible", modelId });
     const reported = { chief: report(opus) as Record<string, unknown> };
     const rakazo = serveRakazo({
@@ -1392,7 +1402,7 @@ it.each([
     const answered = Promise.withResolvers<void>();
     rakazo.controls.holdLists = answered.promise;
     vi.setSystemTime(Date.now() + asleepFor);
-    happen();
+    happen(ask.element() as HTMLElement);
     await expect.element(model).toHaveAccessibleName("Model for Chief: Loading…");
     await expect.element(ask).toHaveAttribute("aria-disabled", "true");
     await expect.poll(() => reads("/notifications/subscribe")).toBe(2);
@@ -1400,6 +1410,7 @@ it.each([
     await expect.element(model).toHaveAccessibleName(/GPT-5.5/);
     await expect.element(ask).not.toHaveAttribute("aria-disabled");
     expect(reads("/notifications/subscribe")).toBe(2);
+    expect(reads("/tasks/create")).toBe(0);
   },
 );
 

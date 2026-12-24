@@ -908,8 +908,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   useEffect(() => {
     // Timers can stop while the computer sleeps, and a window that kept focus gets no focus event.
     const stopResume = window.desktopBridge?.onSystemResume?.(signals.replaceIfSilent);
+    document.addEventListener("visibilitychange", signals.replaceIfSilent);
     return () => {
       stopResume?.();
+      document.removeEventListener("visibilitychange", signals.replaceIfSilent);
       signals.close();
     };
   }, [signals]);
@@ -1277,6 +1279,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 bots={data.bots.filter((bot) => !bot.archived)}
                 connections={data.modelConnections}
                 newTaskModelsOutdated={data.newTaskModelsOutdated}
+                defaultWentStale={signals.replaceIfSilent}
                 t3Models={t3Models}
                 onCreated={(taskId) => {
                   setQuery("");
