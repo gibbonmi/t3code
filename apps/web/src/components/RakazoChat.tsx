@@ -31,7 +31,7 @@ import { type RefObject, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { randomUUID } from "../lib/utils";
 import { BotText, RakazoQuestion, RefusalWords } from "./RakazoQuestion";
-import { changeReply, replyKeyOf, type RakazoVisit } from "./RakazoVisit";
+import { changeReply, replyKeyOf, type RakazoVisit, useMustWait } from "./RakazoVisit";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
@@ -73,7 +73,7 @@ function Composer({
   project,
   task,
   chat,
-  mustWait,
+  taskIsBusy,
   field,
   onChanged,
 }: {
@@ -83,7 +83,7 @@ function Composer({
   project: { name: string };
   task: OpenTask;
   chat: TaskChat | null;
-  mustWait: boolean;
+  taskIsBusy: boolean;
   field: RefObject<HTMLTextAreaElement | null>;
   onChanged: () => void;
 }) {
@@ -94,11 +94,12 @@ function Composer({
   const status = sendStatus(reply);
   const sending = status?.kind === "sending";
   const refusal = messageRefusal(task.phase, chat, text);
+  const mustWait = useMustWait("message", visit, replyKey, task.phase, chat) || taskIsBusy;
 
   async function send() {
     if (!chat || refusal || mustWait) return;
     const { before, after } = changeReply(visit, replyKey, (now) =>
-      startSend(now, `t3:${randomUUID()}`),
+      startSend(now, `t3:${randomUUID()}`, chat),
     );
     if (after === before || !after.send) return;
     const { clientNonce } = after.send;
@@ -254,7 +255,7 @@ export function RakazoChat({
   task,
   chat,
   errorShownWithRetry,
-  mustWait,
+  taskIsBusy,
   taskUrl,
   onChanged,
 }: {
@@ -265,7 +266,7 @@ export function RakazoChat({
   /** The newest read of this task's chat, or null when it failed or was not this chat. */
   chat: TaskChat | null;
   errorShownWithRetry: boolean;
-  mustWait: boolean;
+  taskIsBusy: boolean;
   taskUrl: string;
   onChanged: () => void;
 }) {
@@ -274,6 +275,7 @@ export function RakazoChat({
   const replyKey = replyKeyOf(workspaceId, task.id);
   const forms = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).forms);
   const answers = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).answers);
+  const answerMustWait = useMustWait("answer", visit, replyKey, task.phase, chat);
   const [held, setHeld] = useState(() => ({ read: chat, pages: 1, ...withItems(chat) }));
   if (chat && chat !== held.read)
     setHeld({ ...held, read: chat, ...withItems(joinChat(held.shown, chat, held.pages)) });
@@ -401,7 +403,7 @@ export function RakazoChat({
             botName={botName}
             project={project}
             taskUrl={taskUrl}
-            canAnswer={chat !== null}
+            waitsFor={!chat ? "chat" : answerMustWait ? "work" : null}
             draft={forms[messageId]}
             answer={answers[messageId]}
             onDraft={(draft) =>
@@ -425,7 +427,7 @@ export function RakazoChat({
         project={project}
         task={task}
         chat={chat}
-        mustWait={mustWait}
+        taskIsBusy={taskIsBusy}
         field={composer}
         onChanged={onChanged}
       />

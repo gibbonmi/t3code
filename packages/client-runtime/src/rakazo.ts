@@ -6,6 +6,7 @@ import {
   chatState,
   type FormValues,
   goAhead,
+  newestPrompt,
   olderPage,
   type Question,
   taskChat,
@@ -609,9 +610,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
 function withChat(evidence: ReturnType<typeof currentEvidence>, chat: TaskChat | null) {
   if (evidence.kind !== "plan" && evidence.kind !== "current") return evidence;
   const openRuns = chat?.activeRuns?.length;
-  const prompts = chat?.messages.filter((message) => message.role === "user") ?? [];
-  const promptSeq =
-    openRuns === 0 && prompts.length > 0 ? Math.max(...prompts.map(({ seq }) => seq)) : null;
+  const promptSeq = chat && openRuns === 0 ? newestPrompt(chat) : null;
   const approval: PlanApproval | null = evidence.approval && { ...evidence.approval, promptSeq };
   return { ...evidence, approval, promptSeq, runIsOpen: Boolean(openRuns) };
 }
@@ -636,7 +635,12 @@ export type RakazoSelection = {
   projectId?: string;
   taskId?: string;
 };
-export type ReadRequest = { selection: RakazoSelection; skipTask?: boolean };
+export type ReadRequest = {
+  selection: RakazoSelection;
+  skipTask?: boolean;
+  /** Whether what the last watch read is still on screen. */
+  stillShown?: boolean;
+};
 
 // Projects is an optional lab. A viewer can still have access to the bot roster.
 function projectsRefused(error: unknown): null {
@@ -660,16 +664,20 @@ function readCapabilities(client: Router, spaceId: string, signal: AbortSignal) 
     .then(decodeCapabilities, projectsRefused);
 }
 
-type Capabilities = Awaited<ReturnType<typeof readCapabilities>>;
+type KnownCapabilities = {
+  read: Awaited<ReturnType<typeof readCapabilities>>;
+  /** Rakazo may have changed a new task's model since. */
+  outdated: boolean;
+};
 
 /**
  * Rakazo inspects every checkout to list repositories, which can take seconds, so a task's reads
  * use the last listing.
  */
-const lastCapabilities = new WeakMap<Router, Map<string, Capabilities>>();
+const lastCapabilities = new WeakMap<Router, Map<string, KnownCapabilities>>();
 
 function capabilitiesReadBy(client: Router) {
-  const read = lastCapabilities.get(client) ?? new Map<string, Capabilities>();
+  const read = lastCapabilities.get(client) ?? new Map<string, KnownCapabilities>();
   lastCapabilities.set(client, read);
   return read;
 }
@@ -801,6 +809,7 @@ async function readList(
       return { ...bot, newTaskModel: report ? reportedModel(report) : null };
     }),
     reportsModels: capabilities?.newTaskModels !== undefined,
+    newTaskModelsOutdated: false,
     projects,
     projectAccessDenied: savedProjects === null,
     availableRepositories,
@@ -1439,6 +1448,7 @@ export function watchProject(
     let waiting = false;
     return {
       newest: () => newest,
+      isWaiting: () => waiting,
       request() {
         if (!waiting) {
           waiting = true;
@@ -1454,7 +1464,12 @@ export function watchProject(
     };
   }
   // Settle the workspace before any other call, so every read and the stream act in the same one.
-  async function start({ client, selection: chosen, skipTask }: { client: Router } & ReadRequest) {
+  async function start({
+    client,
+    selection: chosen,
+    skipTask,
+    stillShown,
+  }: { client: Router } & ReadRequest) {
     const spaceId =
       chosen.spaceId ??
       decodeNavigation(await client.spaces.list(undefined, { signal, context: { spaceId: null } }))
@@ -1470,10 +1485,15 @@ export function watchProject(
     const refresh = () => void lists.request();
     const capabilities = coalescedReads(async () => {
       const last = known.get(spaceId);
-      const next = await readCapabilities(client, spaceId, signal);
-      known.set(spaceId, next);
-      if (last !== undefined && JSON.stringify(last) !== JSON.stringify(next)) refresh();
+      const read = await readCapabilities(client, spaceId, signal);
+      known.set(spaceId, { read, outdated: capabilities.isWaiting() });
+      if (last && (last.outdated || JSON.stringify(last.read) !== JSON.stringify(read))) refresh();
     });
+    function outdateCapabilities() {
+      const last = known.get(spaceId);
+      if (last) last.outdated = true;
+      return capabilities.request();
+    }
     const computerChecks = coalescedReads(async () => {
       await lists.newest();
       if (signal.aborted) return;
@@ -1481,19 +1501,23 @@ export function watchProject(
       if (!signal.aborted) showBroken({ spaceId, computers });
     });
     async function refreshList() {
-      const listing = known.has(spaceId) ? Promise.resolve() : capabilities.newest();
-      const list = await readList(
+      const listing = (known.has(spaceId) ? Promise.resolve() : capabilities.newest()).then(
+        () => known.get(spaceId) ?? null,
+      );
+      const read = await readList(
         client,
         selection,
         signal,
-        listing.then(() => known.get(spaceId) ?? null),
+        listing.then((last) => last?.read ?? null),
         connections,
       );
+      const newTaskModelsOutdated = read.reportsModels && (await listing)?.outdated === true;
       if (signal.aborted) return;
+      const list = { ...read, newTaskModelsOutdated };
       const reportOutdated = bots !== null && !sameBotModels(bots, list.bots);
       bots = list.bots;
       if (reportOutdated) {
-        await capabilities.request();
+        await outdateCapabilities();
         refresh();
         return;
       }
@@ -1543,7 +1567,7 @@ export function watchProject(
       for await (const frame of stream) {
         if (signal.aborted) return;
         const changesCapabilities = CAPABILITY_SIGNALS.has(frame.type);
-        if (changesCapabilities) void capabilities.request();
+        if (changesCapabilities) void outdateCapabilities();
         if (changesCapabilities || frame.type === "runs" || frame.type === "roster") refresh();
         if (frame.type === "computerUpdates" || frame.type === "runs" || frame.type === "roster")
           void computerChecks.request();
@@ -1551,7 +1575,7 @@ export function watchProject(
       void fail(null);
     }
     void follow().catch(fail);
-    void capabilities.request();
+    void (stillShown ? capabilities.request() : outdateCapabilities());
     refresh();
   }
   void enter(stopped.signal).then((entered) => entered && start(entered).catch(fail), end);

@@ -15,7 +15,8 @@ export type BotOffer = T3Offer & { defaultUnconfirmed?: boolean };
 export type ShownModel =
   | { kind: "runs" | "unconfirmed" | "unavailable"; model: TaskModel }
   | { kind: "unnamed"; follows: "bot" | "task" }
-  | { kind: "none" };
+  | { kind: "none" }
+  | { kind: "reading" };
 
 /** The offered model as Rakazo would run it, or null when nothing on offer matches. */
 export function offeredModel(
@@ -96,8 +97,11 @@ export function askModel(
   t3Offer: T3Offer,
   bot: WorkspaceBot | undefined,
   picked: TaskModelPick | "default" | null,
+  reportOutdated = false,
 ) {
-  const byDefault = reportedDefault(t3Offer, bot, picked === "default");
+  const byDefault: ShownModel | null = reportOutdated
+    ? { kind: "reading" }
+    : reportedDefault(t3Offer, bot, picked === "default");
   const named = picked === "default" ? null : picked;
   const offer = offerWithDefault(t3Offer, byDefault);
   if (byDefault && !named)
@@ -106,7 +110,7 @@ export function askModel(
       shown: byDefault,
       current: byDefault.kind === "runs" ? offeredModel(offer, byDefault.model) : null,
       sends: null,
-      ready: byDefault.kind !== "unavailable" && byDefault.kind !== "none",
+      ready: !["unavailable", "none", "reading"].includes(byDefault.kind),
       hasDefault: true,
       followsRakazo: true,
     };

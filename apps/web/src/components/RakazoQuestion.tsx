@@ -148,7 +148,7 @@ export function RakazoQuestion({
   botName,
   project,
   taskUrl,
-  canAnswer,
+  waitsFor,
   draft,
   answer: status,
   onDraft,
@@ -159,7 +159,7 @@ export function RakazoQuestion({
   botName: string;
   project: { name: string };
   taskUrl: string;
-  canAnswer: boolean;
+  waitsFor: "chat" | "work" | null;
   draft: FormDraft | undefined;
   answer: Attempt | undefined;
   onDraft: (draft: FormDraft) => void;
@@ -171,7 +171,7 @@ export function RakazoQuestion({
   const card = useRef<HTMLElement>(null);
   const { asks } = question;
   const busy = status?.kind === "sending";
-  const off = busy || !canAnswer || question.state !== "open";
+  const off = busy || waitsFor !== null || question.state !== "open";
   const form = asks.kind === "form" ? (draft ?? formDraft(asks.fields)) : {};
   const words = typeof draft?.[OWN_WORDS] === "string" ? draft[OWN_WORDS] : "";
   function answer(next: Answer) {
@@ -294,9 +294,13 @@ export function RakazoQuestion({
           <ArrowUpRightIcon className="size-3.5" />
         </a>
       )}
-      {!canAnswer && asks.kind !== "elsewhere" && (
+      {waitsFor && asks.kind !== "elsewhere" && (
         <p className="text-muted-foreground text-xs">
-          <T>Answers can be sent once the conversation is read.</T>
+          {waitsFor === "chat" ? (
+            <T>Answers can be sent once the conversation is read.</T>
+          ) : (
+            <T>Available when the current work ends.</T>
+          )}
         </p>
       )}
       {status && status.kind !== "sending" && status.kind !== "sent" && (

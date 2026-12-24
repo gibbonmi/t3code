@@ -169,6 +169,10 @@ function openRuns(chat: TaskChat) {
   return chat.activeRuns ?? [];
 }
 
+export function newestPrompt(chat: TaskChat) {
+  return chat.messages.findLast(({ role }) => role === "user")?.seq ?? null;
+}
+
 export function chatState(chat: TaskChat | null) {
   const runs = chat ? openRuns(chat) : [];
   if (runs.some(({ status }) => status === "waiting_input" || status === "waiting_takeover"))

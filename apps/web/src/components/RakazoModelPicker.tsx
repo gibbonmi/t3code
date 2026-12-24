@@ -80,6 +80,8 @@ export function useShownModelName(t3Models: T3Catalog) {
           : gt`Model not confirmed`;
       case "none":
         return gt`Choose model`;
+      case "reading":
+        return gt`Loading…`;
     }
   };
 }

@@ -24,7 +24,6 @@ import {
 } from "@t3tools/client-runtime/rakazo";
 import type { TaskChat } from "@t3tools/client-runtime/rakazo-chat";
 import { type BotOffer, nextTurnShown } from "@t3tools/client-runtime/rakazo-models";
-import { isAnswering, noReply } from "@t3tools/client-runtime/rakazo-reply";
 import {
   planStanding,
   taskActions,
@@ -46,7 +45,6 @@ import {
   RefreshCwIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
-import { useStore } from "zustand";
 import { type DesktopSession, rakazoSessions } from "../connection/rakazoSession";
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -58,7 +56,14 @@ import { RakazoChat } from "./RakazoChat";
 import { RakazoModelPicker, useShownModelName, useSubstituteWarning } from "./RakazoModelPicker";
 import { RakazoPlan } from "./RakazoPlan";
 import { RakazoTaskActions, useRakazoTaskActions } from "./RakazoTaskActions";
-import { forgetVisit, openVisit, replyKeyOf, type RakazoVisit } from "./RakazoVisit";
+import {
+  changeReply,
+  forgetVisit,
+  openVisit,
+  replyKeyOf,
+  type RakazoVisit,
+  useMustWait,
+} from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -196,10 +201,10 @@ function WriteAction({
   );
 }
 
-/** An answer on its way ends the question, and an approval beside it would then start nothing. */
 function PlanWriteAction({
   visit,
   replyKey,
+  phase,
   chat,
   approval,
   status,
@@ -210,6 +215,7 @@ function PlanWriteAction({
 }: {
   visit: RakazoVisit;
   replyKey: string;
+  phase: string;
   chat: TaskChat | null;
   approval: PlanApproval | null;
   status: WriteStatus | undefined;
@@ -219,25 +225,30 @@ function PlanWriteAction({
   onApprove: (approval: PlanApproval) => void;
 }) {
   const gt = useGT();
-  const answers = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).answers);
-  const answering =
-    approval?.besideQuestion === true && chat !== null && isAnswering(chat, answers);
+  const mustWait = useMustWait("approve", visit, replyKey, phase, chat);
   return (
-    <WriteAction
-      status={status}
-      offered={approval !== null}
-      writing={writing || answering}
-      outdated={outdated}
-      repeatable={repeatable}
-      idle={
-        <>
-          <CheckIcon />
-          {gt`Approve plan v${{ version: approval?.planVersion ?? 0 }}`}
-        </>
-      }
-      busy={<T>Approving…</T>}
-      onPress={() => approval && onApprove(approval)}
-    />
+    <>
+      {approval && mustWait && status?.kind !== "sending" && (
+        <p className="text-muted-foreground text-sm">
+          <T>Available when the current work ends.</T>
+        </p>
+      )}
+      <WriteAction
+        status={status}
+        offered={approval !== null}
+        writing={writing || mustWait}
+        outdated={outdated}
+        repeatable={repeatable}
+        idle={
+          <>
+            <CheckIcon />
+            {gt`Approve plan v${{ version: approval?.planVersion ?? 0 }}`}
+          </>
+        }
+        busy={<T>Approving…</T>}
+        onPress={() => approval && onApprove(approval)}
+      />
+    </>
   );
 }
 
@@ -670,12 +681,20 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   }
 
   function approve(spaceId: string, project: { name: string }, approval: PlanApproval) {
-    if (!client || pendingWrite.current) return;
+    if (!visit || pendingWrite.current) return;
     const run = new AbortController();
     pendingWrite.current = run;
     setApproving({ approval, status: { kind: "sending" } });
-    void approvePlan(client, spaceId, approval, run.signal).then(
+    // Kept with the visit, since a person can leave this page and come back to answer meanwhile.
+    const setInFlight = (inFlight: boolean) =>
+      changeReply(visit, replyKeyOf(spaceId, approval.taskId), (reply) => ({
+        ...reply,
+        approving: inFlight,
+      }));
+    setInFlight(true);
+    void approvePlan(visit.rakazo, spaceId, approval, run.signal).then(
       (outcome) => {
+        setInFlight(false);
         if (pendingWrite.current !== run) return;
         pendingWrite.current = null;
         const message = refusalOf(outcome, project);
@@ -684,6 +703,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         retry();
       },
       () => {
+        setInFlight(false);
         if (pendingWrite.current !== run) return;
         pendingWrite.current = null;
         setApproving({ approval, status: { kind: "failed" } });
@@ -852,6 +872,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     },
   );
 
+  const isShown = useEffectEvent(() => state.kind === "ready");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
   useEffect(() => {
     opened.current = request;
@@ -862,7 +883,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         const owner = session ? session.resumeId : await readAccount(connection, signal);
         signal.throwIfAborted();
         entered = enter(owner, entered);
-        return entered && { client: entered.rakazo, ...request };
+        return entered && { client: entered.rakazo, ...request, stillShown: isShown() };
       },
       (next) => receive(next, request.selection, entered),
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
@@ -1191,6 +1212,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 project={project}
                 bots={data.bots.filter((bot) => !bot.archived)}
                 connections={data.modelConnections}
+                newTaskModelsOutdated={data.newTaskModelsOutdated}
                 t3Models={t3Models}
                 onCreated={(taskId) => {
                   setQuery("");
@@ -1564,6 +1586,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             <PlanWriteAction
                               visit={visit}
                               replyKey={replyKeyOf(data.workspace.id, task.id)}
+                              phase={task.phase}
                               chat={data.chat}
                               approval={approval}
                               status={heldApproval?.status}
@@ -1711,7 +1734,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             task={task}
                             chat={data.chat}
                             errorShownWithRetry={Boolean(actions?.retry?.error)}
-                            mustWait={
+                            taskIsBusy={
                               switchSending || taskControls.isSending(task.id, HOLDS_MESSAGES)
                             }
                             taskUrl={taskUrl}
