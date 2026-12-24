@@ -5,6 +5,7 @@ import {
   importRepository,
   missingGrants,
   outdateNewTaskModels,
+  outdatePage,
   rakazoClient,
   readAccount,
   savesPick,
@@ -26,6 +27,7 @@ import {
 } from "@t3tools/client-runtime/rakazo";
 import type { TaskChat } from "@t3tools/client-runtime/rakazo-chat";
 import { type BotOffer, nextTurnShown } from "@t3tools/client-runtime/rakazo-models";
+import { rakazoRetries } from "@t3tools/client-runtime/rakazo-retries";
 import {
   planStanding,
   showsGoAhead,
@@ -33,7 +35,7 @@ import {
   taskActions,
   type TaskOffer,
 } from "@t3tools/client-runtime/rakazo-task-actions";
-import { T, useGT, useLocale } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 import {
   ArchiveRestoreIcon,
   ArrowUpRightIcon,
@@ -52,8 +54,10 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } fr
 import { type DesktopSession, rakazoSessions } from "../connection/rakazoSession";
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
+import { useClientSettings } from "../hooks/useSettings";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { cn, randomUUID } from "../lib/utils";
+import { formatDayAwareTimestamp } from "../timestampFormat";
 import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import { modelName, type T3Catalog } from "./RakazoAsk.logic";
 import { RakazoChat } from "./RakazoChat";
@@ -148,7 +152,7 @@ function WriteAction({
   offered,
   writing,
   outdated = false,
-  repeatable = true,
+  repeatable = false,
   idle,
   busy,
   onPress,
@@ -260,6 +264,38 @@ function PlanWriteAction({
   );
 }
 
+type Outage = { retrying: boolean; lastReadAt: string | null };
+
+function OutageWords({ outage }: { outage: Outage | null }) {
+  return outage?.retrying ? (
+    <T>Rakazo disconnected. Trying again…</T>
+  ) : (
+    <T>Rakazo disconnected. Check your connection and refresh.</T>
+  );
+}
+
+function OutageLine({ outage }: { outage: Outage }) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 flex-wrap items-center gap-x-1.5 border-t px-4 py-2 text-sm md:px-6"
+    >
+      <CircleAlertIcon className="size-3.5 shrink-0 text-warning-foreground" />
+      <span className="text-warning-foreground">
+        <OutageWords outage={outage} />
+      </span>
+      {outage.lastReadAt && (
+        <span className="text-muted-foreground">
+          {gt`Last read: ${{ time: formatDayAwareTimestamp(outage.lastReadAt, timestampFormat, undefined, undefined, resolve) }}`}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function focusOnMount(element: HTMLElement | null) {
   element?.focus();
 }
@@ -318,6 +354,7 @@ function ImportReview({
   repository,
   status,
   refusal,
+  unreachable,
   onCancel,
   onConfirm,
 }: {
@@ -327,6 +364,7 @@ function ImportReview({
   repository: AvailableRepository;
   status: "open" | "sending" | "failed";
   refusal: string | undefined;
+  unreachable: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -390,7 +428,7 @@ function ImportReview({
         >
           <T>Cancel</T>
         </Button>
-        <Button size="sm" aria-disabled={sending || undefined} onClick={onConfirm}>
+        <Button size="sm" aria-disabled={sending || unreachable || undefined} onClick={onConfirm}>
           {sending ? (
             <>
               <Spinner />
@@ -505,6 +543,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   // What the selection opened, so a reread keeps a default project when Rakazo's order changes.
   const opened = useRef(request);
   const [signals] = useState(workspaceSignals);
+  const [retries] = useState(rakazoRetries);
+  const [outage, setOutage] = useState<Outage | null>(null);
+  const unreachable = outage !== null;
+  const lastReadAt = useRef<string | null>(null);
   const [broken, setBroken] = useState<BrokenComputers | null>(null);
   const [query, setQuery] = useState("");
   const [session, setSession] = useState<DesktopSession | null>();
@@ -575,6 +617,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setState(outdateNewTaskModels);
     setRequest(next);
   }
+  function refresh() {
+    retries.reset();
+    reconnect({ selection: opened.current.selection });
+  }
   const taskControls = useRakazoTaskActions(client, retry);
   function dropPending() {
     pendingImport.current?.abort();
@@ -589,6 +635,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     setSwitching(null);
     taskControls.drop();
     setBroken(null);
+    retries.reset();
+    setOutage(null);
   }
   /** Opens a selection with nothing on screen left from the last one. */
   function openAt(next: RakazoSelection) {
@@ -650,7 +698,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     return null;
   }
   function confirmImport(spaceId: string, repository: AvailableRepository) {
-    if (!client || pendingImport.current) return;
+    if (!client || unreachable || pendingImport.current) return;
     const run = new AbortController();
     pendingImport.current = run;
     const { repositoryKey } = repository;
@@ -835,11 +883,25 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     openAt({ ...next.project });
     return null;
   });
+  const tryAgain = useEffectEvent(() => reconnect({ selection: opened.current.selection }));
+  const lose = useEffectEvent((retrying: boolean) => {
+    opened.current = { selection: opened.current.selection };
+    setState((shown) => (shown.kind === "ready" ? outdatePage(shown) : { kind: "offline" }));
+    setOutage({ retrying, lastReadAt: lastReadAt.current });
+    if (retrying) retries.schedule(() => tryAgain());
+    else retries.reset();
+  });
+  const receiveList = useEffectEvent((list: Parameters<typeof showList>[1]) => {
+    const next = showList(state, list);
+    const everyShownReadLanded = next.kind === "ready" && !next.data.outdated;
+    if (everyShownReadLanded) setOutage(null);
+    setState((shown) => showList(shown, list));
+  });
   const receive = useEffectEvent(
     (next: RakazoState, chosen: RakazoSelection, entered: RakazoVisit | null) => {
       if (next.kind === "dropped") {
         opened.current = { selection: chosen, skipTask: true };
-        setState({ kind: "loading" });
+        setState(outdatePage);
         setRequest(opened.current);
         return;
       }
@@ -847,7 +909,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         reconnect({ ...opened.current });
         return;
       }
-      if (next.kind === "offline") opened.current = { selection: opened.current.selection };
+      if (next.kind === "offline") {
+        lose(navigator.onLine);
+        return;
+      }
       if (next.kind === "denied") {
         // Rakazo can refuse a task it lists and still allow its project. Membership of a chosen
         // workspace can also end while the session lives on.
@@ -868,7 +933,12 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           return;
         }
       }
-      if (next.kind === "ready") setJustAcceptedId(null);
+      if (next.kind === "ready") {
+        setOutage(null);
+        if (signals.hasSpoken()) retries.connected();
+        lastReadAt.current = new Date().toISOString();
+        setJustAcceptedId(null);
+      }
       if (next.kind === "ready" && next.data.project) {
         const project = { spaceId: next.data.workspace.id, projectId: next.data.project.id };
         opened.current = { ...opened.current, selection: { ...chosen, ...project } };
@@ -902,22 +972,29 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     },
   );
 
-  const reopen = useEffectEvent(() => reconnect({ selection: opened.current.selection }));
+  const reopen = useEffectEvent(refresh);
+  const wake = useEffectEvent(() => {
+    if (!outage) signals.replaceIfSilent();
+    else if (outage.retrying && document.visibilityState === "visible") refresh();
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the stream outlives each selection, so leaving the page has to close it
   useEffect(() => {
     // Timers can stop while the computer sleeps, and a window that kept focus gets no focus event.
-    const stopResume = window.desktopBridge?.onSystemResume?.(signals.replaceIfSilent);
-    document.addEventListener("visibilitychange", signals.replaceIfSilent);
+    const onWake = () => wake();
+    const stopResume = window.desktopBridge?.onSystemResume?.(onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
       stopResume?.();
-      document.removeEventListener("visibilitychange", signals.replaceIfSilent);
+      document.removeEventListener("visibilitychange", onWake);
       signals.close();
+      retries.reset();
     };
-  }, [signals]);
+  }, [signals, retries]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the selected Rakazo project and stop its reads on navigation
   useEffect(() => {
     opened.current = request;
+    retries.cancel();
     if (!connection) return;
     let entered: RakazoVisit | null = null;
     const stop = watchProject(
@@ -929,15 +1006,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       },
       (next) => receive(next, request.selection, entered),
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
-      (list) => setState((shown) => showList(shown, list)),
+      (list) => receiveList(list),
       setBroken,
       signals,
     );
-    const refocus = () => setRequest({ ...opened.current });
+    const refocus = () => {
+      retries.reset();
+      setRequest({ ...opened.current });
+    };
     const disconnect = () => {
       stop();
       signals.close();
-      receive({ kind: "offline" }, request.selection, entered);
+      lose(false);
     };
     window.addEventListener("focus", refocus);
     window.addEventListener("online", reopen);
@@ -948,7 +1028,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       window.removeEventListener("offline", disconnect);
       stop();
     };
-  }, [connection, session, request, signals]);
+  }, [connection, session, request, signals, retries]);
 
   const data = state.kind === "ready" ? state.data : null;
   const project = data?.project;
@@ -1000,7 +1080,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   // An agent changes the task with every file it saves.
   const updating = useDelayedStatus(
     selection.taskId ?? "",
-    data?.outdated && task?.id === selection.taskId ? "outdated" : null,
+    data?.outdated && !unreachable && task?.id === selection.taskId ? "outdated" : null,
     1_000,
   );
   const running = tasks.some((row) => row.id === task?.id && RUN_STATUSES.has(row.status));
@@ -1064,12 +1144,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       (evidence?.kind === "current" && accepting.candidateId === task.activeCandidateId))
       ? accepting
       : null;
-  const acceptTarget =
-    heldAccept && heldAccept.status.kind !== "rejected"
-      ? heldAccept
-      : evidence?.kind === "current" && evidence.accept?.candidateId !== justAcceptedId
-        ? evidence.accept
-        : null;
+  const acceptOffer =
+    evidence?.kind === "current" && evidence.accept?.candidateId !== justAcceptedId
+      ? evidence.accept
+      : null;
+  const acceptTarget = heldAccept?.status.kind === "sending" ? heldAccept : acceptOffer;
   const taskUrl =
     project && task
       ? `${origin}/app/projects/${encodeURIComponent(project.id)}/tasks/${encodeURIComponent(task.id)}`
@@ -1093,6 +1172,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     own: ownModel,
     standingPick,
     reportsModels: data?.reportsModels ?? false,
+    unreachable,
   });
   // An unanswered switch that a later read shows was saved has nothing left to say.
   const switchFailure =
@@ -1125,7 +1205,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         </h1>
         {data && (
           <Menu>
-            <MenuTrigger render={<Button variant="ghost" size="sm" className="min-w-0 shrink" />}>
+            <MenuTrigger
+              disabled={unreachable}
+              render={<Button variant="ghost" size="sm" className="min-w-0 shrink" />}
+            >
               <span className="text-muted-foreground @max-lg/rakazo-header:sr-only">
                 <T>Workspace</T>
               </span>
@@ -1163,11 +1246,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
             </Button>
           )}
           {(!rakazoDesktopUrl || signedIn) && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => reconnect({ selection: opened.current.selection })}
-            >
+            <Button variant="outline" size="sm" onClick={refresh}>
               <RefreshCwIcon className="hidden @max-lg/rakazo-header:block" />
               <span className="@max-lg/rakazo-header:sr-only">
                 <T>Refresh</T>
@@ -1176,6 +1255,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           )}
         </div>
       </WorkspacePageHeader>
+      {data && outage && <OutageLine outage={outage} />}
       <div
         tabIndex={-1}
         data-workspace-focus-default
@@ -1200,7 +1280,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 <ArrowUpRightIcon />
               </Button>
             ) : (
-              <T>Rakazo disconnected. Check your connection and refresh.</T>
+              <OutageWords outage={outage} />
             )}
           </div>
         ) : (
@@ -1211,6 +1291,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                   <Select
                     items={data.projects.map((p) => ({ value: p.id, label: p.name }))}
                     value={project?.id ?? null}
+                    disabled={unreachable}
                     onValueChange={(projectId) => {
                       if (projectId) {
                         setQuery("");
@@ -1280,6 +1361,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 connections={data.modelConnections}
                 newTaskModelsOutdated={data.newTaskModelsOutdated}
                 defaultWentStale={signals.replaceIfSilent}
+                unreachable={unreachable}
                 t3Models={t3Models}
                 onCreated={(taskId) => {
                   setQuery("");
@@ -1350,6 +1432,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                           repository={repository}
                           status={activeReview.status}
                           refusal={activeReview.refusal}
+                          unreachable={unreachable}
                           onCancel={() => {
                             setReview(null);
                             setFocusAfter({ repositoryKey: repository.repositoryKey });
@@ -1575,7 +1658,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                   botName={task.bot.name}
                                   value={next.shown}
                                   current={next.current}
-                                  disabled={running || (writing && !switchSending)}
+                                  disabled={unreachable || running || (writing && !switchSending)}
                                   size="xs"
                                   popupAlign="end"
                                   popupSide="top"
@@ -1607,7 +1690,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                 : gt`Rakazo didn't answer. The next turn may not run on ${{ model: modelName(t3Models, switchFailure.pick) }}.`
                             }
                             offered={switchFailure.status.kind === "failed" && !running}
-                            writing={writing}
+                            writing={writing || unreachable}
                             idle={null}
                             busy={null}
                             onPress={() => {
@@ -1647,6 +1730,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             starting={taskStatus === "starting"}
                             writing={writing}
                             outdated={data.outdated}
+                            unreachable={unreachable}
                           />
                         )}
                         {visit && shownPlan && (
@@ -1658,7 +1742,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                               chat={data.chat}
                               approval={approval}
                               status={heldApproval?.status}
-                              writing={writing}
+                              writing={writing || unreachable}
                               outdated={data.outdated}
                               repeatable={!data.wentOn}
                               onApprove={(next) => approve(data.workspace.id, project, next)}
@@ -1769,8 +1853,13 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                         )}
                         <WriteAction
                           status={heldAccept?.status}
+                          failure={
+                            acceptOffer ? undefined : (
+                              <T>Rakazo didn't answer. This change may not be accepted.</T>
+                            )
+                          }
                           offered={acceptTarget !== null}
-                          writing={writing}
+                          writing={writing || unreachable}
                           outdated={data.outdated}
                           idle={
                             <>
@@ -1801,6 +1890,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             project={project}
                             task={task}
                             chat={data.chat}
+                            unreachable={unreachable}
                             errorShownWithRetry={Boolean(actions?.retry?.error)}
                             taskIsBusy={
                               switchSending || taskControls.isSending(task.id, HOLDS_MESSAGES)

@@ -23291,6 +23291,7 @@
   "e5641be847382f0f": "Version",
   "69febed171c016a1": "Inga kontroller än",
   "5506405ae00cbae4": "Endast blanktecken kontrollerades.",
+  "88d85f517d493cb2": "Rakazo svarade inte. Den här ändringen kanske inte är accepterad.",
   "ebf5870c309a261e": ["Rakazo nekade åtkomst till ", ["repository"]],
   "6b0c0736b08ad075": [["project"], " återställt"],
   "6ce3ded0b01964ac": [["project"], " importerat"],
@@ -23358,6 +23359,7 @@
   "d807e2b1f5980cf0": ["Accepterad på ", ["branch"]],
   "1e3d0484912fe886": "Den här ändringen är inte accepterad i Rakazo. Kontrollera den innan du accepterar igen.",
   "28bbfdc488dba5a8": ["Godkänn plan v", ["version"]],
+  "7bdc27cb3a9a6c7e": ["Senast läst: ", ["time"]],
   "0a892fe8498f1481": [
     "Plan v",
     ["version"],
@@ -23369,6 +23371,7 @@
   "eafd43ccc01b3a32": "Rakazo svarade inte. Ett nytt försök upprepar samma begäran.",
   "5012a6581e6c83ee": "Öppna datorn i Rakazo och starta om den. Om det inte hjälper återställer du den senast sparade versionen.",
   "30ff41e82482fa32": "Godkänner…",
+  "6be600ae098572e6": "Rakazo är frånkopplat. Försöker igen…",
   "3e2e8cd2c3060d01": "Lokala kontroller",
   "c1fa59116f36c02c": "Fjärr-CI är inte tillgängligt",
   "e878c2815c0c1d96": "Acceptera på ny gren",

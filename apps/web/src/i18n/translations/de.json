@@ -23521,6 +23521,7 @@
   "e5641be847382f0f": "Revision",
   "69febed171c016a1": "Noch keine Prüfungen",
   "5506405ae00cbae4": "Nur Leerraum wurde geprüft.",
+  "88d85f517d493cb2": "Rakazo hat nicht geantwortet. Diese Änderung ist möglicherweise nicht übernommen.",
   "ebf5870c309a261e": ["Rakazo hat den Zugriff auf ", ["repository"], " verweigert"],
   "6b0c0736b08ad075": [["project"], " wiederhergestellt"],
   "6ce3ded0b01964ac": [["project"], " importiert"],
@@ -23588,6 +23589,7 @@
   "d807e2b1f5980cf0": ["Übernommen auf ", ["branch"]],
   "1e3d0484912fe886": "Diese Änderung ist in Rakazo nicht übernommen. Prüfe sie, bevor du sie erneut übernimmst.",
   "28bbfdc488dba5a8": ["Plan v", ["version"], " freigeben"],
+  "7bdc27cb3a9a6c7e": ["Zuletzt gelesen: ", ["time"]],
   "0a892fe8498f1481": [
     "Plan v",
     ["version"],
@@ -23599,6 +23601,7 @@
   "eafd43ccc01b3a32": "Rakazo hat nicht geantwortet. Ein erneuter Versuch wiederholt dieselbe Anfrage.",
   "5012a6581e6c83ee": "Öffne den Computer in Rakazo und starte ihn neu. Wenn das nicht klappt, stelle den letzten gespeicherten Stand wieder her.",
   "30ff41e82482fa32": "Wird freigegeben…",
+  "6be600ae098572e6": "Verbindung zu Rakazo getrennt. Neuer Versuch läuft…",
   "3e2e8cd2c3060d01": "Lokale Prüfungen",
   "c1fa59116f36c02c": "Remote-CI nicht verfügbar",
   "e878c2815c0c1d96": "Auf neuem Branch übernehmen",

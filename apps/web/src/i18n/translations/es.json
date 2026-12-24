@@ -23450,6 +23450,7 @@
   "e5641be847382f0f": "Revisión",
   "69febed171c016a1": "Aún no hay comprobaciones",
   "5506405ae00cbae4": "Solo se comprobaron los espacios en blanco.",
+  "88d85f517d493cb2": "Rakazo no respondió. Es posible que este cambio no esté aceptado.",
   "ebf5870c309a261e": ["Rakazo denegó el acceso a ", ["repository"]],
   "6b0c0736b08ad075": ["Se restauró ", ["project"]],
   "6ce3ded0b01964ac": ["Se importó ", ["project"]],
@@ -23517,6 +23518,7 @@
   "d807e2b1f5980cf0": ["Aceptado en ", ["branch"]],
   "1e3d0484912fe886": "Este cambio no está aceptado en Rakazo. Revísalo antes de volver a aceptarlo.",
   "28bbfdc488dba5a8": ["Aprobar plan v", ["version"]],
+  "7bdc27cb3a9a6c7e": ["Última lectura: ", ["time"]],
   "0a892fe8498f1481": [
     "El plan v",
     ["version"],
@@ -23528,6 +23530,7 @@
   "eafd43ccc01b3a32": "Rakazo no respondió. Reintentar repite la misma solicitud.",
   "5012a6581e6c83ee": "Abre el equipo en Rakazo y reinícialo. Si no funciona, restaura su última copia guardada.",
   "30ff41e82482fa32": "Aprobando…",
+  "6be600ae098572e6": "Rakazo se desconectó. Reintentando…",
   "3e2e8cd2c3060d01": "Comprobaciones locales",
   "c1fa59116f36c02c": "CI remota no disponible",
   "e878c2815c0c1d96": "Aceptar en una rama nueva",

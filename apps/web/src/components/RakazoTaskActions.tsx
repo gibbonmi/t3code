@@ -246,6 +246,7 @@ export function RakazoTaskActions({
   starting,
   writing,
   outdated,
+  unreachable,
 }: {
   visit: RakazoVisit;
   controls: ReturnType<typeof useRakazoTaskActions>;
@@ -257,6 +258,7 @@ export function RakazoTaskActions({
   starting: boolean;
   writing: boolean;
   outdated: boolean;
+  unreachable: boolean;
 }) {
   const gt = useGT();
   const reasonId = useId();
@@ -280,7 +282,7 @@ export function RakazoTaskActions({
   // Any answer, or none, may have changed the task, so the next action waits for the next read.
   const unread = attempts.some(({ read, status }) => status.kind !== "sending" && read === detail);
   const busy = writing || (recover?.waiting ?? false);
-  const waiting = busy || outdated || unread;
+  const waiting = busy || outdated || unread || unreachable;
   const messaging = useMessaging(visit, spaceId, detail);
   const held =
     !sent &&
@@ -464,7 +466,7 @@ export function RakazoTaskActions({
           )}
           {(stop || stopping) && (
             <ActionButton
-              waiting={unread}
+              waiting={unread || unreachable}
               icon={<CircleStopIcon />}
               label={<T>Stop run</T>}
               busyLabel={<T>Stopping…</T>}

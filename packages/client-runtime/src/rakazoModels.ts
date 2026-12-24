@@ -137,6 +137,7 @@ export function nextTurnShown({
   own,
   standingPick,
   reportsModels,
+  unreachable,
 }: {
   t3Offer: T3Offer;
   bot: WorkspaceBot | undefined;
@@ -144,6 +145,7 @@ export function nextTurnShown({
   own: TaskModel | null;
   standingPick: TaskModelPick | null;
   reportsModels: boolean;
+  unreachable: boolean;
 }) {
   const byDefault = reportedDefault(t3Offer, bot);
   const offer = offerWithDefault(t3Offer, byDefault);
@@ -155,6 +157,7 @@ export function nextTurnShown({
     model,
   });
   function show(): ShownModel | null {
+    if (unreachable && !own) return nextTurn && { kind: "reading" };
     if (standingPick?.followBot)
       return (
         byDefault ?? (bot?.model ? checkedHere(bot.model) : { kind: "unnamed", follows: "bot" })

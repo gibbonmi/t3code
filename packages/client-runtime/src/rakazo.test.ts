@@ -769,6 +769,23 @@ it("offers to accept only a finished change with files, and names the branch onc
   expect(evidenceOf("check_failed")).toMatchObject({ accept: { candidateId: "change" } });
   expect(evidenceOf("checking")).toMatchObject({ accept: null });
   expect(evidenceOf("verified", {}, { changedFiles: [] })).toMatchObject({ accept: null });
+  // Rakazo calls a task stopped from a newer plan's approval until its run starts.
+  const approved = {
+    plans: [{ ...draftPlan, status: "approved" }],
+    grants: [
+      {
+        planVersion: 3,
+        workspaceGeneration: 2,
+        operation: "workspace.write",
+        status: "granted",
+        grantedAt: "2026-01-01T00:00:00Z",
+      },
+    ],
+  };
+  expect(evidenceOf("stopped", approved, { planVersion: 2 })).toMatchObject({ accept: null });
+  expect(evidenceOf("stopped", approved, { planVersion: 3 })).toMatchObject({
+    accept: { candidateId: "change" },
+  });
   expect(
     evidenceOf("verified", { reconciliation: { driftDetected: false, interrupted: true } }),
   ).toMatchObject({ accept: null });
@@ -950,6 +967,7 @@ it("names what a task's next turn runs on, from its own choice, its bot or a wor
       own: turn.own,
       standingPick: null,
       reportsModels,
+      unreachable: false,
     }).shown;
 
   const follows = nextTurn({ effectiveModel: sonnet });

@@ -574,14 +574,16 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
       checks.set(check.checkName, check);
   }
   const { acceptedRef, acceptedCommit, acceptedAt, acceptedRefState } = candidate;
+  const planApproved = plan !== undefined && isApproved(detail, plan);
+  const planIsNew =
+    plan !== undefined &&
+    candidate.planVersion !== undefined &&
+    candidate.planVersion < plan.version;
   return {
     kind: "current",
     plan: plan ?? null,
-    planApproved: plan !== undefined && isApproved(detail, plan),
-    planIsNew:
-      plan !== undefined &&
-      candidate.planVersion !== undefined &&
-      candidate.planVersion < plan.version,
+    planApproved,
+    planIsNew,
     approval: plan ? planApproval(detail, plan) : null,
     threadId: detail.threadId,
     sequence: candidate.sequence,
@@ -595,6 +597,7 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
       acceptedAt === null &&
       candidate.changedFiles.length > 0 &&
       ACCEPTABLE_PHASES.has(detail.phase) &&
+      !(planApproved && planIsNew) &&
       !recovering(detail)
         ? { taskId: detail.id, candidateId: candidate.id }
         : null,
@@ -1376,6 +1379,12 @@ export function outdateNewTaskModels(shown: RakazoState): RakazoState {
   };
 }
 
+export function outdatePage(shown: RakazoState): RakazoState {
+  const outdated = outdateNewTaskModels(shown);
+  if (outdated.kind !== "ready") return outdated;
+  return { kind: "ready", data: { ...outdated.data, outdated: outdated.data.task !== undefined } };
+}
+
 export function withdrawTask(shown: RakazoState, taskId: string): RakazoState {
   if (shown.kind !== "ready" || shown.data.task?.id !== taskId) return shown;
   return { kind: "ready", data: { ...shown.data, task: undefined, evidence: null, chat: null } };
@@ -1459,7 +1468,7 @@ const ANNOUNCEMENT_TIMEOUT_MS = 1_000;
 // this Rakazo never sends.
 const FAILED_KIND_MS = 35_000;
 
-function wallClock() {
+export function wallClock() {
   // oxlint-disable-next-line effecttsgo/global-date -- plain promises, and a monotonic clock can stop while the computer sleeps
   return Date.now();
 }
@@ -1470,6 +1479,10 @@ type Watcher = {
   capabilitiesChanged: () => void;
   failed: (error: unknown) => void;
 };
+
+function untilOverdue(signal: AbortSignal) {
+  return AbortSignal.any([signal, AbortSignal.timeout(STREAM_SILENCE_MS)]);
+}
 
 function openSignals(client: Router, spaceId: string, silent: () => void) {
   const closed = new AbortController();
@@ -1482,6 +1495,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
   let streamIsOpen = false;
   let listed: ProjectList | null = null;
   let heardAt = 0;
+  let everSpoke = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   function heard() {
     heardAt = wallClock();
@@ -1492,6 +1506,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
   const isSilent = () => wallClock() - heardAt >= STREAM_SILENCE_MS;
   function replace() {
     if (signal.aborted) return;
+    if (!everSpoke) return fail(new Error("Rakazo opened no stream"));
     close();
     silent();
   }
@@ -1513,7 +1528,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
   const capabilities = coalescedReads(
     async () => {
       const last = known.get(spaceId);
-      const read = await readCapabilities(client, spaceId, signal);
+      const read = await readCapabilities(client, spaceId, untilOverdue(signal));
       if (signal.aborted) return;
       known.set(spaceId, { read, outdated: capabilities.isWaiting() || unannounced.size > 0 });
       if (last && (last.outdated || JSON.stringify(last.read) !== JSON.stringify(read)))
@@ -1538,6 +1553,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
     watcher?.streamOpened();
     for await (const { type } of stream) {
       if (signal.aborted) return;
+      everSpoke = true;
       heard();
       const neverSent = unannounced.size > 0 && heardAt - openedAt >= FAILED_KIND_MS;
       if (neverSent) unannounced.clear();
@@ -1558,6 +1574,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
       return silentNow;
     },
     outdateCapabilities,
+    hasSpoken: () => everSpoke,
     stillCovers: (nextClient: Router, nextSpaceId: string) =>
       !signal.aborted &&
       client === nextClient &&
@@ -1600,6 +1617,7 @@ export function workspaceSignals() {
     },
     close: () => open?.close(),
     replaceIfSilent: () => open?.replaceIfSilent() ?? false,
+    hasSpoken: () => open?.hasSpoken() ?? false,
   };
 }
 
@@ -1623,6 +1641,16 @@ export function watchProject(
     failed.abort();
     publish({ kind: "silent" });
   });
+  // oxlint-disable-next-line effecttsgo/global-timers -- this reader is plain promises, without an Effect runtime
+  const readDeadline = setTimeout(
+    () => void fail(new Error("Rakazo didn't answer")),
+    STREAM_SILENCE_MS,
+  );
+  signal.addEventListener("abort", () => clearTimeout(readDeadline));
+  function show(data: ProjectRead) {
+    clearTimeout(readDeadline);
+    publish({ kind: "ready", data });
+  }
   function end(error: unknown) {
     if (stopped.signal.aborted) return;
     signals.close();
@@ -1637,7 +1665,7 @@ export function watchProject(
     signals.close();
     if (!accessDenied(error)) return end(error);
     try {
-      if (await enter(stopped.signal)) end(error);
+      if (await enter(untilOverdue(stopped.signal))) end(error);
     } catch (enterError) {
       end(enterError);
     }
@@ -1703,8 +1731,7 @@ export function watchProject(
         opening = null;
       }
       if (!task) {
-        const data = withTask(list, { ...unread, requestedId: selection.taskId });
-        publish({ kind: "ready", data });
+        show(withTask(list, { ...unread, requestedId: selection.taskId }));
         return;
       }
       showProject(list);
@@ -1722,8 +1749,7 @@ export function watchProject(
         if (current.aborted) return;
         opening = null;
         const readAgain = reading.list !== list;
-        if (read.evidence || !readAgain)
-          publish({ kind: "ready", data: withTask(reading.list, read) });
+        if (read.evidence || !readAgain) show(withTask(reading.list, read));
         if (readAgain) void openTask(reading.list, row);
       } catch (error) {
         if (!current.aborted) void fail(error);
@@ -1745,9 +1771,17 @@ export function watchProject(
     });
     refresh();
   }
-  void enter(stopped.signal).then((entered) => {
-    if (entered) return start(entered).catch(fail);
-    if (!stopped.signal.aborted) signals.close();
-  }, end);
+  void enter(stopped.signal).then(
+    (entered) => {
+      if (entered) return start(entered).catch(fail);
+      clearTimeout(readDeadline);
+      if (!stopped.signal.aborted) signals.close();
+    },
+    (error) => {
+      if (signal.aborted) return;
+      failed.abort();
+      end(error);
+    },
+  );
   return () => stopped.abort();
 }

@@ -25087,6 +25087,7 @@
   "e5641be847382f0f": "Wersja",
   "69febed171c016a1": "Brak kontroli",
   "5506405ae00cbae4": "Sprawdzono tylko białe znaki.",
+  "88d85f517d493cb2": "Rakazo nie odpowiedziało. Ta zmiana może nie być zaakceptowana.",
   "ebf5870c309a261e": ["Rakazo odmówiło dostępu do ", ["repository"]],
   "6b0c0736b08ad075": ["Przywrócono ", ["project"]],
   "6ce3ded0b01964ac": ["Zaimportowano ", ["project"]],
@@ -25154,6 +25155,7 @@
   "d807e2b1f5980cf0": ["Zaakceptowano na ", ["branch"]],
   "1e3d0484912fe886": "Ta zmiana nie jest zaakceptowana w Rakazo. Sprawdź ją, zanim zaakceptujesz ponownie.",
   "28bbfdc488dba5a8": ["Zatwierdź plan v", ["version"]],
+  "7bdc27cb3a9a6c7e": ["Ostatni odczyt: ", ["time"]],
   "0a892fe8498f1481": [
     "Plan v",
     ["version"],
@@ -25165,6 +25167,7 @@
   "eafd43ccc01b3a32": "Rakazo nie odpowiedziało. Ponowna próba powtórzy to samo żądanie.",
   "5012a6581e6c83ee": "Otwórz komputer w Rakazo i uruchom go ponownie. Jeśli to nie pomoże, przywróć ostatni zapisany stan.",
   "30ff41e82482fa32": "Zatwierdzanie…",
+  "6be600ae098572e6": "Utracono połączenie z Rakazo. Ponawianie…",
   "3e2e8cd2c3060d01": "Kontrole lokalne",
   "c1fa59116f36c02c": "Zdalne CI niedostępne",
   "e878c2815c0c1d96": "Zaakceptuj na nowej gałęzi",
