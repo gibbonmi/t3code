@@ -118,6 +118,14 @@ function sentAt(seq: number) {
   return new Date(Date.UTC(2026, 11, 20) + seq * 60_000).toISOString();
 }
 
+const writeGrant = {
+  planVersion: 1,
+  workspaceGeneration: 1,
+  operation: "workspace.write",
+  status: "granted",
+  grantedAt: sentAt(3),
+};
+
 /** One Rakazo task as Chief takes it from a plan to an accepted change. */
 function taskDetail(task: ServedTask) {
   const accepted = task.phase === "accepted";
@@ -237,7 +245,7 @@ function serveRakazo({
     refuse: null as string | null,
     goAhead: null as Promise<void> | null,
   };
-  const access = { readOnly: false };
+  const access = { readOnly: false, projectsOff: false };
   const imports = {
     end: "saved" as "saved" | "lost" | { code: string; status: number; message: string },
   };
@@ -346,7 +354,7 @@ function serveRakazo({
         await controls.holdListing;
         return Response.json({
           json: {
-            authorizedRepositories: authorized.map((repository) => ({
+            authorizedRepositories: (access.projectsOff ? [] : authorized).map((repository) => ({
               ...repository,
               defaultBaseCommit: "a".repeat(40),
               detectedChecks: [],
@@ -357,6 +365,11 @@ function serveRakazo({
           },
         });
       case "/rpc/devWorkspace/projects/list":
+        if (access.projectsOff)
+          return Response.json(
+            { json: { defined: false, code: "FORBIDDEN", status: 403, message: "Forbidden" } },
+            { status: 403 },
+          );
         return Response.json({
           json: projects
             .filter((project) => project.spaceId === spaceId)
@@ -614,8 +627,14 @@ function serveRakazo({
 
 it("imports a repository only after one confirmation and keeps the other on offer", async () => {
   const rakazo = serveRakazo();
+  rakazo.access.projectsOff = true;
   await using screen = await render(<RakazoHome origin={origin} t3Models={noT3Models} />);
   const importRakazo = screen.getByRole("button", { name: "Import… rakazo" });
+  await expect
+    .element(screen.getByText("This account has no project access in this workspace."))
+    .toBeVisible();
+  rakazo.access.projectsOff = false;
+  rakazo.signal("projects");
   await expect.element(importRakazo).toBeVisible();
   await expect.element(screen.getByText("projects/overview-at-scale")).toBeVisible();
   await expect.element(screen.getByText("rakazo/desktop-0.1.16")).toBeVisible();
@@ -2266,15 +2285,7 @@ it("approves a draft plan beside an open question, and keeps the answer being ty
   await expect.element(approve).not.toBeInTheDocument();
   task.detail = {
     plans: [{ ...plan, summary: "Read after the approval" }],
-    grants: [
-      {
-        planVersion: 1,
-        workspaceGeneration: 1,
-        operation: "workspace.write",
-        status: "granted",
-        grantedAt: sentAt(3),
-      },
-    ],
+    grants: [writeGrant],
   };
   await screen.getByRole("button", { name: "Refresh" }).click();
   await expect.element(screen.getByText("Read after the approval")).toBeVisible();
@@ -2400,17 +2411,25 @@ it("says the bot is starting, never that it stopped, until a read shows what the
   const { rakazo, screen, task, button } = page;
   const starting = screen.getByText("Plan v1 is approved. Chief is starting…");
   const stopped = screen.getByText(/^Chief has stopped/);
+  let stopShown = false;
+  const watched = new MutationObserver(() => {
+    stopShown ||= /stopped/i.test(document.body.textContent);
+  });
+  watched.observe(document.body, { childList: true, characterData: true, subtree: true });
   const lost = Promise.withResolvers<void>();
   rakazo.approvals.goAhead = lost.promise;
   await button("Approve plan v1").click();
   await expect.poll(() => rakazo.writes.at(-1)?.path).toBe("/rpc/threads/send");
   task.phase = "stopped";
-  const grant = { planVersion: 1, workspaceGeneration: 1, operation: "workspace.write" };
-  task.detail = { grants: [{ ...grant, status: "granted", grantedAt: sentAt(3) }] };
+  task.detail = { grants: [writeGrant] };
+  const detailRead = Promise.withResolvers<void>();
+  rakazo.controls.holdReads = detailRead.promise;
   rakazo.signal("projects");
   await expect.element(button(/^Fix the clock/)).toMatchTextContent(/Starting/);
+  detailRead.resolve();
   await expect.element(starting).toBeVisible();
-  await expect.element(stopped).not.toBeInTheDocument();
+  watched.disconnect();
+  expect(stopShown).toBe(false);
 
   lost.reject(new TypeError("Failed to fetch"));
   await expect.element(screen.getByText(/Rakazo didn't answer/)).toBeVisible();
@@ -2437,6 +2456,23 @@ it("says the bot is starting, never that it stopped, until a read shows what the
   rakazo.signal("runs");
   await expect.element(stopped).toBeVisible();
   await expect.element(starting).not.toBeInTheDocument();
+});
+
+it("says the bot stopped once its chat shows the go-ahead, even if Rakazo never answers it", async () => {
+  await using page = await openTask({ phase: "plan_ready" });
+  const { rakazo, screen, task, button } = page;
+  rakazo.approvals.goAhead = new Promise(() => {});
+  await button("Approve plan v1").click();
+  await expect.poll(() => rakazo.writes.at(-1)?.path).toBe("/rpc/threads/send");
+  task.phase = "stopped";
+  task.detail = { grants: [writeGrant] };
+  const goAhead = String(rakazo.writes.at(-1)?.input.text);
+  rakazo.chat.messages = [said(1, "user", "Why does it drift?"), said(3, "user", goAhead)];
+  rakazo.signal("runs");
+  await expect.element(screen.getByText(/^Chief has stopped/)).toBeVisible();
+  await expect.element(button(/^Fix the clock/)).toMatchTextContent(/Stopped/);
+  await expect.element(screen.getByText(/Chief is starting/)).not.toBeInTheDocument();
+  await expect.element(button(/Approv/)).not.toBeInTheDocument();
 });
 
 it("offers a revised plan for approval beside the change it would replace", async () => {
