@@ -50,8 +50,16 @@ import {
   PlusIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
-import { type DesktopSession, rakazoSessions } from "../connection/rakazoSession";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { type DesktopSession, type HeldSession, rakazoSessions } from "../connection/rakazoSession";
 import { isElectron, rakazoDesktopUrl } from "../env";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useClientSettings } from "../hooks/useSettings";
@@ -549,7 +557,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const lastReadAt = useRef<string | null>(null);
   const [broken, setBroken] = useState<BrokenComputers | null>(null);
   const [query, setQuery] = useState("");
-  const [session, setSession] = useState<DesktopSession | null>();
+  const [session, setSession] = useState<HeldSession | null>();
   // Only asks whose the session is. The visit's client does the rest.
   const [connection, setConnection] = useState(() => makeClient(origin));
   const [visit, setVisit] = useState<RakazoVisit | null>(null);
@@ -571,6 +579,27 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       active = false;
     };
   }, [origin]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- secure storage gives no signal when it works again, so an unsaved sign-in is saved again when T3 is back in use, which can be as soon as the warning shows
+  useLayoutEffect(() => {
+    if (!session || session.saved) return;
+    const saveAgain = () => {
+      void rakazoSessions(origin)
+        .saveAgain(session)
+        .then((saved) => {
+          if (saved) setSession((shown) => (shown === session ? { ...session, saved } : shown));
+        });
+    };
+    const stopResume = window.desktopBridge?.onSystemResume?.(saveAgain);
+    window.addEventListener("focus", saveAgain);
+    window.addEventListener("online", saveAgain);
+    document.addEventListener("visibilitychange", saveAgain);
+    return () => {
+      stopResume?.();
+      window.removeEventListener("focus", saveAgain);
+      window.removeEventListener("online", saveAgain);
+      document.removeEventListener("visibilitychange", saveAgain);
+    };
+  }, [origin, session]);
   // One import at a time, bound to the workspace it was reviewed in.
   const [review, setReview] = useState<{
     spaceId: string;
@@ -647,9 +676,9 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   }
   async function connect(next: DesktopSession) {
     forgetVisit();
-    await rakazoSessions(origin).save(next);
+    const saved = await rakazoSessions(origin).save(next);
     setVisit(null);
-    setSession(next);
+    setSession({ ...next, saved });
     // The oRPC proxy is callable, so passing it directly would invoke it as a state updater.
     setConnection(() => makeClient(origin, next.token));
     openAt({});
@@ -1255,6 +1284,20 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
           )}
         </div>
       </WorkspacePageHeader>
+      {session?.saved === false && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-x-1.5 border-t px-4 py-2 text-sm md:px-6"
+        >
+          <CircleAlertIcon className="size-3.5 shrink-0 text-warning-foreground" />
+          <span className="text-warning-foreground">
+            <T>
+              Desktop secure storage is unavailable, so you'll sign in to Rakazo again after T3 Code
+              reloads or quits.
+            </T>
+          </span>
+        </div>
+      )}
       {data && outage && <OutageLine outage={outage} />}
       <div
         tabIndex={-1}

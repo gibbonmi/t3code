@@ -11,7 +11,12 @@ import { connectionAtomRuntime } from "./runtime";
 import { RakazoSessionStore } from "./storage";
 
 export type DesktopSession = NonNullable<ReturnType<typeof desktopSession>> & { resumeId: string };
+/** Unsaved, a session lasts until T3 reloads or quits. */
+export type HeldSession = DesktopSession & { saved: boolean };
 const endedKey = "t3code:rakazo:ended";
+// The last sign-in from any window, kept past its sign-out so that no older one is saved again.
+const latestKey = "t3code:rakazo:latest";
+const catalogLock = "t3code:rakazo:catalog";
 const EndedIds = Schema.Array(Schema.String);
 const isSavedSession = Schema.is(
   Schema.Struct({
@@ -42,39 +47,65 @@ export function rakazoSessions(origin: string) {
       : null;
   }
 
-  async function update(session: DesktopSession | null, change: (previous: unknown) => unknown) {
+  function hasEnded(resumeId: string) {
+    return readLocalStorageValue(endedKey, [], EndedIds).includes(resumeId);
+  }
+
+  /** Resolves false when storage refuses the change, or when `begin` does. */
+  async function update(
+    session: DesktopSession | null,
+    change: (previous: unknown) => unknown,
+    begin = () => true,
+  ) {
     try {
-      await Effect.runPromise(store.pipe(Effect.flatMap((storage) => storage.update(change))));
-      memoryOnly = undefined;
+      const storage = await Effect.runPromise(store);
+      // Another T3 window can read and write the same catalog.
+      return await navigator.locks.request(catalogLock, async () => {
+        if (!begin()) return false;
+        await Effect.runPromise(storage.update(change));
+        memoryOnly = undefined;
+        return true;
+      });
     } catch {
       memoryOnly = { origin, session };
+      return false;
     }
   }
 
+  function write(session: DesktopSession, begin: () => boolean) {
+    const { resumeId, token, email } = session;
+    return update(session, () => ({ resumeId, origin, apiOrigin, relayUrl, token, email }), begin);
+  }
+
   return {
-    async restore() {
-      if (memoryOnly?.origin === origin) return memoryOnly.session;
+    async restore(): Promise<HeldSession | null> {
+      if (memoryOnly?.origin === origin)
+        return memoryOnly.session && { ...memoryOnly.session, saved: false };
       return Effect.runPromise(
         store.pipe(
           Effect.flatMap((storage) => storage.read),
           Effect.map((previous) => {
             const saved = matches(previous);
-            return saved && !readLocalStorageValue(endedKey, [], EndedIds).includes(saved.resumeId)
-              ? saved
-              : null;
+            return saved && !hasEnded(saved.resumeId) ? { ...saved, saved: true } : null;
           }),
         ),
       ).catch(() => null);
     },
+    /** Saves a new sign-in. Resolves false when storage refused it. */
     save(session: DesktopSession) {
-      return update(session, () => ({
-        resumeId: session.resumeId,
-        origin,
-        apiOrigin,
-        relayUrl,
-        token: session.token,
-        email: session.email,
-      }));
+      return write(session, () => {
+        writeLocalStorageValue(latestKey, session.resumeId, "", Schema.String);
+        return true;
+      });
+    },
+    /** Saves a refused sign-in, unless it has ended or any window has signed in since. */
+    saveAgain(session: DesktopSession) {
+      return write(
+        session,
+        () =>
+          readLocalStorageValue(latestKey, "", Schema.String) === session.resumeId &&
+          !hasEnded(session.resumeId),
+      );
     },
     async clear(resumeId: string) {
       writeLocalStorageValue(endedKey, (ended) => [...ended, resumeId], [], EndedIds);
