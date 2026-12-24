@@ -272,10 +272,20 @@ export type Router = {
     };
     candidates: {
       accept: Call<{ taskId: string; candidateId: string; operationKey: string }>;
-      undoAccept: Call<{ taskId: string; candidateId: string; operationKey: string }>;
+      undoAccept: Call<{
+        taskId: string;
+        candidateId: string;
+        operationKey: string;
+        expectedAcceptedAt: string | null;
+      }>;
     };
     workspace: {
-      recover: Call<{ taskId: string; action: RecoveryAction; operationKey: string }>;
+      recover: Call<{
+        taskId: string;
+        action: RecoveryAction;
+        operationKey: string;
+        expectedVersion: number;
+      }>;
     };
     checks: {
       run: Call<{ taskId: string; candidateId: string; checkName: string; operationKey: string }>;
@@ -285,7 +295,7 @@ export type Router = {
     get: Call<{ devTaskId: string }>;
     messages: Call<{ devTaskId: string; before: number }>;
     send: Call<{ devTaskId: string; expectedThreadId: string; text: string; clientNonce: string }>;
-    stop: Call<{ devTaskId: string }>;
+    stop: Call<{ devTaskId: string; expectedRunId?: string }>;
     retry: Call<{ devTaskId: string; runId: string }>;
     answer: Call<{
       devTaskId: string;

@@ -10,6 +10,8 @@ const answerForm = "/rpc/threads/answerToolQuestion";
 const switchModel = "/rpc/devWorkspace/tasks/update";
 const stopRun = "/rpc/threads/stop";
 const retryRun = "/rpc/threads/retry";
+const recoverTask = "/rpc/devWorkspace/workspace/recover";
+const undoAccept = "/rpc/devWorkspace/candidates/undoAccept";
 const mustNameWorkspace = new Set([
   "/rpc/computer/status",
   taskChat,
@@ -20,9 +22,9 @@ const mustNameWorkspace = new Set([
   "/rpc/devWorkspace/tasks/create",
   "/rpc/devWorkspace/plans/approve",
   "/rpc/devWorkspace/candidates/accept",
-  "/rpc/devWorkspace/candidates/undoAccept",
+  undoAccept,
   "/rpc/devWorkspace/checks/run",
-  "/rpc/devWorkspace/workspace/recover",
+  recoverTask,
   sendMessage,
   switchModel,
   stopRun,
@@ -38,6 +40,8 @@ const inspected = new Set([
   switchModel,
   stopRun,
   retryRun,
+  recoverTask,
+  undoAccept,
 ]);
 // A person's own words. Rakazo takes 100,000 characters, which JSON can escape to six bytes each.
 const worded = new Set([sendMessage, answerPrompt, answerForm]);
@@ -101,11 +105,26 @@ function namesOneTask(path: string, body: string) {
     // Without a `botId`, a `groupId` or anything else, Rakazo resolves the chat from the task alone.
     const holdsOnly = (...names: string[]) =>
       Object.keys(input).every((key) => names.includes(key));
-    if (!isNamed(input.devTaskId)) return false;
+    if (!isNamed(path === recoverTask || path === undoAccept ? input.taskId : input.devTaskId))
+      return false;
     switch (path) {
       case taskChat:
-      case stopRun:
         return holdsOnly("devTaskId");
+      case stopRun:
+        return (
+          holdsOnly("devTaskId", "expectedRunId") &&
+          (input.expectedRunId === undefined || isNamed(input.expectedRunId))
+        );
+      case recoverTask:
+        return (
+          holdsOnly("taskId", "action", "operationKey", "expectedVersion") &&
+          (input.expectedVersion === undefined || Number.isSafeInteger(input.expectedVersion))
+        );
+      case undoAccept:
+        return (
+          holdsOnly("taskId", "candidateId", "operationKey", "expectedAcceptedAt") &&
+          (input.expectedAcceptedAt == null || isNamed(input.expectedAcceptedAt))
+        );
       case retryRun:
         return holdsOnly("devTaskId", "runId") && isNamed(input.runId);
       case olderMessages:

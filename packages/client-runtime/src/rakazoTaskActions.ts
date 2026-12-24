@@ -33,13 +33,14 @@ type AcceptedBranch = {
   branch: string;
   state: "present" | "moved" | "gone" | "leftover";
 };
-type StopTarget = { kind: "stop"; taskId: string; runId: string };
+type StopTarget = { kind: "stop"; taskId: string; runId: string | null };
 type RetryTarget = { kind: "retry"; taskId: string; runId: string };
 type RecoverTarget = {
   kind: "recover";
   taskId: string;
   action: RecoveryAction;
   operationKey: string;
+  version: number;
 };
 type CheckTarget = CandidateTarget & {
   kind: "check";
@@ -48,7 +49,7 @@ type CheckTarget = CandidateTarget & {
   missingGrants: Grants;
   checkName: string;
 };
-type UndoTarget = CandidateTarget & AcceptedBranch & { kind: "undo" };
+type UndoTarget = CandidateTarget & AcceptedBranch & { kind: "undo"; acceptedAt: string | null };
 type TaskTarget = StopTarget | RetryTarget | RecoverTarget | CheckTarget | UndoTarget;
 /** An action on the state `seen` names. Once the task has left that state, it is never sent. */
 type Offer<Target extends TaskTarget> = Target & { seen: string };
@@ -109,6 +110,7 @@ function recovery(detail: Detail, agentHasTurn: boolean, offer: MakeOffer) {
         action === "reset_to_base"
           ? `recover:${action}:g${detail.workspaceGeneration}`
           : `recover:${action}:g${detail.workspaceGeneration}:v${detail.version}`,
+      version: detail.version,
     });
   return {
     waiting: agentHasTurn,
@@ -157,7 +159,14 @@ function acceptance(detail: Detail, offer: MakeOffer) {
   if (!candidate?.changedFiles.length || !candidate.acceptedRef) return null;
   const branch = candidate.acceptedRef.replace(/^refs\/heads\//, "");
   const undo = (state: AcceptedBranch["state"]) =>
-    offer({ kind: "undo", taskId: detail.id, candidateId: candidate.id, branch, state });
+    offer({
+      kind: "undo",
+      taskId: detail.id,
+      candidateId: candidate.id,
+      acceptedAt: candidate.acceptedAt,
+      branch,
+      state,
+    });
   // An undo that was cut off can leave the branch of a change that is no longer accepted.
   if (candidate.acceptedAt === null) return undo("leftover");
   const state = candidate.acceptedRefState;
@@ -175,13 +184,11 @@ export function taskActions(detail: Detail, run: TaskRun | null) {
   return {
     stop:
       turn === "agent" && detail.phase !== "checking"
-        ? {
-            // Rakazo stops whatever is running, so a stop is offered only for an open run on screen.
-            request:
-              run && run.status !== "failed"
-                ? offer({ kind: "stop", taskId: detail.id, runId: run.id })
-                : null,
-          }
+        ? offer({
+            kind: "stop",
+            taskId: detail.id,
+            runId: run && run.status !== "failed" ? run.id : null,
+          })
         : null,
     retry:
       turn && run?.status === "failed" && run.trigger === "user" && run.retryable
@@ -202,7 +209,7 @@ export function stillOffered(
   { seen }: TaskOffer,
 ) {
   return [
-    stop?.request,
+    stop,
     retry?.request,
     recover?.keepEdits,
     recover?.resume,
@@ -242,14 +249,23 @@ export async function runTaskAction(
   try {
     switch (request.kind) {
       case "stop":
-        await client.threads.stop({ devTaskId: taskId }, options);
+        await client.threads.stop(
+          {
+            devTaskId: taskId,
+            ...(request.runId === null ? {} : { expectedRunId: request.runId }),
+          },
+          options,
+        );
         return { kind: "done" } as const;
       case "retry":
         await client.threads.retry({ devTaskId: taskId, runId: request.runId }, options);
         return { kind: "done" } as const;
       case "recover": {
-        const { action, operationKey } = request;
-        await api.workspace.recover({ taskId, action, operationKey }, options);
+        const { action, operationKey, version } = request;
+        await api.workspace.recover(
+          { taskId, action, operationKey, expectedVersion: version },
+          options,
+        );
         return { kind: "done" } as const;
       }
       case "check": {
@@ -263,9 +279,9 @@ export async function runTaskAction(
         return { kind: "done" } as const;
       }
       case "undo": {
-        const { candidateId } = request;
+        const { candidateId, acceptedAt } = request;
         undone = await api.candidates.undoAccept(
-          { taskId, candidateId, operationKey: `undo:${key}` },
+          { taskId, candidateId, operationKey: `undo:${key}`, expectedAcceptedAt: acceptedAt },
           options,
         );
       }

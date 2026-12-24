@@ -10109,7 +10109,6 @@
   "b1164886907fe6f7": "Files changed outside the agent.",
   "74924280a7e2fa6c": "The task changed, so nothing was sent. Check it, then choose again.",
   "a04372bdb4012cfa": "Rakazo can't tell whether the files changed, so nothing was sent. Check the task, then choose again.",
-  "1c8537e407f76c41": "This page can't tell which run is going. Refresh before you stop it.",
   "e486a5892cbb3221": "Available when the current work ends.",
   "b7bea9c95d5949d8": "Start over…",
   "a1d1f5cb764b60ec": "Starting over…",
