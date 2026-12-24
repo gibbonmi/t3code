@@ -13,6 +13,7 @@ import {
   t3ModelId,
   type TaskModel,
   type TaskModelPick,
+  type t3CodeModels,
   type WorkspaceBot,
 } from "@t3tools/client-runtime/rakazo";
 import {
@@ -189,13 +190,14 @@ export function offeredModel(
   };
 }
 
-/** How a model reads: as what runs, as due but not known to start, or as unable to. */
+/** What Rakazo can run one bot on, from `t3CodeModels`. */
+export type BotOffer = ReturnType<typeof t3CodeModels<TaskModel>>;
+
 export type ShownModel = {
   model: TaskModel | null;
   state: "runs" | "unconfirmed" | "unavailable";
 };
 
-/** What Rakazo reports, except that a model this T3 serves and can't run now is unavailable. */
 export function shownReport(
   live: LiveT3,
   report: ReportedModel,
@@ -206,10 +208,6 @@ export function shownReport(
   return { model, state: unavailable ? "unavailable" : report.kind };
 }
 
-/**
- * What Rakazo runs a bot's tasks on when they name no model. Null for an older Rakazo, and where it
- * is the bot's own model, which an ask names outright unless its words already went without one.
- */
 export function rakazoDefault(
   live: LiveT3,
   bot: WorkspaceBot | undefined,
@@ -221,11 +219,7 @@ export function rakazoDefault(
   return shownReport(live, report, bot.model);
 }
 
-/** The offer with Rakazo's default in place of the bot's own model, so a pick can go back to it. */
-export function offerWithDefault<Offer extends { botDefault: TaskModel | null }>(
-  offer: Offer,
-  byDefault: ShownModel | null,
-): Offer {
+export function offerWithDefault(offer: BotOffer, byDefault: ShownModel | null): BotOffer {
   if (!byDefault) return offer;
   return { ...offer, botDefault: byDefault.state === "unavailable" ? null : byDefault.model };
 }
@@ -267,15 +261,50 @@ export function replayOf(unsettled: ReadonlyArray<UnsettledAsk>, request: AskReq
   return { ...repeated, request: { ...request, model } };
 }
 
-/**
- * The model these words last went to this bot on, which a new default must not replace. Null when
- * they left it to Rakazo, undefined when they never went.
- */
-export function sentModel(unsettled: ReadonlyArray<UnsettledAsk>, botId: string, prompt: string) {
+/** The model these words last went to this bot on, which a new default must not replace. */
+export function sentModel(
+  unsettled: ReadonlyArray<UnsettledAsk>,
+  botId: string,
+  prompt: string,
+): TaskModelPick | "default" | null {
   const sent = unsettled.findLast(
     ({ request }) => request.botId === botId && request.prompt === prompt,
   );
-  return sent?.request.model;
+  return sent ? (sent.request.model ?? "default") : null;
+}
+
+/** What an ask shows and sends. A pick or a bot's model that can't run stays named, never swapped. */
+export function askModel(
+  live: LiveT3,
+  offer: BotOffer,
+  bot: WorkspaceBot | undefined,
+  picked: TaskModelPick | "default" | null,
+) {
+  const byDefault = rakazoDefault(live, bot, picked === "default");
+  const named = picked === "default" ? null : picked;
+  const shared = { offer: offerWithDefault(offer, byDefault), hasDefault: byDefault !== null };
+  if (byDefault && !named) {
+    const { model, state } = byDefault;
+    return {
+      ...shared,
+      shown: byDefault,
+      current: state === "runs" && model ? { ...model, followBot: true } : null,
+      sends: null,
+      ready: state !== "unavailable",
+      followsRakazo: true,
+    };
+  }
+  const wanted = named ?? bot?.model ?? null;
+  const choice = named ? keptPick(offer, named) : offeredModel(offer, wanted);
+  const shown: ShownModel = { model: wanted, state: "unavailable" };
+  return {
+    ...shared,
+    shown,
+    current: choice,
+    sends: choice,
+    ready: choice !== null,
+    followsRakazo: false,
+  };
 }
 
 /** What stays unsettled after an ask. A refusal can follow a saved task, so it keeps the key. */

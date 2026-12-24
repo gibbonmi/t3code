@@ -236,11 +236,11 @@ it("replays a key only for the same ask, and calls it unanswered only when no re
   expect(replayOf(lost, ask("claudeAgent/opus"))).toEqual({ ...onOpus, answered: false });
   // Chief's default can change meanwhile. The person's words still go out on the model they sent.
   expect(sentModel(lost, "chief", "Fix the clock")).toEqual(onOpus.request.model);
-  expect(sentModel(lost, "chief", "Fix the clock now")).toBeUndefined();
-  expect(sentModel(lost, "builder", "Fix the clock")).toBeUndefined();
+  expect(sentModel(lost, "chief", "Fix the clock now")).toBeNull();
+  expect(sentModel(lost, "builder", "Fix the clock")).toBeNull();
   const leftToRakazo = { request: { ...onOpus.request, model: null }, clientNonce: "t3:default" };
   const lostDefault = settleAsk([], leftToRakazo, "failed");
-  expect(sentModel(lostDefault, "chief", "Fix the clock")).toBeNull();
+  expect(sentModel(lostDefault, "chief", "Fix the clock")).toBe("default");
   expect(replayOf(lostDefault, leftToRakazo.request)?.clientNonce).toBe("t3:default");
   expect(replayOf(lostDefault, onOpus.request)).toBeNull();
 
@@ -276,7 +276,9 @@ it("sends a retry as it first went out, or waits for a new pick when its effort 
       model,
     };
     const unsettled = settleAsk([], { request, clientNonce: "t3:first" }, "failed");
-    return { request, unsettled, sent: sentModel(unsettled, "chief", "Fix the clock")! };
+    const sent = sentModel(unsettled, "chief", "Fix the clock");
+    if (!sent || sent === "default") throw new Error("Expected the model it was sent on");
+    return { request, unsettled, sent };
   };
 
   const onT3 = { provider: "openai-compatible", modelId: opus.modelId, thinkingLevel: null };

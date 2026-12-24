@@ -207,7 +207,6 @@ function serveRakazo({
   savedTasks = [] as ServedTask[],
   botModel = { provider: "openai-compatible", modelId: opus } as ServedTask["botModel"],
   extraBot = false,
-  /** What Rakazo says a new task of Chief runs on. An older one says nothing. */
   reported = { chief: null as Record<string, unknown> | null },
 } = {}) {
   // Drafts and picks outlive the page on purpose, so each case starts as a fresh sign-in does.
@@ -1069,7 +1068,6 @@ it("shows the model Rakazo reports for a bot without its own, and leaves the cho
   await reads({ ...none, unconfirmed: none }, "Chief default (not confirmed)", true);
   await reads({ ...none, unconfirmed: names(gpt) }, "GPT-5.5 · Codex (not confirmed)", true);
   await reads(none, "Choose model", false);
-  // Rakazo can't see that T3 no longer runs this one.
   await reads(names("claudeAgent/retired"), "retired · Claude (Unavailable)", false);
   await reads(names(gpt), "Chief default · GPT-5.5 · Codex", true);
 
@@ -1087,7 +1085,6 @@ it("shows the model Rakazo reports for a bot without its own, and leaves the cho
   await ask.click();
   const tryAgain = screen.getByRole("button", { name: "Try again" });
   await expect.element(tryAgain).toBeVisible();
-  // Another default leaves these words on the same ask.
   reported.chief = names(opus);
   rakazo.signal("preferences");
   await expect

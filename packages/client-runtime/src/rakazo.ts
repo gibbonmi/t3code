@@ -488,10 +488,6 @@ function nextTurnModel(detail: Detail) {
 }
 export type NextTurn = ReturnType<typeof nextTurnModel>;
 
-/**
- * The model to name for a report, with the effort `chosen` gives it. `chosen` is the task's own
- * choice or its bot's, and is named itself where the report names no model.
- */
 export function reportShown(report: ReportedModel, chosen: TaskModel | null): TaskModel | null {
   const model = report.kind === "none" ? null : report.model;
   if (!model) return chosen;
@@ -693,7 +689,6 @@ async function readBrokenComputers(
 }
 
 type ProjectList = Awaited<ReturnType<typeof readList>>;
-/** A bot, and what a new task of its own runs on when it names no model; null from an older Rakazo. */
 export type WorkspaceBot = ProjectList["bots"][number];
 type ProjectRead = ReturnType<typeof withTask>;
 type TaskRead = {
@@ -924,7 +919,7 @@ function onT3Instance(live: LiveT3, model: ModelRef) {
   );
 }
 
-/** Whether T3 itself can't serve this model now. Rakazo can't see that, so it may still name it. */
+/** Rakazo can't see when T3 stops serving a model, so it may still name it. */
 export function stoppedInT3(live: LiveT3, model: ModelRef) {
   return onT3Instance(live, model) && !live.models.some((item) => item.modelId === model.modelId);
 }

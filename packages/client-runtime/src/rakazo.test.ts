@@ -913,7 +913,6 @@ it("names what a task's next turn runs on, from its own choice, its bot or a wor
   const locked = nextTurn({ ...own, effectiveModel: fixed });
   expect(reportShown(locked.runs, locked.own)).toEqual({ ...fixed, thinkingLevel: null });
 
-  // A null model with nothing beside it can't start. Unconfirmed, it is only the model that is due.
   const unnamed = { provider: null, modelId: null };
   const reported = (effectiveModel: object) => nextTurn({ ...own, effectiveModel }).runs;
   expect(reported(unnamed)).toEqual({ kind: "none" });
@@ -1410,7 +1409,6 @@ it("creates one task per request, approves and accepts in its workspace, and rep
   await expect(askBot(client, ask, "t3:second", live, signal)).resolves.toMatchObject({
     substitute: server.runs,
   });
-  // Left to Rakazo, the ask names no model, so nothing Rakazo runs stands in for one.
   await expect(
     askBot(client, { ...ask, model: null }, "t3:default", live, signal),
   ).resolves.toMatchObject({ kind: "created", substitute: null });

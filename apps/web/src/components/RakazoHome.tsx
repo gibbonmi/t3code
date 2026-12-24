@@ -46,6 +46,7 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { cn, randomUUID } from "../lib/utils";
 import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
 import {
+  type BotOffer,
   modelName,
   offeredModel,
   offerWithDefault,
@@ -55,12 +56,7 @@ import {
   type T3Catalog,
 } from "./RakazoAsk.logic";
 import { RakazoChat } from "./RakazoChat";
-import {
-  type BotOffer,
-  RakazoModelPicker,
-  useShownModelName,
-  useSubstituteWarning,
-} from "./RakazoModelPicker";
+import { RakazoModelPicker, useShownModelName, useSubstituteWarning } from "./RakazoModelPicker";
 import { RakazoPlan } from "./RakazoPlan";
 import { RakazoTaskActions, useRakazoTaskActions } from "./RakazoTaskActions";
 import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
@@ -959,7 +955,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const nextModel: ShownModel | null = standingPick
     ? { model: standingPick, state: "runs" }
     : nextTurn && shownReport(t3Models, nextTurn.runs, ownModel ?? taskBot?.model ?? null);
-  // A task with its own choice never reads as its bot's default, even on the same model.
   const nextChoice =
     nextModel?.state === "runs"
       ? offeredModel(ownModel ? botOffer : taskOffer, nextModel.model)

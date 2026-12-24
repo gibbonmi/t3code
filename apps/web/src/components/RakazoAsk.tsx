@@ -13,12 +13,9 @@ import { usePrimarySettings } from "../hooks/useSettings";
 import { randomUUID } from "../lib/utils";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
 import {
-  keptPick,
+  askModel,
   liveT3Models,
   modelName,
-  offeredModel,
-  offerWithDefault,
-  rakazoDefault,
   replayOf,
   sentModel,
   settleAsk,
@@ -104,17 +101,12 @@ export function RakazoAsk({
   const botName = bot?.name ?? recipient.name;
   const offer = t3CodeModels(connections, t3Models, bot?.model ?? null);
   const { connected, models, notRunning, shared } = offer;
-  const kept = saved.models?.[recipient.id];
-  const picked = kept === undefined ? sentModel(unsettled, recipient.id, prompt) : kept;
-  const byDefault = rakazoDefault(t3Models, bot, picked === null);
-  const followed = picked ? null : byDefault;
-  const pickerOffer = offerWithDefault(offer, byDefault);
-  const nothingToPick = !pickerOffer.models.length && !pickerOffer.botDefault;
-  // Without a report each bot starts on its own model. One that can't run stays named, never swapped.
-  const wanted = picked ?? (followed ? followed.model : (bot?.model ?? null));
-  const choice = picked ? keptPick(offer, picked) : followed ? null : offeredModel(offer, wanted);
+  const picked = saved.models?.[recipient.id] ?? sentModel(unsettled, recipient.id, prompt);
+  const asks = askModel(t3Models, offer, bot, picked);
+  const { shown, sends: choice } = asks;
+  const nothingToPick = !asks.offer.models.length && !asks.offer.botDefault;
   const request: AskRequest | null =
-    bot && prompt && (choice || (followed && followed.state !== "unavailable"))
+    bot && prompt && asks.ready
       ? {
           spaceId: workspace.id,
           projectId: project.id,
@@ -306,23 +298,19 @@ export function RakazoAsk({
         )}
         {bot &&
           nothingToPick &&
-          followed &&
-          (followed.model || followed.state === "unconfirmed") && (
-            <span className="wrap-anywhere text-sm">{shownModelName(followed, botName)}</span>
+          asks.followsRakazo &&
+          (shown.model || shown.state === "unconfirmed") && (
+            <span className="wrap-anywhere text-sm">{shownModelName(shown, botName)}</span>
           )}
         {bot && (
           <RakazoModelPicker
             // Another bot's models are another list, so an open picker never carries over.
             key={bot.id}
             t3Models={t3Models}
-            offer={pickerOffer}
+            offer={asks.offer}
             botName={botName}
-            value={followed ?? { model: wanted, state: "unavailable" }}
-            current={
-              followed?.state === "runs" && followed.model
-                ? { ...followed.model, followBot: true }
-                : choice
-            }
+            value={shown}
+            current={asks.current}
             disabled={busy}
             size="sm"
             popupAlign="start"
@@ -330,7 +318,7 @@ export function RakazoAsk({
             popupSide="bottom"
             labelFor={(model) => gt`Model for ${{ bot: botName }}: ${{ model }}`}
             onPick={(pick) => {
-              const next = byDefault && pick.followBot ? null : pick;
+              const next = asks.hasDefault && pick.followBot ? "default" : pick;
               edit({ models: { ...saved.models, [bot.id]: next } });
             }}
           />

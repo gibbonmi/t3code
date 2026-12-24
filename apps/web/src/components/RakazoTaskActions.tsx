@@ -46,7 +46,6 @@ type Attempt = {
   sinceAnswer: "unread" | "stillOffered" | { withdrawnIn: string };
 };
 
-/** Where a task stands. An agent's saves don't count, or a refusal would leave before it is read. */
 function stageOf({ phase, workspaceGeneration, activePlanVersion }: Detail) {
   return JSON.stringify([phase, workspaceGeneration, activePlanVersion]);
 }

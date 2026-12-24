@@ -1,7 +1,6 @@
 import {
   COMPATIBLE_PROVIDER,
   sameModel,
-  type t3CodeModels,
   type TaskModel,
   type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
@@ -11,6 +10,7 @@ import { useState } from "react";
 import { useClientSettings } from "../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import {
+  type BotOffer,
   effortModel,
   modelName,
   offeredCatalog,
@@ -24,9 +24,6 @@ import { DockedPickerContext, ProviderModelPicker } from "./chat/ProviderModelPi
 import type { TraitsSelectionInput } from "./chat/TraitsPicker";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "./settings/settingsLayout";
 import { toastManager } from "./ui/toast";
-
-/** What Rakazo can run one bot on, from `t3CodeModels`. */
-export type BotOffer = ReturnType<typeof t3CodeModels<TaskModel>>;
 
 /** Says when Rakazo runs another model than the one picked, such as a workspace's fixed model. */
 export function useSubstituteWarning(t3Models: T3Catalog) {
@@ -70,7 +67,6 @@ const rakazoEntries = deriveProviderInstanceEntries([
   },
 ]);
 
-/** Names a model for what is known of it, never as what runs unless that is known. */
 export function useShownModelName(t3Models: T3Catalog) {
   const gt = useGT();
   return ({ model, state }: ShownModel, botName: string) => {
@@ -104,7 +100,6 @@ export function RakazoModelPicker({
   offer: BotOffer;
   botName: string;
   value: ShownModel;
-  /** The entry on offer that `value` runs as, or null when it matches none. */
   current: TaskModelPick | null;
   disabled: boolean;
   size: ComposerControlSize;
@@ -190,7 +185,6 @@ export function RakazoModelPicker({
     const next = toDefault
       ? botDefault
       : offer.models.find((item) => item.modelId === picked?.modelId);
-    // The bot's default can also be on offer by itself, and picking it there names it outright.
     if (!next || (toDefault === followsBot && sameModel(next, current))) return;
     // An effort left at its model's default is not a wish, and one on a model no longer offered
     // can't be told from a default, so the next model uses its own.
