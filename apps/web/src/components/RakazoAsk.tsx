@@ -48,6 +48,7 @@ export function RakazoAsk({
   bots,
   connections,
   newTaskModelsOutdated,
+  defaultWentStale,
   t3Models,
   onCreated,
   onDenied,
@@ -60,6 +61,8 @@ export function RakazoAsk({
   bots: ReadonlyArray<WorkspaceBot>;
   connections: ModelConnections | null;
   newTaskModelsOutdated: boolean;
+  /** Checked as an ask leaves the model to Rakazo: a browser asleep until now has not yet noticed a dead stream. */
+  defaultWentStale: () => boolean;
   t3Models: T3Catalog;
   onCreated: (taskId: string) => void;
   onDenied: () => void;
@@ -130,6 +133,7 @@ export function RakazoAsk({
 
   async function ask() {
     if (!request || sending.current) return;
+    if (!replay && request.model === null && defaultWentStale()) return;
     const sent = replay ?? { request, clientNonce: `t3:${randomUUID()}` };
     // Until Rakazo answers, leaving the page counts as no answer.
     save({ unsettled: settleAsk(unsettled, sent, "failed") });

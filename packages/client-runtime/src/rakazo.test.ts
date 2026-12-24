@@ -18,6 +18,7 @@ import {
   watchProject,
   withdrawTask,
   workspaceBots,
+  workspaceSignals,
   type BrokenComputers,
   type PlanApproval,
   type RakazoState,
@@ -25,6 +26,8 @@ import {
 } from "./rakazo.ts";
 import { chatItems, formValues, joinChat, withOlderPage } from "./rakazoChat.ts";
 import { askModel, nextTurnShown } from "./rakazoModels.ts";
+
+const announcement = ["capabilities", "deploymentModel", "preferences"].map((type) => ({ type }));
 
 /** What a task detail carries besides the row, for a task nothing is blocking. */
 const detailFields = {
@@ -316,13 +319,22 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
       case "/rpc/models/credentials":
         return Response.json({ json: [] });
       case "/rpc/notifications/subscribe":
-        return new Promise((_, reject) => {
-          request.signal.addEventListener("abort", () => reject(request.signal.reason));
-        });
+        return new Response(
+          new ReadableStream({
+            start(stream) {
+              for (const json of announcement)
+                stream.enqueue(
+                  new TextEncoder().encode(`event: message\ndata: ${JSON.stringify({ json })}\n\n`),
+                );
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        );
       default:
         throw new Error("Unexpected read " + path);
     }
   });
+  const signals = workspaceSignals();
   async function watch(selection: { spaceId?: string }) {
     const ready = Promise.withResolvers<Extract<RakazoState, { kind: "ready" }>>();
     const published: RakazoState[] = [];
@@ -335,6 +347,7 @@ it("acts in one workspace per watch, from the first read to the stream, and swit
       () => {},
       () => {},
       () => {},
+      signals,
     );
     return { stop, published, data: (await ready.promise).data };
   }
@@ -407,6 +420,7 @@ it("names the bots of each broken computer, keeps the last known answer when a r
   const signalled = Promise.withResolvers<void>();
   const last = Promise.withResolvers<void>();
   async function* signals() {
+    yield* announcement;
     await first.promise;
     statuses.chief = async () => {
       rereading.resolve();
@@ -438,6 +452,7 @@ it("names the bots of each broken computer, keeps the last known answer when a r
       if (shown.length === 1) first.resolve();
       if (shown.length === 3) last.resolve();
     },
+    workspaceSignals(),
   );
   await last.promise;
   await letQueuedChecksStart();
@@ -1277,6 +1292,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
   expect(earlier).toMatchObject({ project: { name: "App" }, evidence: { kind: "empty" } });
   project.name = "Renamed";
   async function* signals() {
+    yield* announcement;
     yield { type: "projects" };
     signalled.resolve();
     await settled.promise;
@@ -1305,6 +1321,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
       moved.resolve();
     },
     () => {},
+    workspaceSignals(),
   );
   await reread.promise;
   expect(shown).toEqual({

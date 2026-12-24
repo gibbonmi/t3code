@@ -640,8 +640,6 @@ export type RakazoSelection = {
 export type ReadRequest = {
   selection: RakazoSelection;
   skipTask?: boolean;
-  /** Whether what the last watch read is still on screen. */
-  stillShown?: boolean;
 };
 
 // Projects is an optional lab. A viewer can still have access to the bot roster.
@@ -1365,10 +1363,18 @@ export async function readAccount(client: Router, signal: AbortSignal) {
 }
 
 export type RakazoState =
-  | { kind: "loading" | "offline" | "dropped" }
+  | { kind: "loading" | "offline" | "dropped" | "silent" }
   /** Rakazo also refuses a session that is still valid, such as one in a paused workspace. */
   | { kind: "denied"; sessionEnded: boolean }
   | { kind: "ready"; data: ProjectRead };
+
+export function outdateNewTaskModels(shown: RakazoState): RakazoState {
+  if (shown.kind !== "ready") return shown;
+  return {
+    kind: "ready",
+    data: { ...shown.data, newTaskModelsOutdated: shown.data.reportsModels },
+  };
+}
 
 export function withdrawTask(shown: RakazoState, taskId: string): RakazoState {
   if (shown.kind !== "ready" || shown.data.task?.id !== taskId) return shown;
@@ -1414,6 +1420,189 @@ function sameBotModels(before: ProjectList["bots"], now: ProjectList["bots"]) {
   return models(before) === models(now);
 }
 
+function coalescedReads(
+  read: () => Promise<void>,
+  signal: AbortSignal,
+  fail: (error: unknown) => void | Promise<void>,
+  startAfter = Promise.resolve(),
+) {
+  let newest = startAfter;
+  let waiting = false;
+  let reading = false;
+  return {
+    newest: () => newest,
+    isWaiting: () => waiting,
+    isReading: () => reading,
+    request() {
+      if (!waiting) {
+        waiting = true;
+        newest = newest
+          .then(async () => {
+            waiting = false;
+            if (signal.aborted) return;
+            reading = true;
+            await read();
+            reading = false;
+          })
+          .catch(fail);
+      }
+      return newest;
+    },
+  };
+}
+
+// Rakazo sends a frame at least every 20 seconds, so a longer silence can be a dead connection.
+const STREAM_SILENCE_MS = 30_000;
+// When Rakazo can't follow its own changes, it stays quiet for 30 seconds before it ends the stream.
+const ANNOUNCEMENT_TIMEOUT_MS = 1_000;
+// Signals of a kind Rakazo can't follow are lost until then. A stream that lives longer has a kind
+// this Rakazo never sends.
+const FAILED_KIND_MS = 35_000;
+
+function wallClock() {
+  // oxlint-disable-next-line effecttsgo/global-date -- plain promises, and a monotonic clock can stop while the computer sleeps
+  return Date.now();
+}
+
+type Watcher = {
+  streamOpened: () => void;
+  signalled: (type: string) => void;
+  capabilitiesChanged: () => void;
+  failed: (error: unknown) => void;
+};
+
+function openSignals(client: Router, spaceId: string, silent: () => void) {
+  const closed = new AbortController();
+  const { signal } = closed;
+  const known = capabilitiesReadBy(client);
+  const unannounced = new Set(CAPABILITY_SIGNALS);
+  const announced = Promise.withResolvers<void>();
+  AbortSignal.timeout(ANNOUNCEMENT_TIMEOUT_MS).addEventListener("abort", () => announced.resolve());
+  let watcher: Watcher | null = null;
+  let streamIsOpen = false;
+  let listed: ProjectList | null = null;
+  let heardAt = 0;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  function heard() {
+    heardAt = wallClock();
+    clearTimeout(deadline);
+    // oxlint-disable-next-line effecttsgo/global-timers -- this reader is plain promises, without an Effect runtime
+    deadline = setTimeout(replace, STREAM_SILENCE_MS);
+  }
+  const isSilent = () => wallClock() - heardAt >= STREAM_SILENCE_MS;
+  function replace() {
+    if (signal.aborted) return;
+    close();
+    silent();
+  }
+  function markOutdated() {
+    const last = known.get(spaceId);
+    if (last) last.outdated = true;
+  }
+  function close() {
+    if (signal.aborted) return;
+    markOutdated();
+    clearTimeout(deadline);
+    closed.abort();
+  }
+  function fail(error: unknown) {
+    if (signal.aborted) return;
+    close();
+    watcher?.failed(error);
+  }
+  const capabilities = coalescedReads(
+    async () => {
+      const last = known.get(spaceId);
+      const read = await readCapabilities(client, spaceId, signal);
+      if (signal.aborted) return;
+      known.set(spaceId, { read, outdated: capabilities.isWaiting() || unannounced.size > 0 });
+      if (last && (last.outdated || JSON.stringify(last.read) !== JSON.stringify(read)))
+        watcher?.capabilitiesChanged();
+    },
+    signal,
+    fail,
+    announced.promise,
+  );
+  function outdateCapabilities() {
+    markOutdated();
+    return capabilities.request();
+  }
+  async function follow() {
+    const stream = await client.notifications.subscribe(undefined, {
+      signal,
+      context: { spaceId },
+    });
+    if (signal.aborted) return;
+    streamIsOpen = true;
+    const openedAt = wallClock();
+    watcher?.streamOpened();
+    for await (const { type } of stream) {
+      if (signal.aborted) return;
+      heard();
+      const neverSent = unannounced.size > 0 && heardAt - openedAt >= FAILED_KIND_MS;
+      if (neverSent) unannounced.clear();
+      if (neverSent || CAPABILITY_SIGNALS.has(type)) void outdateCapabilities();
+      unannounced.delete(type);
+      if (!unannounced.size) announced.resolve();
+      watcher?.signalled(type);
+    }
+    fail(null);
+  }
+  heard();
+  void follow().catch(fail);
+  return {
+    close,
+    replaceIfSilent() {
+      const silentNow = isSilent();
+      if (silentNow) replace();
+      return silentNow;
+    },
+    outdateCapabilities,
+    stillCovers: (nextClient: Router, nextSpaceId: string) =>
+      !signal.aborted &&
+      client === nextClient &&
+      spaceId === nextSpaceId &&
+      listed !== null &&
+      !isSilent(),
+    knownCapabilities: () =>
+      (known.has(spaceId) ? Promise.resolve() : capabilities.newest()).then(
+        () => known.get(spaceId) ?? null,
+      ),
+    listed: () => listed,
+    setListed(list: ProjectList) {
+      listed = list;
+    },
+    attach(next: Watcher) {
+      watcher = next;
+      if (streamIsOpen) next.streamOpened();
+      if (!capabilities.isReading()) void capabilities.request();
+    },
+  };
+}
+
+/**
+ * The signals a page keeps from one watch to the next. Rakazo opens every stream by saying that
+ * anything may have changed, so a new stream for each selection would outdate all the page knows.
+ */
+export function workspaceSignals() {
+  let open: ReturnType<typeof openSignals> | null = null;
+  let silent = () => {};
+  return {
+    whenSilent(next: () => void) {
+      silent = next;
+    },
+    follow(client: Router, spaceId: string) {
+      if (!open?.stillCovers(client, spaceId)) {
+        open?.close();
+        open = openSignals(client, spaceId, () => silent());
+      }
+      return open;
+    },
+    close: () => open?.close(),
+    replaceIfSilent: () => open?.replaceIfSilent() ?? false,
+  };
+}
+
 /**
  * Follows a project. `enter` settles whose it is before anything is read, and again when Rakazo
  * refuses a read, since another account may have signed in. It returns null to give up this watch.
@@ -1424,12 +1613,19 @@ export function watchProject(
   withdraw: (taskId: string) => void,
   showProject: (list: ProjectList) => void,
   showBroken: (broken: BrokenComputers) => void,
+  signals: ReturnType<typeof workspaceSignals>,
 ) {
   const stopped = new AbortController();
   const failed = new AbortController();
   const signal = AbortSignal.any([stopped.signal, failed.signal]);
+  signals.whenSilent(() => {
+    if (signal.aborted) return;
+    failed.abort();
+    publish({ kind: "silent" });
+  });
   function end(error: unknown) {
     if (stopped.signal.aborted) return;
+    signals.close();
     const sessionEnded = error instanceof ORPCError && error.status === 401;
     if (error instanceof TaskDropped) publish({ kind: "dropped" });
     else if (accessDenied(error)) publish({ kind: "denied", sessionEnded });
@@ -1438,6 +1634,7 @@ export function watchProject(
   async function fail(error: unknown) {
     if (signal.aborted) return;
     failed.abort();
+    signals.close();
     if (!accessDenied(error)) return end(error);
     try {
       if (await enter(stopped.signal)) end(error);
@@ -1445,73 +1642,39 @@ export function watchProject(
       end(enterError);
     }
   }
-  function coalescedReads(read: () => Promise<void>) {
-    let newest = Promise.resolve();
-    let waiting = false;
-    return {
-      newest: () => newest,
-      isWaiting: () => waiting,
-      request() {
-        if (!waiting) {
-          waiting = true;
-          newest = newest
-            .then(() => {
-              waiting = false;
-              return signal.aborted ? undefined : read();
-            })
-            .catch(fail);
-        }
-        return newest;
-      },
-    };
-  }
   // Settle the workspace before any other call, so every read and the stream act in the same one.
-  async function start({
-    client,
-    selection: chosen,
-    skipTask,
-    stillShown,
-  }: { client: Router } & ReadRequest) {
+  async function start({ client, selection: chosen, skipTask }: { client: Router } & ReadRequest) {
     const spaceId =
       chosen.spaceId ??
       decodeNavigation(await client.spaces.list(undefined, { signal, context: { spaceId: null } }))
         .current.id;
     let selection = { ...chosen, spaceId };
-    const known = capabilitiesReadBy(client);
+    if (signal.aborted) return;
+    const space = signals.follow(client, spaceId);
     // Model connections change in Rakazo's settings; focus and reconnect read them again.
     const connections = readModelConnections(client, spaceId, signal);
-    let listed: ProjectList | null = null;
     const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
     let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
-    const lists = coalescedReads(refreshList);
+    const lists = coalescedReads(refreshList, signal, fail);
     const refresh = () => void lists.request();
-    const capabilities = coalescedReads(async () => {
-      const last = known.get(spaceId);
-      const read = await readCapabilities(client, spaceId, signal);
-      known.set(spaceId, { read, outdated: capabilities.isWaiting() });
-      if (last && (last.outdated || JSON.stringify(last.read) !== JSON.stringify(read))) refresh();
-    });
-    function outdateCapabilities() {
-      const last = known.get(spaceId);
-      if (last) last.outdated = true;
-      return capabilities.request();
-    }
-    const computerChecks = coalescedReads(async () => {
-      await lists.newest();
-      if (signal.aborted) return;
-      const computers = await readBrokenComputers(
-        client,
-        spaceId,
-        listed?.bots ?? [],
-        lastRead,
-        signal,
-      );
-      if (!signal.aborted) showBroken({ spaceId, computers });
-    });
+    const computerChecks = coalescedReads(
+      async () => {
+        await lists.newest();
+        if (signal.aborted) return;
+        const computers = await readBrokenComputers(
+          client,
+          spaceId,
+          space.listed()?.bots ?? [],
+          lastRead,
+          signal,
+        );
+        if (!signal.aborted) showBroken({ spaceId, computers });
+      },
+      signal,
+      fail,
+    );
     async function refreshList() {
-      const listing = (known.has(spaceId) ? Promise.resolve() : capabilities.newest()).then(
-        () => known.get(spaceId) ?? null,
-      );
+      const listing = space.knownCapabilities();
       const read = await readList(
         client,
         selection,
@@ -1522,12 +1685,13 @@ export function watchProject(
       const newTaskModelsOutdated = read.reportsModels && (await listing)?.outdated === true;
       if (signal.aborted) return;
       const list = { ...read, newTaskModelsOutdated };
+      const listed = space.listed();
       const projectsTurnedOn = listed?.projectAccessDenied && !list.projectAccessDenied;
       const reportOutdated =
         projectsTurnedOn || (listed !== null && !sameBotModels(listed.bots, list.bots));
-      listed = list;
+      space.setListed(list);
       if (reportOutdated) {
-        await outdateCapabilities();
+        await space.outdateCapabilities();
         refresh();
         return;
       }
@@ -1565,29 +1729,25 @@ export function watchProject(
         if (!current.aborted) void fail(error);
       }
     }
-    async function follow() {
-      const stream = await client.notifications.subscribe(undefined, {
-        signal,
-        context: { spaceId },
-      });
-      if (signal.aborted) return;
+    space.attach({
       // Cover writes between the initial read and establishing the subscription.
-      refresh();
-      void computerChecks.request();
-      for await (const frame of stream) {
-        if (signal.aborted) return;
-        const changesCapabilities = CAPABILITY_SIGNALS.has(frame.type);
-        if (changesCapabilities) void outdateCapabilities();
-        if (changesCapabilities || ["projects", "runs", "roster"].includes(frame.type)) refresh();
-        if (frame.type === "computerUpdates" || frame.type === "runs" || frame.type === "roster")
-          void computerChecks.request();
-      }
-      void fail(null);
-    }
-    void follow().catch(fail);
-    void (stillShown ? capabilities.request() : outdateCapabilities());
+      streamOpened() {
+        refresh();
+        void computerChecks.request();
+      },
+      signalled(type) {
+        if (CAPABILITY_SIGNALS.has(type) || ["projects", "runs", "roster"].includes(type))
+          refresh();
+        if (["computerUpdates", "runs", "roster"].includes(type)) void computerChecks.request();
+      },
+      capabilitiesChanged: refresh,
+      failed: (error) => void fail(error),
+    });
     refresh();
   }
-  void enter(stopped.signal).then((entered) => entered && start(entered).catch(fail), end);
+  void enter(stopped.signal).then((entered) => {
+    if (entered) return start(entered).catch(fail);
+    if (!stopped.signal.aborted) signals.close();
+  }, end);
   return () => stopped.abort();
 }
