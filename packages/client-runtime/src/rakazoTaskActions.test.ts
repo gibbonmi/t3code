@@ -1,7 +1,13 @@
 import { expect, it } from "vite-plus/test";
 import type { Detail, PlanApproval } from "./rakazo.ts";
-import type { TaskRun } from "./rakazoChat.ts";
-import { planStanding, stillOffered, taskActions, withdrawal } from "./rakazoTaskActions.ts";
+import { goAhead, hasGoAhead, type TaskChat, type TaskRun } from "./rakazoChat.ts";
+import {
+  planStanding,
+  startingStatuses,
+  stillOffered,
+  taskActions,
+  withdrawal,
+} from "./rakazoTaskActions.ts";
 
 const candidate = {
   id: "change",
@@ -26,6 +32,7 @@ const grant = (operation: string) => ({
   workspaceGeneration: 3,
   operation,
   status: "granted",
+  grantedAt: "2026-01-01T00:00:00Z",
 });
 const task: Detail = {
   id: "task",
@@ -94,7 +101,13 @@ it("offers an approval until it lands, and calls a plan approved only while Raka
   };
   const beside = { ...goesAhead, besideQuestion: true };
   const regranted = { ...goesAhead, continueNonce: "continue:approve:v4:g3:write:1" };
-  const read = { approval: null as PlanApproval | null, planApproved: false, runIsOpen: false };
+  const read = {
+    approval: null as PlanApproval | null,
+    planApproved: false,
+    runIsOpen: false,
+    goAheadSent: false,
+    questionsAnswered: false,
+  };
   const cases: Array<[string, string, Partial<typeof read>, PlanApproval | null, string | null]> = [
     ["a draft", "plan_ready", { approval: goesAhead }, null, "offered"],
     [
@@ -117,13 +130,34 @@ it("offers an approval until it lands, and calls a plan approved only while Raka
     ["a grant withdrawn since", "plan_ready", { approval: regranted }, goesAhead, "offered"],
     ["a grant withdrawn while asking", "asking", {}, goesAhead, null],
     ["an approved plan beside a question", "asking", { planApproved: true }, null, "needs_answer"],
-    ["an approved plan at work", "working", { planApproved: true }, goesAhead, null],
+    [
+      "an approved plan at work",
+      "working",
+      { planApproved: true, goAheadSent: true },
+      goesAhead,
+      null,
+    ],
+    [
+      "a grant without its run yet",
+      "stopped",
+      { planApproved: true, goAheadSent: true },
+      null,
+      "starting",
+    ],
+    ["a task that stopped since", "stopped", { planApproved: true }, goesAhead, null],
+    [
+      "an approved plan whose question is answered",
+      "asking",
+      { planApproved: true, questionsAnswered: true },
+      beside,
+      "starting",
+    ],
   ];
-  for (const [name, phase, changes, landed, standing] of cases)
-    expect([
-      name,
-      planStanding({ ...read, ...changes, detail: { ...task, phase } }, landed)?.kind ?? null,
-    ]).toEqual([name, standing]);
+  for (const [name, phase, changes, landed, standing] of cases) {
+    const now = { ...read, ...changes, detail: { ...task, phase } };
+    const starting = startingStatuses(now.approval, landed, now);
+    expect([name, planStanding(now, landed, starting)?.kind ?? null]).toEqual([name, standing]);
+  }
 });
 
 it("offers each task action only where Rakazo does, and only for the state it was offered on", () => {
@@ -261,4 +295,14 @@ it("offers each task action only where Rakazo does, and only for the state it wa
   expect(undoneFrom({ acceptedAt: "2026-12-21T00:00:00Z" })).toBe(false);
   expect(undoneFrom({ acceptedCommit: "def5678" })).toBe(false);
   expect(undoneFrom({ acceptedAt: null })).toBe(false);
+});
+
+it("takes a go-ahead as this approval's only when it follows the prompt the approval was made on", () => {
+  const chat = {
+    messages: [{ role: "user", seq: 7, blocks: [{ kind: "text", text: goAhead(4) }] }],
+  } as unknown as TaskChat;
+
+  expect(hasGoAhead(chat, { planVersion: 4, promptSeq: 6 })).toBe(true);
+  expect(hasGoAhead(chat, { planVersion: 4, promptSeq: 7 })).toBe(false);
+  expect(hasGoAhead(chat, { planVersion: 4, promptSeq: null })).toBe(false);
 });

@@ -114,6 +114,7 @@ const Detail = Schema.Struct({
       workspaceGeneration: Schema.Number,
       operation: Schema.String,
       status: Schema.String,
+      grantedAt: Schema.String,
     }),
   ),
   plans: Schema.Array(
@@ -390,6 +391,7 @@ export function taskGroup(status: string) {
     case "working":
     case "planning":
     case "checking":
+    case "starting":
       return "active";
     case "accepted":
     case "branch_removed":
@@ -845,7 +847,7 @@ async function readTask(
       ? taskChat(
           { spaceId, threadId: opened.threadId, botId: row.bot.id },
           thread,
-          opened.detail.grants.map(({ planVersion }) => planVersion),
+          opened.detail.grants.filter(({ operation }) => operation === "workspace.write"),
         )
       : null;
   return { evidence: opened && withChat(opened, chat), chat, requestedId: row.id };
@@ -1402,9 +1404,9 @@ function accessDenied(error: unknown) {
   return error instanceof ORPCError && [401, 403].includes(error.status);
 }
 
-// Rakazo sends the last three when a main model, a deployment's default or a workspace's fixed model
-// changes, each of which can change what a new task runs on.
-const CAPABILITY_SIGNALS = new Set(["projects", "preferences", "deploymentModel", "capabilities"]);
+// Rakazo sends these when a main model, a deployment's default or a workspace's fixed model changes,
+// each of which can change what a new task runs on. "projects" can only when it turns Projects on.
+const CAPABILITY_SIGNALS = new Set(["preferences", "deploymentModel", "capabilities"]);
 
 function sameBotModels(before: ProjectList["bots"], now: ProjectList["bots"]) {
   const models = (bots: ProjectList["bots"]) =>
@@ -1478,7 +1480,7 @@ export function watchProject(
     const known = capabilitiesReadBy(client);
     // Model connections change in Rakazo's settings; focus and reconnect read them again.
     const connections = readModelConnections(client, spaceId, signal);
-    let bots: ProjectList["bots"] | null = null;
+    let listed: ProjectList | null = null;
     const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
     let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
     const lists = coalescedReads(refreshList);
@@ -1497,7 +1499,13 @@ export function watchProject(
     const computerChecks = coalescedReads(async () => {
       await lists.newest();
       if (signal.aborted) return;
-      const computers = await readBrokenComputers(client, spaceId, bots ?? [], lastRead, signal);
+      const computers = await readBrokenComputers(
+        client,
+        spaceId,
+        listed?.bots ?? [],
+        lastRead,
+        signal,
+      );
       if (!signal.aborted) showBroken({ spaceId, computers });
     });
     async function refreshList() {
@@ -1514,8 +1522,10 @@ export function watchProject(
       const newTaskModelsOutdated = read.reportsModels && (await listing)?.outdated === true;
       if (signal.aborted) return;
       const list = { ...read, newTaskModelsOutdated };
-      const reportOutdated = bots !== null && !sameBotModels(bots, list.bots);
-      bots = list.bots;
+      const projectsTurnedOn = listed?.projectAccessDenied && !list.projectAccessDenied;
+      const reportOutdated =
+        projectsTurnedOn || (listed !== null && !sameBotModels(listed.bots, list.bots));
+      listed = list;
       if (reportOutdated) {
         await outdateCapabilities();
         refresh();
@@ -1568,7 +1578,7 @@ export function watchProject(
         if (signal.aborted) return;
         const changesCapabilities = CAPABILITY_SIGNALS.has(frame.type);
         if (changesCapabilities) void outdateCapabilities();
-        if (changesCapabilities || frame.type === "runs" || frame.type === "roster") refresh();
+        if (changesCapabilities || ["projects", "runs", "roster"].includes(frame.type)) refresh();
         if (frame.type === "computerUpdates" || frame.type === "runs" || frame.type === "roster")
           void computerChecks.request();
       }

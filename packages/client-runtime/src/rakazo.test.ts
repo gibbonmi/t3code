@@ -23,7 +23,7 @@ import {
   type RakazoState,
   type WorkspaceBot,
 } from "./rakazo.ts";
-import { formValues, joinChat, withOlderPage } from "./rakazoChat.ts";
+import { chatItems, formValues, joinChat, withOlderPage } from "./rakazoChat.ts";
 import { askModel, nextTurnShown } from "./rakazoModels.ts";
 
 /** What a task detail carries besides the row, for a task nothing is blocking. */
@@ -691,6 +691,7 @@ it("approves exactly the reviewed plan under Rakazo's keys and offers nothing on
     workspaceGeneration: 2,
     operation,
     status,
+    grantedAt: "2026-01-01T00:00:00Z",
   });
   expect(approvalOf({})).toEqual({
     taskId: "task",
@@ -1128,7 +1129,13 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     threadId: "thread",
     botId: "chief",
     messages: [
-      { id: "reply", seq: 0, role: "bot", blocks: [{ kind: "text", text: "It drifts." }] },
+      {
+        id: "reply",
+        seq: 0,
+        role: "bot",
+        createdAt: "2026-01-01T00:00:00Z",
+        blocks: [{ kind: "text", text: "It drifts." }],
+      },
     ],
     olderCursor: null,
     run: null,
@@ -1216,6 +1223,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     id: "later",
     seq: 1,
     role: "user",
+    createdAt: "2026-01-01T00:01:00Z",
     blocks: [{ kind: "text", text: "And the fix?" }],
   };
   const unanswered = { ...chat, messages: [...chat.messages, later] };
@@ -1626,19 +1634,52 @@ it("sends a time it can't read as typed, so Rakazo names the field it refuses", 
   expect(formValues(fields, { at: "2026-13-01T09:30" })).toEqual({ at: "2026-13-01T09:30" });
 });
 
+it("shows one line for each approval that stands, wherever Rakazo's times put its go-ahead", () => {
+  const at = (second: number) => `2026-01-01T00:00:0${second}Z`;
+  const message = (seq: number, text: string, second: number) => ({
+    id: `message-${seq}`,
+    seq,
+    role: "user",
+    createdAt: at(second),
+    blocks: [{ kind: "text", text }],
+  });
+  const goAhead = message(2, "Plan v1 is approved. Continue implementing the approved plan.", 2);
+  const grant = (status: string, second: number) => ({
+    planVersion: 1,
+    status,
+    grantedAt: at(second),
+  });
+  const linesOf = (messages: ReturnType<typeof message>[], approvals: ReturnType<typeof grant>[]) =>
+    chatItems({
+      threadId: "thread",
+      messages: [message(1, "Fix it.", 1), ...messages, message(3, "Thanks.", 4)],
+      olderCursor: null,
+      run: null,
+      approvals,
+    }).map((item) => (item.kind === "said" ? item.text : item.kind));
+  const oneLine = ["Fix it.", "approval", "Thanks."];
+  expect(linesOf([goAhead], [grant("granted", 1)])).toEqual(oneLine);
+  expect(linesOf([goAhead], [grant("granted", 2)])).toEqual(oneLine);
+  expect(linesOf([goAhead], [grant("consumed", 3)])).toEqual(oneLine);
+  expect(linesOf([goAhead], [grant("invalidated", 2)])).toEqual(oneLine);
+  expect(linesOf([], [grant("invalidated", 2)])).toEqual(["Fix it.", "Thanks."]);
+  expect(linesOf([], [grant("consumed", 3), grant("invalidated", 2)])).toEqual(oneLine);
+});
+
 it("keeps a page of messages for the newest read and each older page asked for, and loses none", () => {
   const messages = (from: number, to: number) =>
     Array.from({ length: to - from + 1 }, (_, index) => ({
       id: `message-${from + index}`,
       seq: from + index,
       role: "bot",
+      createdAt: "2026-01-01T00:00:00Z",
       blocks: [],
     }));
   const latest = (to: number) => ({
     threadId: "thread",
     messages: messages(to - 99, to),
     olderCursor: to - 99,
-    approvedPlanVersions: [],
+    approvals: [],
     run: null,
   });
   const span = (chat: { messages: ReadonlyArray<{ seq: number }>; olderCursor: number | null }) => [

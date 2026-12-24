@@ -243,6 +243,7 @@ export function RakazoTaskActions({
   botName,
   detail,
   run,
+  starting,
   writing,
   outdated,
 }: {
@@ -253,6 +254,7 @@ export function RakazoTaskActions({
   botName: string;
   detail: Detail;
   run: TaskRun | null;
+  starting: boolean;
   writing: boolean;
   outdated: boolean;
 }) {
@@ -361,7 +363,7 @@ export function RakazoTaskActions({
           {gt`The branch ${{ branch: undo.branch }} moved since you accepted.`}
         </Notice>
       )}
-      {detail.phase === "stopped" && (
+      {detail.phase === "stopped" && !starting && (
         <p className="wrap-anywhere text-muted-foreground text-sm">
           {gt`${{ bot: botName }} has stopped. Its work so far is kept. Send it a message to go on.`}
         </p>

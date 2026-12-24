@@ -1,6 +1,11 @@
 import type { AskRequest, rakazoClient, TaskModelPick } from "@t3tools/client-runtime/rakazo";
 import type { TaskChat } from "@t3tools/client-runtime/rakazo-chat";
-import { mustWaitFor, noReply, type Reply } from "@t3tools/client-runtime/rakazo-reply";
+import {
+  everyOpenQuestionAnswered,
+  mustWaitFor,
+  noReply,
+  type Reply,
+} from "@t3tools/client-runtime/rakazo-reply";
 import { createStore, type StoreApi, useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
@@ -60,6 +65,16 @@ export function changeReply(
   return { before, after };
 }
 
+/** Kept with the visit, since a person can leave the page and come back to answer meanwhile. */
+export function setApprovalInFlight(
+  visit: RakazoVisit,
+  spaceId: string,
+  taskId: string,
+  inFlight: boolean,
+) {
+  changeReply(visit, replyKeyOf(spaceId, taskId), (reply) => ({ ...reply, approving: inFlight }));
+}
+
 export function useMustWait(
   act: Parameters<typeof mustWaitFor>[0],
   visit: RakazoVisit,
@@ -75,6 +90,20 @@ export function useMustWait(
     }),
   );
   return mustWaitFor(act, { asking: phase === "asking", chat }, acts);
+}
+
+const noReplies: RakazoVisit["replies"] = createStore(() => ({}));
+
+export function useEveryOpenQuestionAnswered(
+  visit: RakazoVisit | null,
+  replyKey: string,
+  chat: TaskChat | null,
+) {
+  const answers = useStore(
+    visit?.replies ?? noReplies,
+    (replies) => (replies[replyKey] ?? noReply).answers,
+  );
+  return everyOpenQuestionAnswered(chat, answers);
 }
 
 export function forgetVisit() {

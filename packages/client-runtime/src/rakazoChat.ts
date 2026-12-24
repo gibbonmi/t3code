@@ -15,6 +15,7 @@ const pageFields = {
       seq: Schema.Number,
       role: Schema.String,
       runId: Schema.optional(Schema.String),
+      createdAt: Schema.String,
       blocks: Schema.Array(Schema.Unknown),
     }),
   ),
@@ -99,8 +100,9 @@ const isToolQuestionBlock = Schema.is(
 );
 
 export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId"> & {
-  approvedPlanVersions: ReadonlyArray<number>;
+  approvals: ReadonlyArray<PlanApproved>;
 };
+type PlanApproved = { planVersion: number; status: string; grantedAt: string };
 export type TaskRun = typeof Run.Type;
 export type ChatOwner = { spaceId: string; threadId: string; botId: string };
 
@@ -111,7 +113,7 @@ function bySeq<Message extends { seq: number }>(messages: ReadonlyArray<Message>
 export function taskChat(
   expected: ChatOwner,
   read: unknown,
-  approvedPlanVersions: ReadonlyArray<number>,
+  approvals: ReadonlyArray<PlanApproved>,
 ): TaskChat | null {
   if (
     !isThread(read) ||
@@ -120,7 +122,7 @@ export function taskChat(
     read.botId !== expected.botId
   )
     return null;
-  return { ...read, messages: bySeq(read.messages), approvedPlanVersions };
+  return { ...read, messages: bySeq(read.messages), approvals };
 }
 
 /** The most messages Rakazo sends in one read of a chat. */
@@ -214,6 +216,23 @@ export function goAhead(planVersion: number) {
   return `Plan v${planVersion} is approved. Continue implementing the approved plan.`;
 }
 
+/**
+ * Whether a chat holds the go-ahead of an approval made when `promptSeq` was its newest prompt.
+ * With no prompt known, an older go-ahead for the same version can't be told from this one.
+ */
+export function hasGoAhead(
+  chat: TaskChat,
+  { planVersion, promptSeq }: { planVersion: number; promptSeq: number | null },
+) {
+  return chat.messages.some(
+    ({ role, seq, blocks }) =>
+      role === "user" &&
+      promptSeq !== null &&
+      seq > promptSeq &&
+      blocks.some((block) => isTextBlock(block) && block.text.trim() === goAhead(planVersion)),
+  );
+}
+
 function speaker(role: string) {
   if (role === "user") return "you";
   return role === "bot" ? "bot" : "system";
@@ -274,28 +293,41 @@ function questionIn(
   };
 }
 
+function itemsIn(message: TaskChat["messages"][number], chat: TaskChat): ChatItem[] {
+  return message.blocks.flatMap((block, index): ChatItem[] => {
+    const key = `${message.id}:${index}`;
+    if (isTextBlock(block)) {
+      const text = block.text.trim();
+      if (!text) return [];
+      const by = speaker(message.role);
+      // Rakazo returns no nonce with a message, so match its exact words to a recorded approval.
+      const approval =
+        by === "you"
+          ? chat.approvals.find(({ planVersion }) => text === goAhead(planVersion))
+          : undefined;
+      return approval
+        ? [{ key, kind: "approval", planVersion: approval.planVersion }]
+        : [{ key, kind: "said", by, text }];
+    }
+    const question = questionIn(block, message, openRuns(chat));
+    return question ? [{ key, kind: "question", question }] : [];
+  });
+}
+
 export function chatItems(chat: TaskChat): ChatItem[] {
-  const runs = openRuns(chat);
-  return chat.messages.flatMap((message) =>
-    message.blocks.flatMap((block, index): ChatItem[] => {
-      const key = `${message.id}:${index}`;
-      if (isTextBlock(block)) {
-        const text = block.text.trim();
-        if (!text) return [];
-        const by = speaker(message.role);
-        // Rakazo returns no nonce with a message, so match its exact words to a recorded approval.
-        const planVersion =
-          by === "you"
-            ? chat.approvedPlanVersions.find((version) => text === goAhead(version))
-            : undefined;
-        return planVersion === undefined
-          ? [{ key, kind: "said", by, text }]
-          : [{ key, kind: "approval", planVersion }];
-      }
-      const question = questionIn(block, message, runs);
-      return question ? [{ key, kind: "question", question }] : [];
-    }),
+  const byMessage = chat.messages.map((message) => itemsIn(message, chat));
+  const wentAhead = new Set(
+    byMessage.flat().flatMap((item) => (item.kind === "approval" ? [item.planVersion] : [])),
   );
+  // An approval beside a question sends no go-ahead, so only its grant says when it was made.
+  for (const { planVersion, status, grantedAt } of chat.approvals) {
+    if (status === "invalidated" || wentAhead.has(planVersion)) continue;
+    const before = chat.messages.findLastIndex(
+      ({ createdAt }) => Date.parse(createdAt) <= Date.parse(grantedAt),
+    );
+    byMessage[before]?.push({ key: `approval:${grantedAt}`, kind: "approval", planVersion });
+  }
+  return byMessage.flat();
 }
 
 const MESSAGE_LIMIT = 100_000;

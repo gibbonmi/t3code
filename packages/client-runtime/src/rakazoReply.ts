@@ -97,17 +97,26 @@ export function dropAnswer(reply: Reply, messageId: string): Reply {
 
 type Acts = Pick<Reply, "send" | "delivered" | "approving" | "answers">;
 
-function isAnswering(chat: TaskChat | null, answers: Reply["answers"]) {
-  const isSome = (kind: Attempt["kind"]) =>
-    Object.values(answers).some((answer) => answer.kind === kind);
-  if (isSome("sending")) return true;
-  if (!chat || !isSome("sent")) return false;
-  return chatItems(chat).some(
-    (item) =>
-      item.kind === "question" &&
-      item.question.state === "open" &&
-      answers[item.question.messageId]?.kind === "sent",
+function isSome(answers: Reply["answers"], kind: Attempt["kind"]) {
+  return Object.values(answers).some((answer) => answer.kind === kind);
+}
+
+function openQuestions(chat: TaskChat) {
+  return chatItems(chat).flatMap((item) =>
+    item.kind === "question" && item.question.state === "open" ? [item.question] : [],
   );
+}
+
+export function everyOpenQuestionAnswered(chat: TaskChat | null, answers: Reply["answers"]) {
+  if (!chat || !isSome(answers, "sent")) return false;
+  const open = openQuestions(chat);
+  return open.length > 0 && open.every(({ messageId }) => answers[messageId]?.kind === "sent");
+}
+
+function isAnswering(chat: TaskChat | null, answers: Reply["answers"]) {
+  if (isSome(answers, "sending")) return true;
+  if (!chat || !isSome(answers, "sent")) return false;
+  return openQuestions(chat).some(({ messageId }) => answers[messageId]?.kind === "sent");
 }
 
 function isMessaging(chat: TaskChat | null, { send, delivered }: Acts) {
