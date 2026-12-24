@@ -7,10 +7,10 @@ import {
   effortFor,
   EFFORTS,
   importRepository,
-  nextTurnShown,
   rakazoClient,
   readAccount,
   readProject as readRakazoProject,
+  reportShown,
   savesPick,
   setTaskModel,
   showList,
@@ -145,7 +145,7 @@ it("only shows the current plan on the same task and worktree before a patch exi
     interruptionReason: null,
     hasAnswer: false,
     threadId: "thread",
-    nextTurn: { version: 1, runs: null, own: null },
+    nextTurn: { version: 1, runs: { kind: "none" }, own: null },
     detail,
   });
   expect(currentEvidence(row, { ...detail, plans: [...stale, plan] })).toMatchObject({
@@ -898,20 +898,32 @@ it("names what a task's next turn runs on, from its own choice, its bot or a wor
   const opus = { provider: "openai-compatible", modelId: "claudeAgent/opus" };
 
   const follows = nextTurn({ effectiveModel: sonnet });
-  expect(nextTurnShown(follows, bot)).toEqual(bot);
+  expect(follows.runs).toEqual({ kind: "runs", model: sonnet });
+  expect(reportShown(follows.runs, bot)).toEqual(bot);
   expect(savesPick(follows.own, { ...bot, followBot: true })).toBe(true);
   expect(savesPick(follows.own, { ...bot, followBot: false })).toBe(false);
 
   const pinned = nextTurn({ ...own, effectiveModel: opus });
-  expect(nextTurnShown(pinned, bot)).toEqual({ ...opus, thinkingLevel: "max" });
+  expect(reportShown(pinned.runs, pinned.own)).toEqual({ ...opus, thinkingLevel: "max" });
   expect(savesPick(pinned.own, { ...opus, thinkingLevel: "max", followBot: false })).toBe(true);
   expect(savesPick(pinned.own, { ...opus, thinkingLevel: "high", followBot: false })).toBe(false);
 
   // The workspace's model runs, so neither saved effort is claimed for it.
   const fixed = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
-  expect(nextTurnShown(nextTurn({ ...own, effectiveModel: fixed }), bot)).toEqual({
-    ...fixed,
-    thinkingLevel: null,
+  const locked = nextTurn({ ...own, effectiveModel: fixed });
+  expect(reportShown(locked.runs, locked.own)).toEqual({ ...fixed, thinkingLevel: null });
+
+  // A null model with nothing beside it can't start. Unconfirmed, it is only the model that is due.
+  const unnamed = { provider: null, modelId: null };
+  const reported = (effectiveModel: object) => nextTurn({ ...own, effectiveModel }).runs;
+  expect(reported(unnamed)).toEqual({ kind: "none" });
+  expect(reported({ ...unnamed, unconfirmed: { ...sonnet, source: "member_default" } })).toEqual({
+    kind: "unconfirmed",
+    model: sonnet,
+  });
+  expect(reported({ ...unnamed, unconfirmed: unnamed })).toEqual({
+    kind: "unconfirmed",
+    model: null,
   });
 });
 
@@ -1397,6 +1409,17 @@ it("creates one task per request, approves and accepts in its workspace, and rep
   server.runs = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
   await expect(askBot(client, ask, "t3:second", live, signal)).resolves.toMatchObject({
     substitute: server.runs,
+  });
+  // Left to Rakazo, the ask names no model, so nothing Rakazo runs stands in for one.
+  await expect(
+    askBot(client, { ...ask, model: null }, "t3:default", live, signal),
+  ).resolves.toMatchObject({ kind: "created", substitute: null });
+  expect(sent.at(-1)?.input).toEqual({
+    projectId: "project",
+    botId: "chief",
+    title: "Fix the clock",
+    initialPrompt: "Fix the clock\n\nIt drifts by a minute.",
+    clientNonce: "t3:default",
   });
 
   // Rakazo turned a T3 model off since the page read its connection, so nothing is created.

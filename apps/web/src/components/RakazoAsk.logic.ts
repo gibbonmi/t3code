@@ -6,10 +6,14 @@ import {
   EFFORTS,
   type LiveT3,
   type ModelChoice,
+  type ReportedModel,
+  reportShown,
   sameModel,
+  stoppedInT3,
   t3ModelId,
   type TaskModel,
   type TaskModelPick,
+  type WorkspaceBot,
 } from "@t3tools/client-runtime/rakazo";
 import {
   isReasoningSelect,
@@ -185,8 +189,50 @@ export function offeredModel(
   };
 }
 
+/** How a model reads: as what runs, as due but not known to start, or as unable to. */
+export type ShownModel = {
+  model: TaskModel | null;
+  state: "runs" | "unconfirmed" | "unavailable";
+};
+
+/** What Rakazo reports, except that a model this T3 serves and can't run now is unavailable. */
+export function shownReport(
+  live: LiveT3,
+  report: ReportedModel,
+  chosen: TaskModel | null,
+): ShownModel {
+  const model = reportShown(report, chosen);
+  const unavailable = report.kind === "none" || (model && stoppedInT3(live, model));
+  return { model, state: unavailable ? "unavailable" : report.kind };
+}
+
+/**
+ * What Rakazo runs a bot's tasks on when they name no model. Null for an older Rakazo, and where it
+ * is the bot's own model, which an ask names outright unless its words already went without one.
+ */
+export function rakazoDefault(
+  live: LiveT3,
+  bot: WorkspaceBot | undefined,
+  leftToRakazo = false,
+): ShownModel | null {
+  const report = bot?.newTaskModel;
+  if (!report) return null;
+  if (!leftToRakazo && report.kind === "runs" && sameModel(report.model, bot.model)) return null;
+  return shownReport(live, report, bot.model);
+}
+
+/** The offer with Rakazo's default in place of the bot's own model, so a pick can go back to it. */
+export function offerWithDefault<Offer extends { botDefault: TaskModel | null }>(
+  offer: Offer,
+  byDefault: ShownModel | null,
+): Offer {
+  if (!byDefault) return offer;
+  return { ...offer, botDefault: byDefault.state === "unavailable" ? null : byDefault.model };
+}
+
 /** The picker never shows or sets a bot default's effort, so that effort is no part of a pick. */
-function samePick(left: TaskModelPick, right: TaskModelPick) {
+function samePick(left: TaskModelPick | null, right: TaskModelPick | null) {
+  if (!left || !right) return left === right;
   return (
     sameModel(left, right) &&
     ((left.followBot && right.followBot) || left.thinkingLevel === right.thinkingLevel)
@@ -213,16 +259,23 @@ export function replayOf(unsettled: ReadonlyArray<UnsettledAsk>, request: AskReq
   );
   if (!repeated) return null;
   // `followBot` stays today's: once a model leaves T3's list, a stored pick of it can't be sent.
-  const { thinkingLevel } = repeated.request.model;
-  return { ...repeated, request: { ...request, model: { ...request.model, thinkingLevel } } };
+  const model = request.model &&
+    repeated.request.model && {
+      ...request.model,
+      thinkingLevel: repeated.request.model.thinkingLevel,
+    };
+  return { ...repeated, request: { ...request, model } };
 }
 
-/** The model these words last went to this bot on, which a new default must not replace. */
+/**
+ * The model these words last went to this bot on, which a new default must not replace. Null when
+ * they left it to Rakazo, undefined when they never went.
+ */
 export function sentModel(unsettled: ReadonlyArray<UnsettledAsk>, botId: string, prompt: string) {
   const sent = unsettled.findLast(
     ({ request }) => request.botId === botId && request.prompt === prompt,
   );
-  return sent?.request.model ?? null;
+  return sent?.request.model;
 }
 
 /** What stays unsettled after an ask. A refusal can follow a saved task, so it keeps the key. */

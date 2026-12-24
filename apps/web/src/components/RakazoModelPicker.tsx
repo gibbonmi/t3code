@@ -15,6 +15,7 @@ import {
   modelName,
   offeredCatalog,
   offeredModel,
+  type ShownModel,
   type T3Catalog,
 } from "./RakazoAsk.logic";
 import type { ComposerControlSize } from "./chat/ComposerControl";
@@ -32,7 +33,7 @@ export function useSubstituteWarning(t3Models: T3Catalog) {
   const gt = useGT();
   return (
     chosen: TaskModel,
-    runs: { provider: string | null; modelId: string | null } | null,
+    runs: { provider: string; modelId: string } | null,
     offer: BotOffer,
   ) => {
     if (!runs) return;
@@ -69,13 +70,29 @@ const rakazoEntries = deriveProviderInstanceEntries([
   },
 ]);
 
+/** Names a model for what is known of it, never as what runs unless that is known. */
+export function useShownModelName(t3Models: T3Catalog) {
+  const gt = useGT();
+  return ({ model, state }: ShownModel, botName: string) => {
+    if (!model)
+      return state === "unconfirmed"
+        ? gt`${{ bot: botName }} default (not confirmed)`
+        : gt`Choose model`;
+    const name = modelName(t3Models, model);
+    if (state === "runs") return name;
+    return state === "unconfirmed"
+      ? gt`${{ model: name }} (not confirmed)`
+      : gt`${{ model: name }} (Unavailable)`;
+  };
+}
+
 /** T3's own model and effort picker, listing only what Rakazo can run this bot on. */
 export function RakazoModelPicker({
   t3Models,
   offer,
   botName,
-  value,
-  current: settled,
+  value: shown,
+  current,
   disabled,
   size,
   popupAlign,
@@ -86,9 +103,9 @@ export function RakazoModelPicker({
   t3Models: T3Catalog;
   offer: BotOffer;
   botName: string;
-  value: TaskModel | null;
-  /** What `value` runs as, null when it can't. Left out, its nearest offer counts. */
-  current?: TaskModelPick | null;
+  value: ShownModel;
+  /** The entry on offer that `value` runs as, or null when it matches none. */
+  current: TaskModelPick | null;
   disabled: boolean;
   size: ComposerControlSize;
   popupAlign: "start" | "end";
@@ -99,6 +116,7 @@ export function RakazoModelPicker({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const nameOf = useShownModelName(t3Models);
   const effortDisplay = useClientSettings((settings) => settings.effortDisplay);
   const [open, setOpen] = useState(false);
   // A run that starts takes the open picker away for good, not until it ends.
@@ -107,7 +125,8 @@ export function RakazoModelPicker({
   const { entries, options } = offeredCatalog(t3Models, offer.models);
   const { botDefault } = offer;
   const botDefaultName =
-    botDefault && gt`${{ bot: botName }} default · ${{ model: botDefault.modelId }}`;
+    botDefault &&
+    gt`${{ bot: botName }} default · ${{ model: modelName(t3Models, { ...botDefault, thinkingLevel: null }) }}`;
   const instanceEntries = botDefault ? [...entries, ...rakazoEntries] : entries;
   const modelOptionsByInstance =
     botDefault && botDefaultName
@@ -126,7 +145,7 @@ export function RakazoModelPicker({
         ])
       : options;
 
-  const current = settled === undefined ? offeredModel(offer, value) : settled;
+  const value = shown.model;
   const followsBot = current?.followBot ?? false;
   const choice = followsBot ? undefined : offer.models.find((model) => sameModel(model, current));
   const model = choice && t3Models.models.find((item) => item.modelId === choice.modelId);
@@ -161,30 +180,28 @@ export function RakazoModelPicker({
       : null;
   const effort = describeComposerEffort(traits, effortDisplay, size, messages);
   const name =
-    followsBot && botDefaultName
-      ? botDefaultName
-      : model
-        ? model.label
-        : value
-          ? gt`${{ model: modelName(t3Models, value) }} (Unavailable)`
-          : gt`Choose model`;
+    followsBot && botDefaultName ? botDefaultName : model ? model.label : nameOf(shown, botName);
 
   function pickModel(instanceId: ProviderInstanceId, slug: string) {
     const picked = t3Models.models.find(
       (item) => item.instanceId === instanceId && item.option.slug === slug,
     );
-    const next =
-      instanceId === rakazoInstanceId
-        ? botDefault
-        : (offer.models.find((item) => item.modelId === picked?.modelId) ?? null);
-    if (!next || sameModel(next, current)) return;
+    const toDefault = instanceId === rakazoInstanceId;
+    const next = toDefault
+      ? botDefault
+      : offer.models.find((item) => item.modelId === picked?.modelId);
+    // The bot's default can also be on offer by itself, and picking it there names it outright.
+    if (!next || (toDefault === followsBot && sameModel(next, current))) return;
     // An effort left at its model's default is not a wish, and one on a model no longer offered
     // can't be told from a default, so the next model uses its own.
     const wished =
       !current || (choice && current.thinkingLevel === choice.defaultLevel)
         ? null
         : value?.thinkingLevel;
-    const pick = offeredModel(offer, { ...next, thinkingLevel: wished ?? null });
+    const pick = offeredModel(toDefault ? offer : { ...offer, botDefault: null }, {
+      ...next,
+      thinkingLevel: wished ?? null,
+    });
     if (pick) onPick(pick);
   }
 

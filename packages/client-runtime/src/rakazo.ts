@@ -81,6 +81,14 @@ const Task = Schema.Struct({
   activeCandidateId: Schema.NullOr(Schema.String),
   activePlanVersion: Schema.Number,
 });
+const ModelNames = Schema.Struct({
+  provider: Schema.NullOr(Schema.String),
+  modelId: Schema.NullOr(Schema.String),
+});
+const ModelReport = Schema.Struct({
+  ...ModelNames.fields,
+  unconfirmed: Schema.optional(ModelNames),
+});
 const Detail = Schema.Struct({
   ...Task.fields,
   spaceId: Schema.String,
@@ -91,10 +99,7 @@ const Detail = Schema.Struct({
   modelProvider: Schema.NullOr(Schema.String),
   modelId: Schema.NullOr(Schema.String),
   thinkingLevel: Schema.NullOr(Schema.String),
-  effectiveModel: Schema.Struct({
-    provider: Schema.NullOr(Schema.String),
-    modelId: Schema.NullOr(Schema.String),
-  }),
+  effectiveModel: ModelReport,
   reconciliation: Schema.Struct({
     driftDetected: Schema.Boolean,
     interrupted: Schema.Boolean,
@@ -168,6 +173,10 @@ const decodeCapabilities = Schema.decodeUnknownSync(
         displayName: Schema.String,
         defaultBaseRef: Schema.String,
       }),
+    ),
+    // Absent on an older Rakazo server.
+    newTaskModels: Schema.optional(
+      Schema.Array(Schema.Struct({ ...ModelReport.fields, botId: Schema.String })),
     ),
   }),
 );
@@ -249,9 +258,9 @@ export type Router = {
         botId: string;
         title: string;
         initialPrompt: string;
-        modelProvider: string;
-        modelId: string;
-        thinkingLevel: string | null;
+        modelProvider?: string;
+        modelId?: string;
+        thinkingLevel?: string | null;
         clientNonce: string;
       }>;
       update: Call<{
@@ -448,27 +457,47 @@ export type PlanApproval = NonNullable<ReturnType<typeof planApproval>> & {
   promptSeq: number | null;
 };
 
+/**
+ * What Rakazo says a turn will run. "none" can't start. "unconfirmed" is Rakazo not finding out in
+ * time, and then it may not even name the model that is due.
+ */
+export type ReportedModel =
+  | { kind: "runs"; model: ModelRef }
+  | { kind: "unconfirmed"; model: ModelRef | null }
+  | { kind: "none" };
+
+function namedModel({ provider, modelId }: typeof ModelNames.Type): ModelRef | null {
+  return provider && modelId ? { provider, modelId } : null;
+}
+
+function reportedModel(report: typeof ModelReport.Type): ReportedModel {
+  const model = namedModel(report);
+  if (model) return { kind: "runs", model };
+  if (report.unconfirmed) return { kind: "unconfirmed", model: namedModel(report.unconfirmed) };
+  return { kind: "none" };
+}
+
 /** What the task's next turn runs on, and the task's own choice; without one it follows its bot. */
 function nextTurnModel(detail: Detail) {
   const { effectiveModel, modelProvider, modelId, thinkingLevel } = detail;
   return {
     version: detail.version,
-    runs:
-      effectiveModel.provider && effectiveModel.modelId
-        ? { provider: effectiveModel.provider, modelId: effectiveModel.modelId }
-        : null,
+    runs: reportedModel(effectiveModel),
     own: modelProvider && modelId ? { provider: modelProvider, modelId, thinkingLevel } : null,
   };
 }
 export type NextTurn = ReturnType<typeof nextTurnModel>;
 
-/** The next turn's model with its effort. Only the task's own choice or its bot can name one. */
-export function nextTurnShown({ runs, own }: NextTurn, botModel: TaskModel | null) {
-  if (!runs) return null;
-  const chosen = own ?? botModel;
+/**
+ * The model to name for a report, with the effort `chosen` gives it. `chosen` is the task's own
+ * choice or its bot's, and is named itself where the report names no model.
+ */
+export function reportShown(report: ReportedModel, chosen: TaskModel | null): TaskModel | null {
+  const model = report.kind === "none" ? null : report.model;
+  if (!model) return chosen;
   return {
-    ...runs,
-    thinkingLevel: sameModel(chosen, runs) ? (chosen?.thinkingLevel ?? null) : null,
+    ...model,
+    thinkingLevel: sameModel(chosen, model) ? (chosen?.thinkingLevel ?? null) : null,
   };
 }
 
@@ -605,10 +634,10 @@ function taskUnavailable(error: unknown): null {
   throw error;
 }
 
-function readAuthorizedRepositories(client: Router, spaceId: string, signal: AbortSignal) {
+function readCapabilities(client: Router, spaceId: string, signal: AbortSignal) {
   return client.devWorkspace
     .capabilities(undefined, { signal, context: { spaceId } })
-    .then((raw) => decodeCapabilities(raw).authorizedRepositories, projectsRefused);
+    .then(decodeCapabilities, projectsRefused);
 }
 
 function readModelConnections(client: Router, spaceId: string, signal: AbortSignal) {
@@ -664,6 +693,8 @@ async function readBrokenComputers(
 }
 
 type ProjectList = Awaited<ReturnType<typeof readList>>;
+/** A bot, and what a new task of its own runs on when it names no model; null from an older Rakazo. */
+export type WorkspaceBot = ProjectList["bots"][number];
 type ProjectRead = ReturnType<typeof withTask>;
 type TaskRead = {
   evidence: ReturnType<typeof withChat> | null;
@@ -676,25 +707,25 @@ async function readList(
   client: Router,
   selection: RakazoSelection & { spaceId: string },
   signal: AbortSignal,
-  authorized = readAuthorizedRepositories(client, selection.spaceId, signal),
+  capabilitiesRead = readCapabilities(client, selection.spaceId, signal),
   connections = readModelConnections(client, selection.spaceId, signal),
 ) {
   const options = { signal, context: { spaceId: selection.spaceId } };
   const api = client.devWorkspace;
-  const [navigation, savedProjects, authorizedRepositories, modelConnections] = await Promise.all([
+  const [navigation, savedProjects, capabilities, modelConnections] = await Promise.all([
     client.spaces.list(undefined, options).then(decodeNavigation),
     api.projects
       .list({ includeArchived: true }, options)
       .then(decodeProjects)
       .catch(projectsRefused),
-    authorized,
+    capabilitiesRead,
     connections,
   ]);
   if (navigation.current.id !== selection.spaceId)
     throw new Error("Rakazo answered for another workspace");
   const projects = savedProjects?.filter((p) => p.archivedAt === null) ?? [];
   const availableRepositories = savedProjects
-    ? (authorizedRepositories ?? []).flatMap((repository): AvailableRepository[] => {
+    ? (capabilities?.authorizedRepositories ?? []).flatMap((repository): AvailableRepository[] => {
         const saved = savedProjects.find((p) => p.repositoryKey === repository.repositoryKey);
         if (!saved)
           return [
@@ -732,7 +763,10 @@ async function readList(
   return {
     workspace: { id: navigation.current.id, name: navigation.current.name },
     workspaces: navigation.spaces,
-    bots: workspaceBots(navigation.current.bots),
+    bots: workspaceBots(navigation.current.bots).map((bot) => {
+      const report = capabilities?.newTaskModels?.find(({ botId }) => botId === bot.id);
+      return { ...bot, newTaskModel: report ? reportedModel(report) : null };
+    }),
     projects,
     projectAccessDenied: savedProjects === null,
     availableRepositories,
@@ -881,6 +915,20 @@ export type LiveT3 = {
   instanceIds: ReadonlyArray<string>;
 };
 
+function onT3Instance(live: LiveT3, model: ModelRef) {
+  const instanceEnd = model.modelId.indexOf("/");
+  return (
+    model.provider === COMPATIBLE_PROVIDER &&
+    instanceEnd > 0 &&
+    live.instanceIds.includes(model.modelId.slice(0, instanceEnd))
+  );
+}
+
+/** Whether T3 itself can't serve this model now. Rakazo can't see that, so it may still name it. */
+export function stoppedInT3(live: LiveT3, model: ModelRef) {
+  return onT3Instance(live, model) && !live.models.some((item) => item.modelId === model.modelId);
+}
+
 type ModelConnection = ModelConnections[number];
 
 function servedModels(connection: ModelConnection) {
@@ -955,11 +1003,9 @@ export function t3CodeModels<BotModel extends ModelRef>(
       : [],
   );
   const botChoice = models.find((model) => sameModel(model, botModel));
-  const instanceEnd = botModel?.modelId.indexOf("/") ?? -1;
   const botRunsOnT3 =
     botModel?.provider === COMPATIBLE_PROVIDER &&
-    (exposed.has(botModel.modelId) ||
-      (instanceEnd > 0 && live.instanceIds.includes(botModel.modelId.slice(0, instanceEnd))));
+    (exposed.has(botModel.modelId) || onT3Instance(live, botModel));
   return {
     connected: bridge.length > 0,
     models,
@@ -1020,11 +1066,12 @@ export type AskRequest = {
   projectId: string;
   botId: string;
   prompt: string;
-  model: TaskModelPick;
+  /** null leaves the model to Rakazo. */
+  model: TaskModelPick | null;
 };
 
 /**
- * Creates one task with the model named outright. The same clientNonce returns the task an
+ * Creates one task with any model named outright. The same clientNonce returns the task an
  * unanswered request created. A reply that runs another model says which instead of hiding it.
  */
 export async function askBot(
@@ -1037,7 +1084,7 @@ export async function askBot(
   const { spaceId, projectId, botId, prompt, model } = request;
   let reply: unknown;
   try {
-    if (!(await stillOffered(client, spaceId, model, live, signal)))
+    if (model && !(await stillOffered(client, spaceId, model, live, signal)))
       return { kind: "unavailable" } as const;
     reply = await client.devWorkspace.tasks.create(
       {
@@ -1045,9 +1092,11 @@ export async function askBot(
         botId,
         title: taskTitle(prompt),
         initialPrompt: prompt.trim(),
-        modelProvider: model.provider,
-        modelId: model.modelId,
-        thinkingLevel: model.thinkingLevel,
+        ...(model && {
+          modelProvider: model.provider,
+          modelId: model.modelId,
+          thinkingLevel: model.thinkingLevel,
+        }),
         clientNonce,
       },
       { signal, context: { spaceId } },
@@ -1058,12 +1107,17 @@ export async function askBot(
   const task = decodeDetail(reply);
   if (task.spaceId !== spaceId || task.projectId !== projectId || task.bot.id !== botId)
     throw new Error("Rakazo created a different task");
-  return { kind: "created", taskId: task.id, substitute: substituteFor(model, task) } as const;
+  return {
+    kind: "created",
+    taskId: task.id,
+    substitute: model && substituteFor(model, task),
+  } as const;
 }
 
 /** The model Rakazo runs in place of the named one, such as a workspace's fixed model. */
-function substituteFor(model: ModelRef, { effectiveModel: runs }: Detail) {
-  return runs.provider === model.provider && runs.modelId === model.modelId ? null : runs;
+function substituteFor(model: ModelRef, { effectiveModel }: Detail) {
+  const report = reportedModel(effectiveModel);
+  return report.kind === "runs" && !sameModel(report.model, model) ? report.model : null;
 }
 
 /** Whether a task whose own choice is `own` already runs this pick, so sending it changes nothing. */
@@ -1312,6 +1366,16 @@ function accessDenied(error: unknown) {
   return error instanceof ORPCError && [401, 403].includes(error.status);
 }
 
+// Rakazo sends the last three when a main model, a deployment's default or a workspace's fixed model
+// changes, each of which can change what a new task runs on.
+const CAPABILITY_SIGNALS = new Set(["projects", "preferences", "deploymentModel", "capabilities"]);
+
+function sameBotModels(before: ProjectList["bots"], now: ProjectList["bots"]) {
+  const models = (bots: ProjectList["bots"]) =>
+    JSON.stringify(bots.map(({ id, model }) => [id, model]).sort());
+  return models(before) === models(now);
+}
+
 /**
  * Follows a project. `enter` settles whose it is before anything is read, and again when Rakazo
  * refuses a read, since another account may have signed in. It returns null to give up this watch.
@@ -1350,13 +1414,13 @@ export function watchProject(
       decodeNavigation(await client.spaces.list(undefined, { signal, context: { spaceId: null } }))
         .current.id;
     let selection = { ...chosen, spaceId };
-    // Listing repositories inspects each checkout, so only a projects signal asks again.
-    let authorized: ReturnType<typeof readAuthorizedRepositories> | undefined;
+    // Listing repositories inspects each checkout, so only what changes this answer asks again.
+    let capabilities: ReturnType<typeof readCapabilities> | undefined;
     // Model connections change in Rakazo's settings; focus and reconnect read them again.
     const connections = readModelConnections(client, spaceId, signal);
     let newestList = Promise.resolve();
     let listWaiting = false;
-    let bots: ProjectList["bots"] = [];
+    let bots: ProjectList["bots"] | null = null;
     const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
     let newestCheck = Promise.resolve();
     let checkWaiting = false;
@@ -1373,17 +1437,23 @@ export function watchProject(
         checkWaiting = false;
         await newestList;
         if (signal.aborted) return;
-        const computers = await readBrokenComputers(client, spaceId, bots, lastRead, signal);
+        const computers = await readBrokenComputers(client, spaceId, bots ?? [], lastRead, signal);
         if (!signal.aborted) showBroken({ spaceId, computers });
       });
     }
     async function refreshList() {
       listWaiting = false;
       if (signal.aborted) return;
-      authorized ??= readAuthorizedRepositories(client, spaceId, signal);
-      const list = await readList(client, selection, signal, authorized, connections);
+      capabilities ??= readCapabilities(client, spaceId, signal);
+      const list = await readList(client, selection, signal, capabilities, connections);
       if (signal.aborted) return;
+      const reportOutdated = bots !== null && !sameBotModels(bots, list.bots);
       bots = list.bots;
+      if (reportOutdated) {
+        capabilities = undefined;
+        refresh();
+        return;
+      }
       if (selection.projectId === undefined && list.project)
         selection = { spaceId, projectId: list.project.id };
       const task = skipTask ? undefined : list.task;
@@ -1429,9 +1499,9 @@ export function watchProject(
       checkComputers();
       for await (const frame of stream) {
         if (signal.aborted) return;
-        if (frame.type === "projects") authorized = undefined;
-        if (frame.type === "projects" || frame.type === "runs" || frame.type === "roster")
-          refresh();
+        const changesCapabilities = CAPABILITY_SIGNALS.has(frame.type);
+        if (changesCapabilities) capabilities = undefined;
+        if (changesCapabilities || frame.type === "runs" || frame.type === "roster") refresh();
         if (frame.type === "computerUpdates" || frame.type === "runs" || frame.type === "roster")
           checkComputers();
       }

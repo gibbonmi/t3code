@@ -3,7 +3,6 @@ import {
   approvePlan,
   desktopSession,
   importRepository,
-  nextTurnShown,
   rakazoClient,
   readAccount,
   sameModel,
@@ -46,9 +45,22 @@ import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { cn, randomUUID } from "../lib/utils";
 import { RakazoAsk, useLiveT3Models } from "./RakazoAsk";
-import { modelName, type T3Catalog } from "./RakazoAsk.logic";
+import {
+  modelName,
+  offeredModel,
+  offerWithDefault,
+  rakazoDefault,
+  type ShownModel,
+  shownReport,
+  type T3Catalog,
+} from "./RakazoAsk.logic";
 import { RakazoChat } from "./RakazoChat";
-import { type BotOffer, RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import {
+  type BotOffer,
+  RakazoModelPicker,
+  useShownModelName,
+  useSubstituteWarning,
+} from "./RakazoModelPicker";
 import { RakazoPlan } from "./RakazoPlan";
 import { RakazoTaskActions, useRakazoTaskActions } from "./RakazoTaskActions";
 import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
@@ -489,6 +501,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const queuedPick = useRef<TaskModelPick | null>(null);
   const nextTurnControl = useRef<HTMLSpanElement>(null);
   const warnOfSubstitute = useSubstituteWarning(t3Models);
+  const shownModelName = useShownModelName(t3Models);
   const pendingWrite = useRef<AbortController | null>(null);
   const [focusAfter, setFocusAfter] = useState<
     { repositoryKey: string } | { projectId: string } | null
@@ -931,7 +944,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       : "";
   const nextTurn = evidence && "nextTurn" in evidence ? evidence.nextTurn : null;
   const taskBot = data?.bots.find((bot) => bot.id === task?.bot.id);
-  const taskOffer = t3CodeModels(data?.modelConnections ?? null, t3Models, taskBot?.model ?? null);
+  const botOffer = t3CodeModels(data?.modelConnections ?? null, t3Models, taskBot?.model ?? null);
+  const taskOffer = offerWithDefault(botOffer, rakazoDefault(t3Models, taskBot));
   const heldSwitch = task && switching?.taskId === task.id ? switching : null;
   const switchSending = heldSwitch?.status.kind === "sending";
   // A read that began before the save still carries the old model, so the saved pick stands.
@@ -941,8 +955,15 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       nextTurn !== null &&
       nextTurn.version < heldSwitch.status.version);
   const standingPick = heldSwitch && switchStands ? heldSwitch.pick : null;
-  const nextModel = standingPick ?? (nextTurn && nextTurnShown(nextTurn, taskBot?.model ?? null));
   const ownModel = standingPick ? ownAfter(standingPick) : (nextTurn?.own ?? null);
+  const nextModel: ShownModel | null = standingPick
+    ? { model: standingPick, state: "runs" }
+    : nextTurn && shownReport(t3Models, nextTurn.runs, ownModel ?? taskBot?.model ?? null);
+  // A task with its own choice never reads as its bot's default, even on the same model.
+  const nextChoice =
+    nextModel?.state === "runs"
+      ? offeredModel(ownModel ? botOffer : taskOffer, nextModel.model)
+      : null;
   // An unanswered switch that a later read shows was saved has nothing left to say.
   const switchFailure =
     heldSwitch &&
@@ -1404,38 +1425,48 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             {labels[task.status] ?? gt`Unknown`}
                           </span>
                           <span className="wrap-anywhere">{task.bot.name}</span>
-                          {nextModel && task.phase !== "archived" && (
-                            <span
-                              ref={nextTurnControl}
-                              className="ms-auto flex min-w-0 items-center gap-1.5 text-xs"
-                            >
-                              <T>Next turn</T>
-                              {taskOffer.models.length > 0 ||
-                              (taskOffer.botDefault &&
-                                !sameModel(taskOffer.botDefault, nextModel)) ? (
-                                <RakazoModelPicker
-                                  key={task.id}
-                                  t3Models={t3Models}
-                                  offer={taskOffer}
-                                  botName={task.bot.name}
-                                  value={nextModel}
-                                  disabled={running || (writing && !switchSending)}
-                                  size="xs"
-                                  popupAlign="end"
-                                  popupSide="top"
-                                  labelFor={(model) => gt`Model for the next turn: ${{ model }}`}
-                                  onPick={(pick) => {
-                                    if (!savesPick(ownModel, pick))
-                                      void switchModel(data.workspace.id, task.id, pick, taskOffer);
-                                  }}
-                                />
-                              ) : (
-                                <span className="wrap-anywhere text-foreground">
-                                  {modelName(t3Models, nextModel)}
-                                </span>
-                              )}
-                            </span>
-                          )}
+                          {nextModel &&
+                            (nextModel.model ||
+                              nextModel.state === "unconfirmed" ||
+                              taskOffer.models.length > 0) &&
+                            task.phase !== "archived" && (
+                              <span
+                                ref={nextTurnControl}
+                                className="ms-auto flex min-w-0 items-center gap-1.5 text-xs"
+                              >
+                                <T>Next turn</T>
+                                {taskOffer.models.length > 0 ||
+                                (taskOffer.botDefault &&
+                                  !sameModel(taskOffer.botDefault, nextModel.model)) ? (
+                                  <RakazoModelPicker
+                                    key={task.id}
+                                    t3Models={t3Models}
+                                    offer={taskOffer}
+                                    botName={task.bot.name}
+                                    value={nextModel}
+                                    current={nextChoice}
+                                    disabled={running || (writing && !switchSending)}
+                                    size="xs"
+                                    popupAlign="end"
+                                    popupSide="top"
+                                    labelFor={(model) => gt`Model for the next turn: ${{ model }}`}
+                                    onPick={(pick) => {
+                                      if (!savesPick(ownModel, pick))
+                                        void switchModel(
+                                          data.workspace.id,
+                                          task.id,
+                                          pick,
+                                          taskOffer,
+                                        );
+                                    }}
+                                  />
+                                ) : (
+                                  <span className="wrap-anywhere text-foreground">
+                                    {shownModelName(nextModel, task.bot.name)}
+                                  </span>
+                                )}
+                              </span>
+                            )}
                         </div>
                         {switchFailure && (
                           <WriteAction

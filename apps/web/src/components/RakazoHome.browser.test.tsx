@@ -92,7 +92,7 @@ type ServedTask = {
   planVersion?: number;
   promptedAgain?: boolean;
   version: number;
-  botModel: { provider: string; modelId: string };
+  botModel: { provider: string | null; modelId: string | null };
   model: { provider: unknown; modelId: unknown; thinkingLevel: unknown };
   failure?: { code: string; status: number; message: string } | "cut" | null | undefined;
   change?: { id: string; sequence: number } & Record<string, unknown>;
@@ -205,8 +205,10 @@ function serveRakazo({
   connections = [] as unknown[],
   askedPhase = "plan_ready",
   savedTasks = [] as ServedTask[],
-  botModel = { provider: "openai-compatible", modelId: opus },
+  botModel = { provider: "openai-compatible", modelId: opus } as ServedTask["botModel"],
   extraBot = false,
+  /** What Rakazo says a new task of Chief runs on. An older one says nothing. */
+  reported = { chief: null as Record<string, unknown> | null },
 } = {}) {
   // Drafts and picks outlive the page on purpose, so each case starts as a fresh sign-in does.
   forgetVisit();
@@ -338,6 +340,9 @@ function serveRakazo({
               defaultBaseCommit: "a".repeat(40),
               detectedChecks: [],
             })),
+            ...(reported.chief && {
+              newTaskModels: [{ botId: spaceId + "-chief", ...reported.chief }],
+            }),
           },
         });
       case "/rpc/devWorkspace/projects/list":
@@ -417,9 +422,9 @@ function serveRakazo({
           version: 1,
           botModel,
           model: {
-            provider: sent.modelProvider,
-            modelId: sent.modelId,
-            thinkingLevel: sent.thinkingLevel,
+            provider: sent.modelProvider ?? null,
+            modelId: sent.modelId ?? null,
+            thinkingLevel: sent.thinkingLevel ?? null,
           },
         };
         if (asks.end === "lost") throw new TypeError("Failed to fetch");
@@ -1030,6 +1035,95 @@ it("offers a bot's own model from another provider, and lets a task go back to f
     spaceId: "home",
     input: { taskId: "task", modelProvider: null, modelId: null, thinkingLevel: null },
   });
+});
+
+it("shows the model Rakazo reports for a bot without its own, and leaves the choice to Rakazo", async () => {
+  const names = (modelId: string | null) => ({
+    provider: modelId && "openai-compatible",
+    modelId,
+  });
+  const none = names(null);
+  const reported: { chief: Record<string, unknown> | null } = { chief: null };
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    connections: [t3CodeConnection],
+    askedPhase: "new",
+    botModel: none,
+    reported,
+  });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const askModel = screen.getByRole("button", { name: /^Model for Chief/ });
+  const ask = screen.getByRole("button", { name: "Ask Chief" });
+  await screen.getByRole("textbox", { name: "Ask Chief" }).fill("Why does the clock drift?");
+  await vi.waitFor(() =>
+    expect(rakazo.requests.map(({ path }) => path)).toContain("/rpc/notifications/subscribe"),
+  );
+  const reads = async (report: Record<string, unknown> | null, name: string, sendable: boolean) => {
+    reported.chief = report;
+    rakazo.signal("preferences");
+    await expect.element(askModel).toHaveAccessibleName("Model for Chief: " + name);
+    if (sendable) await expect.element(ask).not.toHaveAttribute("aria-disabled");
+    else await expect.element(ask).toHaveAttribute("aria-disabled", "true");
+  };
+  await reads(null, "Choose model", false);
+  await reads({ ...none, unconfirmed: none }, "Chief default (not confirmed)", true);
+  await reads({ ...none, unconfirmed: names(gpt) }, "GPT-5.5 · Codex (not confirmed)", true);
+  await reads(none, "Choose model", false);
+  // Rakazo can't see that T3 no longer runs this one.
+  await reads(names("claudeAgent/retired"), "retired · Claude (Unavailable)", false);
+  await reads(names(gpt), "Chief default · GPT-5.5 · Codex", true);
+
+  const pick = async (model: string) => {
+    await askModel.click();
+    await page.getByPlaceholder("Search models...").fill(model);
+    await userEvent.keyboard("{Enter}{Escape}");
+  };
+  await pick("opus");
+  await expect.element(askModel).toHaveAccessibleName(/: Claude Opus 5.5 · Claude, Extra High$/);
+  await pick("default");
+  await expect.element(askModel).toHaveAccessibleName(/: Chief default · GPT-5.5 · Codex$/);
+  rakazo.asks.end = "lost";
+  rakazo.releaseTask();
+  await ask.click();
+  const tryAgain = screen.getByRole("button", { name: "Try again" });
+  await expect.element(tryAgain).toBeVisible();
+  // Another default leaves these words on the same ask.
+  reported.chief = names(opus);
+  rakazo.signal("preferences");
+  await expect
+    .element(askModel)
+    .toHaveAccessibleName("Model for Chief: Chief default · Claude Opus 5.5 · Claude");
+  rakazo.asks.end = "created";
+  rakazo.moveTask({ detail: { effectiveModel: names(opus) } });
+  await tryAgain.click();
+
+  const nextModel = screen.getByRole("button", { name: /^Model for the next turn/ });
+  const next = (name: string) =>
+    expect.element(nextModel).toHaveAccessibleName("Model for the next turn: " + name);
+  await next("Chief default · Claude Opus 5.5 · Claude");
+  expect(rakazo.writes).toHaveLength(2);
+  expect(rakazo.writes[1]).toEqual(rakazo.writes[0]);
+  expect(Object.keys(rakazo.writes[0]!.input)).not.toContain("modelId");
+  const nextTurnReads = async (detail: Record<string, unknown>, name: string) => {
+    rakazo.moveTask({ detail });
+    rakazo.signal("runs");
+    await next(name);
+  };
+  const saved = { modelProvider: "openai-compatible", modelId: opus, thinkingLevel: "max" };
+  await nextTurnReads(
+    { effectiveModel: { ...none, unconfirmed: names(opus) } },
+    "Claude Opus 5.5 · Claude (not confirmed)",
+  );
+  await nextTurnReads({ effectiveModel: none }, "Choose model");
+  await nextTurnReads(
+    { ...saved, effectiveModel: none },
+    "Claude Opus 5.5 · Claude · Max (Unavailable)",
+  );
+  await nextTurnReads({ ...saved, effectiveModel: names(opus) }, "Claude Opus 5.5 · Claude, Max");
+  await nextTurnReads(
+    { ...saved, effectiveModel: { provider: "anthropic", modelId: "claude-sonnet-4-5" } },
+    "claude-sonnet-4-5",
+  );
 });
 
 it("names a model T3 or Rakazo can't run now and asks nothing until another is picked", async () => {
