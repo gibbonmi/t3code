@@ -1734,11 +1734,16 @@ it("recovers an interrupted task three ways, and starts over only once confirmed
 
   const refusal = rakazo.controls.refuse;
   rakazo.controls.refuse = null;
+  task.phase = "working";
+  rakazo.signal("runs");
+  await expect.element(screen.getByText(refusal)).not.toBeInTheDocument();
+  task.phase = "drifted";
+  rakazo.signal("runs");
+  await expect.element(button("Start over…")).not.toHaveAttribute("aria-disabled");
   rakazo.controls.land = () => Object.assign(task, { phase: "new", version: 5, detail: {} });
   await button("Start over…").click();
   await confirmByKeyboard(dialog);
   await expect.element(button("Start over…")).not.toBeInTheDocument();
-  await expect.element(screen.getByText(refusal)).not.toBeInTheDocument();
   const [lost, ...sent] = rakazo.writes.map(({ input }) => input);
   expect(lost).toMatchObject({ action: "clear_interruption", expectedVersion: 1 });
   const startOver = {

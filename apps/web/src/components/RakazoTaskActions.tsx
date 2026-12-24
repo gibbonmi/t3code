@@ -43,8 +43,13 @@ type Attempt = {
   /** The task as last read before the answer came. */
   read: Detail;
   status: { kind: "sending" | "failed" } | TaskActionOutcome;
-  sinceAnswer: "unread" | "stillOffered" | "withdrawn";
+  sinceAnswer: "unread" | "stillOffered" | { withdrawnIn: string };
 };
+
+/** Where a task stands. An agent's saves don't count, or a refusal would leave before it is read. */
+function stageOf({ phase, workspaceGeneration, activePlanVersion }: Detail) {
+  return JSON.stringify([phase, workspaceGeneration, activePlanVersion]);
+}
 
 export function useRakazoTaskActions(
   client: ReturnType<typeof rakazoClient> | undefined,
@@ -64,12 +69,15 @@ export function useRakazoTaskActions(
       ),
     /**
      * Forgets every answer, and every lost request, about a state the task has left. A refusal that
-     * found the task already gone from that state stays, or the next read would hide its reason.
+     * found the task already gone from that state stays until the task moves on again, or the next
+     * read would hide its reason.
      */
     settle(detail: Detail, actions: TaskActions) {
       const current = attempts.flatMap((attempt): ReadonlyArray<Attempt> => {
         const { request, read, status, sinceAnswer } = attempt;
-        if (request.taskId !== detail.id || sinceAnswer === "withdrawn") return [attempt];
+        if (request.taskId !== detail.id) return [attempt];
+        if (typeof sinceAnswer === "object")
+          return sinceAnswer.withdrawnIn === stageOf(detail) ? [attempt] : [];
         if (status.kind === "sending")
           return [read === detail ? attempt : { ...attempt, read: detail }];
         const lostWhileAnotherRuns =
@@ -81,7 +89,7 @@ export function useRakazoTaskActions(
               : { ...attempt, sinceAnswer: "stillOffered" },
           ];
         return status.kind === "rejected" && sinceAnswer === "unread"
-          ? [{ ...attempt, sinceAnswer: "withdrawn" }]
+          ? [{ ...attempt, sinceAnswer: { withdrawnIn: stageOf(detail) } }]
           : [];
       });
       if (

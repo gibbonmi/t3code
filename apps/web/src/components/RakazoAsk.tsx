@@ -24,7 +24,7 @@ import {
   settleAsk,
   type T3Catalog,
 } from "./RakazoAsk.logic";
-import { RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import { RakazoModelPicker, useShownModelName, useSubstituteWarning } from "./RakazoModelPicker";
 import type { RakazoVisit, SavedAsk } from "./RakazoVisit";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
@@ -87,6 +87,7 @@ export function RakazoAsk({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a request for a project the person left must not land in the one they opened
   useEffect(() => () => sending.current?.abort(), []);
   const warnOfSubstitute = useSubstituteWarning(t3Models);
+  const shownModelName = useShownModelName(t3Models);
   function edit(change: SavedAsk) {
     save(change);
     if (status.kind === "rejected") setStatus({ kind: "idle" });
@@ -107,6 +108,8 @@ export function RakazoAsk({
   const picked = kept === undefined ? sentModel(unsettled, recipient.id, prompt) : kept;
   const byDefault = rakazoDefault(t3Models, bot, picked === null);
   const followed = picked ? null : byDefault;
+  const pickerOffer = offerWithDefault(offer, byDefault);
+  const nothingToPick = !pickerOffer.models.length && !pickerOffer.botDefault;
   // Without a report each bot starts on its own model. One that can't run stays named, never swapped.
   const wanted = picked ?? (followed ? followed.model : (bot?.model ?? null));
   const choice = picked ? keptPick(offer, picked) : followed ? null : offeredModel(offer, wanted);
@@ -301,12 +304,18 @@ export function RakazoAsk({
             </Select>
           </div>
         )}
+        {bot &&
+          nothingToPick &&
+          followed &&
+          (followed.model || followed.state === "unconfirmed") && (
+            <span className="wrap-anywhere text-sm">{shownModelName(followed, botName)}</span>
+          )}
         {bot && (
           <RakazoModelPicker
             // Another bot's models are another list, so an open picker never carries over.
             key={bot.id}
             t3Models={t3Models}
-            offer={offerWithDefault(offer, byDefault)}
+            offer={pickerOffer}
             botName={botName}
             value={followed ?? { model: wanted, state: "unavailable" }}
             current={
