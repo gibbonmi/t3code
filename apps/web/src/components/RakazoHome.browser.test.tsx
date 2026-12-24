@@ -114,7 +114,6 @@ function said(seq: number, role: "user" | "bot", text: string): ServedMessage {
   return { id: `message-${seq}`, seq, role, blocks: [{ kind: "text", text }] };
 }
 
-/** Each message comes one minute after the one before it. */
 function sentAt(seq: number) {
   return new Date(Date.UTC(2026, 11, 20) + seq * 60_000).toISOString();
 }
@@ -1244,7 +1243,6 @@ it("never shows the default an earlier visit read while Rakazo may run another",
     .toHaveAccessibleName("Model for Chief: Chief default · GPT-5.5 · Codex");
   await expect.element(ask).not.toHaveAttribute("aria-disabled");
 
-  // An import or a bot's edit changes no default, and a new main model does.
   const relisted = Promise.withResolvers<void>();
   rakazo.controls.holdListing = relisted.promise;
   const reads = () => rakazo.requests.filter(({ path }) => path.endsWith("/tasks/list")).length;
@@ -2288,7 +2286,6 @@ it("approves a draft plan beside an open question, and keeps the answer being ty
   await words.click();
   await userEvent.keyboard("{End} the seconds{Control>}{Enter}{/Control}");
   await expect.element(words).not.toBeInTheDocument();
-  // Rakazo has the answer, and the last read still shows the question open.
   await expect.element(answerNext).not.toBeInTheDocument();
   await expect.element(screen.getByText("Plan v1 is approved. Chief is starting…")).toBeVisible();
   await expect.element(screen.getByText("Waiting for input")).not.toBeInTheDocument();
@@ -2407,7 +2404,6 @@ it("says the bot is starting, never that it stopped, until a read shows what the
   rakazo.approvals.goAhead = lost.promise;
   await button("Approve plan v1").click();
   await expect.poll(() => rakazo.writes.at(-1)?.path).toBe("/rpc/threads/send");
-  // The grant has landed and no run is open yet.
   task.phase = "stopped";
   const grant = { planVersion: 1, workspaceGeneration: 1, operation: "workspace.write" };
   task.detail = { grants: [{ ...grant, status: "granted", grantedAt: sentAt(3) }] };

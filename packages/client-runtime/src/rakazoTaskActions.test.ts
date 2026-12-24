@@ -99,8 +99,8 @@ it("offers an approval until it lands, and calls a plan approved only while Raka
     approval: null as PlanApproval | null,
     planApproved: false,
     runIsOpen: false,
-    goAhead: false,
-    answered: false,
+    goAheadSent: false,
+    questionsAnswered: false,
   };
   const cases: Array<[string, string, Partial<typeof read>, PlanApproval | null, string | null]> = [
     ["a draft", "plan_ready", { approval: goesAhead }, null, "offered"],
@@ -124,11 +124,17 @@ it("offers an approval until it lands, and calls a plan approved only while Raka
     ["a grant withdrawn since", "plan_ready", { approval: regranted }, goesAhead, "offered"],
     ["a grant withdrawn while asking", "asking", {}, goesAhead, null],
     ["an approved plan beside a question", "asking", { planApproved: true }, null, "needs_answer"],
-    ["an approved plan at work", "working", { planApproved: true, goAhead: true }, goesAhead, null],
+    [
+      "an approved plan at work",
+      "working",
+      { planApproved: true, goAheadSent: true },
+      goesAhead,
+      null,
+    ],
     [
       "a grant without its run yet",
       "stopped",
-      { planApproved: true, goAhead: true },
+      { planApproved: true, goAheadSent: true },
       null,
       "starting",
     ],
@@ -136,7 +142,7 @@ it("offers an approval until it lands, and calls a plan approved only while Raka
     [
       "an approved plan whose question is answered",
       "asking",
-      { planApproved: true, answered: true },
+      { planApproved: true, questionsAnswered: true },
       beside,
       "starting",
     ],

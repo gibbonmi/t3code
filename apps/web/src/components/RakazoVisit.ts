@@ -1,6 +1,11 @@
 import type { AskRequest, rakazoClient, TaskModelPick } from "@t3tools/client-runtime/rakazo";
 import type { TaskChat } from "@t3tools/client-runtime/rakazo-chat";
-import { hasAnswers, mustWaitFor, noReply, type Reply } from "@t3tools/client-runtime/rakazo-reply";
+import {
+  everyOpenQuestionAnswered,
+  mustWaitFor,
+  noReply,
+  type Reply,
+} from "@t3tools/client-runtime/rakazo-reply";
 import { createStore, type StoreApi, useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
@@ -79,12 +84,16 @@ export function useMustWait(
 
 const noReplies: RakazoVisit["replies"] = createStore(() => ({}));
 
-export function useHasAnswers(visit: RakazoVisit | null, replyKey: string, chat: TaskChat | null) {
+export function useEveryOpenQuestionAnswered(
+  visit: RakazoVisit | null,
+  replyKey: string,
+  chat: TaskChat | null,
+) {
   const answers = useStore(
     visit?.replies ?? noReplies,
     (replies) => (replies[replyKey] ?? noReply).answers,
   );
-  return hasAnswers(chat, answers);
+  return everyOpenQuestionAnswered(chat, answers);
 }
 
 export function forgetVisit() {

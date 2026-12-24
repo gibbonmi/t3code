@@ -63,7 +63,7 @@ import {
   openVisit,
   replyKeyOf,
   type RakazoVisit,
-  useHasAnswers,
+  useEveryOpenQuestionAnswered,
   useMustWait,
 } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
@@ -538,7 +538,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     status: WriteStatus;
   } | null>(null);
   const [approved, setApproved] = useState<PlanApproval | null>(null);
-  // The task as last read before Rakazo took an approval's go-ahead.
   const [readBeforeGoAhead, setReadBeforeGoAhead] = useState<Detail | null>(null);
   const [justAcceptedId, setJustAcceptedId] = useState<string | null>(null);
   const [accepting, setAccepting] = useState<{
@@ -926,7 +925,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     !approving.approval.besideQuestion &&
     approving.approval.taskId === detail?.id;
   if (goingAhead && readBeforeGoAhead !== detail) setReadBeforeGoAhead(detail);
-  const answered = useHasAnswers(
+  const questionsAnswered = useEveryOpenQuestionAnswered(
     visit,
     replyKeyOf(data?.workspace.id ?? "", task?.id ?? ""),
     data?.chat ?? null,
@@ -934,10 +933,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const standing =
     planned &&
     planStanding(planned, approved, {
-      goAhead: goingAhead || (approving === null && readBeforeGoAhead === detail),
-      answered,
+      goAheadSent: goingAhead || (approving === null && readBeforeGoAhead === detail),
+      questionsAnswered,
     });
-  const starting = standing?.kind === "starting" || (answered && task?.status === "asking");
+  const starting =
+    standing?.kind === "starting" || (questionsAnswered && task?.status === "asking");
   const shownStatus = starting ? "starting" : (task?.status ?? "");
   const tasks = (data?.tasks ?? []).map((row) =>
     starting && row.id === task?.id && row.status === task.status
