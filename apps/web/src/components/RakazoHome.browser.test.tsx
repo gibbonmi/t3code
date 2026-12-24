@@ -234,6 +234,7 @@ function serveRakazo({
   const botStatus: Record<string, string> = {};
   const computer = { state: "running", answers: true };
   let signals: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const reach = { state: "up" as "up" | "refusing" | "hanging" };
   const signal = (type: string) =>
     signals?.enqueue(
       new TextEncoder().encode(`event: message\ndata: ${JSON.stringify({ json: { type } })}\n\n`),
@@ -312,6 +313,8 @@ function serveRakazo({
     const sent = body.json ?? {};
     const expected = request.headers.get("x-rakazo-expected-user-id");
     requests.push({ path, spaceId: requested, expected, as: signedIn.as });
+    if (reach.state === "refusing") throw new TypeError("Failed to fetch");
+    if (reach.state === "hanging") return unanswered(request);
     if (signedIn.as === null || (expected !== null && expected !== signedIn.as))
       return Response.json(
         { json: { defined: false, code: "UNAUTHORIZED", status: 401, message: "Unauthorized" } },
@@ -607,6 +610,8 @@ function serveRakazo({
     botStatus,
     computer,
     signal,
+    reach,
+    endStream: () => signals?.close(),
     accepts,
     controls,
     offerChange: (id: string, sequence: number) => {
@@ -2663,4 +2668,150 @@ it("offers a revised plan for approval beside the change it would replace", asyn
   await expect
     .element(screen.getByRole("log"))
     .toMatchTextContent(/^You approved plan v2\s*You\s*Plan v3 is approved\./);
+});
+
+const retrying = "Rakazo disconnected. Trying again…";
+
+it("keeps the open task and every draft while Rakazo restarts, and comes back by itself", async () => {
+  const task = savedTask("clock", "Fix the clock", { phase: "asking" });
+  const [plan] = taskDetail(task).plans;
+  task.detail = { plans: [{ ...plan, status: "draft" }], planApprovableWhileAsking: true };
+  const reported = { chief: { provider: "openai-compatible", modelId: opus } };
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    savedTasks: [task],
+    connections: [t3CodeConnection],
+    botModel: { provider: null, modelId: null },
+    reported,
+  });
+  const question = { kind: "ask", text: "Round it down?", status: "pending" };
+  rakazo.chat.messages = [
+    said(1, "user", "Fix it."),
+    { id: "question", seq: 2, role: "bot", runId: "run", blocks: [question] },
+  ];
+  rakazo.chat.activeRuns = [{ id: "run", status: "waiting_input" }];
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  await screen.getByRole("button", { name: /^Fix the clock/ }).click();
+  const drafts = [
+    { field: screen.getByRole("textbox", { name: "Ask Chief" }), words: "Fix the bell" },
+    { field: screen.getByRole("textbox", { name: "Your answer" }), words: "Yes, down" },
+    { field: screen.getByRole("textbox", { name: "Message Chief" }), words: "And the hands" },
+  ];
+  for (const { field, words } of drafts) await field.fill(words);
+  const actions = ["Ask Chief", "Approve plan v1", "Answer", "Send"].map((name) =>
+    screen.getByRole("button", { name }),
+  );
+  for (const action of actions) await expect.element(action).not.toHaveAttribute("aria-disabled");
+  const typedIn = drafts.map(({ field }) => field.element());
+
+  using _timers = fakeTimers();
+  rakazo.reach.state = "refusing";
+  rakazo.endStream();
+  await expect.element(screen.getByText(retrying)).toBeVisible();
+  await expect.element(screen.getByText(/Showing what was read at/)).toBeVisible();
+  await expect.element(screen.getByText("Round it down?")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /^Model for Chief/ }))
+    .toHaveAccessibleName("Model for Chief: Loading…");
+  for (const { field } of drafts) {
+    await field.click();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  }
+  for (const action of actions) {
+    await expect.element(action).toHaveAttribute("aria-disabled", "true");
+    await action.click({ force: true });
+  }
+  await vi.advanceTimersByTimeAsync(7_000);
+  await expect.element(screen.getByText(retrying)).toBeVisible();
+
+  rakazo.reach.state = "up";
+  await vi.advanceTimersByTimeAsync(16_000);
+  await expect.element(screen.getByText(retrying)).not.toBeInTheDocument();
+  for (const action of actions) await expect.element(action).not.toHaveAttribute("aria-disabled");
+  for (const { field, words } of drafts) await expect.element(field).toHaveValue(words);
+  expect(drafts.map(({ field }) => field.element())).toEqual(typedIn);
+  expect(rakazo.writes).toEqual([]);
+});
+
+it.each([
+  { how: "refuses every call", state: "refusing" as const, answerTime: 0 },
+  { how: "never answers", state: "hanging" as const, answerTime: 30 },
+])(
+  "tries a Rakazo that $how less and less often, and never while the browser is offline",
+  async ({ state, answerTime }) => {
+    const run = { id: "first", status: "running", trigger: "user", error: null };
+    await using page = await openTask({ phase: "working", run });
+    const { rakazo, screen, button } = page;
+    await screen.getByRole("textbox", { name: "Message Chief" }).fill("Keep the seconds.");
+    const lost = Promise.withResolvers<void>();
+    Object.assign(rakazo.chat, { hold: lost.promise, lose: true });
+    await button("Send").click();
+    await expect.element(button(/Sending/)).toBeVisible();
+
+    using _timers = fakeTimers();
+    const attempts = () => rakazo.requests.filter(({ path }) => path === "/rpc/me").length;
+    async function attemptsDuring(seconds: number) {
+      const at: number[] = [];
+      for (let second = 1; second <= seconds; second++) {
+        const before = attempts();
+        await vi.advanceTimersByTimeAsync(1_000);
+        if (attempts() > before) at.push(second);
+      }
+      return at;
+    }
+    rakazo.reach.state = state;
+    rakazo.endStream();
+    lost.resolve();
+    await expect.element(screen.getByText(retrying)).toBeVisible();
+    await expect.element(screen.getByText(/A retry won't send it twice/)).toBeVisible();
+    await expect.element(button("Try again")).toHaveAttribute("aria-disabled", "true");
+    await expect.element(button("Stop run")).toHaveAttribute("aria-disabled", "true");
+
+    const at = await attemptsDuring(1_200);
+    expect(at[0]).toBeLessThanOrEqual(2);
+    const waits = at.slice(1).map((second, index) => second - at[index]! - answerTime);
+    expect(waits.length).toBeGreaterThanOrEqual(7);
+    for (const [index, wait] of waits.entries()) {
+      const longest = Math.min(300, 4 * 2 ** index);
+      expect(wait).toBeGreaterThanOrEqual(Math.floor(longest / 2) - 1);
+      expect(wait).toBeLessThanOrEqual(longest + 3);
+    }
+
+    // The person comes back to the page, so the waits start short again.
+    const before = attempts();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await expect.poll(attempts).toBeGreaterThan(before);
+    expect((await attemptsDuring(4 + answerTime)).length).toBeGreaterThanOrEqual(1);
+
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(screen.getByText(/Check your connection and refresh/)).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "Fix the clock" })).toBeVisible();
+    expect(await attemptsDuring(400)).toEqual([]);
+
+    rakazo.reach.state = "up";
+    rakazo.chat.lose = false;
+    window.dispatchEvent(new Event("online"));
+    await expect.element(screen.getByText(/Rakazo disconnected/)).not.toBeInTheDocument();
+    await expect.element(button("Stop run")).not.toHaveAttribute("aria-disabled");
+    await expect.element(screen.getByRole("log")).toMatchTextContent(/Keep the seconds\.$/);
+    await button("Try again").click();
+    await expect.element(screen.getByRole("textbox", { name: "Message Chief" })).toHaveValue("");
+    const sent = rakazo.writes.map(({ input }) => input.clientNonce);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+  },
+);
+
+it("stops trying once Rakazo says the person is signed out", async () => {
+  await using page = await openTask({});
+  const { rakazo, screen } = page;
+  using _timers = fakeTimers();
+  rakazo.signedIn.as = null;
+  rakazo.endStream();
+  await expect.element(screen.getByText(retrying)).toBeVisible();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await expect.element(screen.getByRole("link", { name: "Sign in to Rakazo" })).toBeVisible();
+  const requestsBefore = rakazo.requests.length;
+  await vi.advanceTimersByTimeAsync(900_000);
+  expect(rakazo.requests).toHaveLength(requestsBefore);
 });
