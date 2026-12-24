@@ -237,7 +237,7 @@ function serveRakazo({
   const botStatus: Record<string, string> = {};
   const computer = { state: "running", answers: true };
   let signals: ReadableStreamDefaultController<Uint8Array> | null = null;
-  const reach = { state: "up" as "up" | "refusing" | "hanging" };
+  const reach = { state: "up" as "up" | "refusing" | "hanging" | "listing nothing" | "mute" };
   const signal = (type: string) =>
     signals?.enqueue(
       new TextEncoder().encode(`event: message\ndata: ${JSON.stringify({ json: { type } })}\n\n`),
@@ -319,6 +319,8 @@ function serveRakazo({
     requests.push({ path, spaceId: requested, expected, as: signedIn.as, at: fakeNow() });
     if (reach.state === "refusing") throw new TypeError("Failed to fetch");
     if (reach.state === "hanging") return unanswered(request);
+    if (reach.state === "listing nothing" && path === "/rpc/devWorkspace/projects/list")
+      return unanswered(request);
     if (signedIn.as === null || (expected !== null && expected !== signedIn.as))
       return Response.json(
         { json: { defined: false, code: "UNAUTHORIZED", status: 401, message: "Unauthorized" } },
@@ -596,6 +598,8 @@ function serveRakazo({
           new ReadableStream<Uint8Array>({
             start: (stream) => {
               signals = stream;
+              if (reach.state === "mute") return;
+              if (reach.state === "listing nothing") setInterval(() => signal("heartbeat"), 20_000);
               // Rakazo opens every stream by saying that anything may have changed.
               for (const type of ["roster", "capabilities", "runs", "projects"]) signal(type);
               for (const type of ["deploymentModel", "preferences"])
@@ -2726,8 +2730,21 @@ it("keeps the open task and every draft while Rakazo restarts, and comes back by
   await vi.advanceTimersByTimeAsync(7_000);
   await expect.element(screen.getByText(retrying)).toBeVisible();
 
+  const reread = Promise.withResolvers<void>();
+  rakazo.controls.holdReads = reread.promise;
+  const taskReads = () =>
+    rakazo.requests.filter(({ path }) => path === "/rpc/devWorkspace/tasks/get").length;
+  const readsBefore = taskReads();
   rakazo.reach.state = "up";
   await vi.advanceTimersByTimeAsync(16_000);
+  await expect.poll(taskReads).toBeGreaterThan(readsBefore);
+  await expect
+    .element(screen.getByRole("button", { name: /^Model for the next turn/ }))
+    .toHaveAccessibleName("Model for the next turn: Loading…");
+  for (const action of actions)
+    await expect.element(action).toHaveAttribute("aria-disabled", "true");
+  await expect.element(screen.getByText(retrying)).toBeVisible();
+  reread.resolve();
   await expect.element(screen.getByText(retrying)).not.toBeInTheDocument();
   for (const action of actions) await expect.element(action).not.toHaveAttribute("aria-disabled");
   for (const { field, words } of drafts) await expect.element(field).toHaveValue(words);
@@ -2735,9 +2752,32 @@ it("keeps the open task and every draft while Rakazo restarts, and comes back by
   expect(rakazo.writes).toEqual([]);
 });
 
+async function pass(seconds: number) {
+  for (let second = 0; second < seconds; second++) await vi.advanceTimersByTimeAsync(1_000);
+}
+
+function attemptsOn(rakazo: ReturnType<typeof serveRakazo>) {
+  return rakazo.requests.filter(({ path }) => path === "/rpc/me").map(({ at }) => at);
+}
+
+function expectGrowingWaits(attempts: ReadonlyArray<number>, lostAt: number, answerTime: number) {
+  // React starts an attempt up to two of these one-second steps after its timer fires.
+  const lag = 3_000;
+  const [first = Infinity, ...later] = attempts;
+  expect(first - lostAt).toBeLessThan(250 + lag);
+  const waits = later.map((at, index) => at - [first, ...later][index]! - answerTime);
+  expect(waits.length).toBeGreaterThanOrEqual(7);
+  for (const [index, wait] of waits.entries()) {
+    const longest = Math.min(300_000, 4_000 * 2 ** index);
+    expect(wait).toBeGreaterThanOrEqual(longest / 2 - lag);
+    expect(wait).toBeLessThan(longest + lag);
+  }
+}
+
 it.each([
   { how: "refuses every call", state: "refusing" as const, answerTime: 0 },
   { how: "never answers", state: "hanging" as const, answerTime: 30_000 },
+  { how: "never lists its projects", state: "listing nothing" as const, answerTime: 30_000 },
 ])(
   "tries a Rakazo that $how less and less often, and never while the browser is offline",
   async ({ state, answerTime }) => {
@@ -2751,12 +2791,8 @@ it.each([
     await expect.element(button(/Sending/)).toBeVisible();
 
     using _timers = fakeTimers();
-    const attempts = () =>
-      rakazo.requests.filter(({ path }) => path === "/rpc/me").map(({ at }) => at);
+    const attempts = () => attemptsOn(rakazo);
     const showPageAgain = () => document.dispatchEvent(new Event("visibilitychange"));
-    async function pass(seconds: number) {
-      for (let second = 0; second < seconds; second++) await vi.advanceTimersByTimeAsync(1_000);
-    }
     const attemptsBefore = attempts().length;
     const lostAt = fakeNow();
     rakazo.reach.state = state;
@@ -2767,18 +2803,8 @@ it.each([
     await expect.element(button("Try again")).toHaveAttribute("aria-disabled", "true");
     await expect.element(button("Stop run")).toHaveAttribute("aria-disabled", "true");
 
-    // React starts an attempt up to two of these one-second steps after its timer fires.
-    const lag = 3_000;
     await pass(1_200);
-    const [first = Infinity, ...later] = attempts().slice(attemptsBefore);
-    expect(first - lostAt).toBeLessThan(250 + lag);
-    const waits = later.map((at, index) => at - [first, ...later][index]! - answerTime);
-    expect(waits.length).toBeGreaterThanOrEqual(7);
-    for (const [index, wait] of waits.entries()) {
-      const longest = Math.min(300_000, 4_000 * 2 ** index);
-      expect(wait).toBeGreaterThanOrEqual(longest / 2 - lag);
-      expect(wait).toBeLessThan(longest + lag);
-    }
+    expectGrowingWaits(attempts().slice(attemptsBefore), lostAt, answerTime);
 
     const wokenAt = fakeNow();
     showPageAgain();
@@ -2820,4 +2846,46 @@ it("stops trying once Rakazo says the person is signed out", async () => {
   const requestsBefore = rakazo.requests.length;
   await vi.advanceTimersByTimeAsync(900_000);
   expect(rakazo.requests).toHaveLength(requestsBefore);
+});
+
+it("tries less and less often while Rakazo answers every read but its stream says nothing", async () => {
+  await using page = await openTask({});
+  const { rakazo } = page;
+  using _timers = fakeTimers();
+  const attemptsBefore = attemptsOn(rakazo).length;
+  const lostAt = fakeNow();
+  rakazo.reach.state = "mute";
+  rakazo.endStream();
+  await pass(1_200);
+  expectGrowingWaits(attemptsOn(rakazo).slice(attemptsBefore), lostAt, 30_000);
+});
+
+it("offers a lost acceptance again only while Rakazo still offers that change", async () => {
+  await using page = await openTask({
+    planVersion: 1,
+    change: { id: "change", sequence: 1, planVersion: 1 },
+  });
+  const { rakazo, screen, task, button } = page;
+  rakazo.accepts.lose = true;
+  await button("Accept on new branch").click();
+  await expect.element(button("Try again")).toBeVisible();
+
+  const reread = Promise.withResolvers<void>();
+  rakazo.controls.holdReads = reread.promise;
+  Object.assign(task, { phase: "stopped", revised: true, planVersion: 2 });
+  task.detail = { grants: [{ ...writeGrant, planVersion: 2 }] };
+  rakazo.signal("projects");
+  await expect.element(button("Try again")).toHaveAttribute("aria-disabled", "true");
+  reread.resolve();
+  await expect
+    .element(screen.getByText("Rakazo didn't answer. This change may not be accepted."))
+    .toBeVisible();
+  await expect.element(button(/Try again|Accept on new branch/)).not.toBeInTheDocument();
+
+  Object.assign(task, { phase: "changed", planVersion: 1, detail: undefined });
+  rakazo.signal("projects");
+  await button("Try again").click();
+  const accepts = () => rakazo.writes.map(({ input }) => input.operationKey);
+  await expect.poll(accepts).toHaveLength(2);
+  expect(accepts()[1]).toBe(accepts()[0]);
 });
