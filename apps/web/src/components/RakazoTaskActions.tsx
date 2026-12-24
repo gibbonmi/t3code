@@ -40,13 +40,10 @@ import { toastManager } from "./ui/toast";
 type Attempt = {
   request: TaskOffer;
   key: string;
-  /** The task as last read before the answer came, or null once a later read still offers this. */
-  read: Detail | null;
-  status:
-    | { kind: "sending" | "failed" }
-    /** Refused because the task had already moved on. Shown until the next action. */
-    | { kind: "overtaken"; message: string }
-    | TaskActionOutcome;
+  /** The task as last read before the answer came. */
+  read: Detail;
+  status: { kind: "sending" | "failed" } | TaskActionOutcome;
+  sinceAnswer: "unread" | "stillOffered" | "withdrawn";
 };
 
 export function useRakazoTaskActions(
@@ -65,19 +62,26 @@ export function useRakazoTaskActions(
           status.kind === "sending" &&
           (!kinds || kinds.has(request.kind)),
       ),
-    /** Forgets every answer, and every lost request, about a state the task has left. */
+    /**
+     * Forgets every answer, and every lost request, about a state the task has left. A refusal that
+     * found the task already gone from that state stays, or the next read would hide its reason.
+     */
     settle(detail: Detail, actions: TaskActions) {
       const current = attempts.flatMap((attempt): ReadonlyArray<Attempt> => {
-        const { request, read, status } = attempt;
-        if (request.taskId !== detail.id || status.kind === "overtaken") return [attempt];
+        const { request, read, status, sinceAnswer } = attempt;
+        if (request.taskId !== detail.id || sinceAnswer === "withdrawn") return [attempt];
         if (status.kind === "sending")
           return [read === detail ? attempt : { ...attempt, read: detail }];
         const lostWhileAnotherRuns =
           detail.phase === "checking" && request.kind === "check" && status.kind === "failed";
         if (lostWhileAnotherRuns || stillOffered(actions, request))
-          return [read === null || read === detail ? attempt : { ...attempt, read: null }];
-        return status.kind === "rejected" && read !== null
-          ? [{ ...attempt, status: { kind: "overtaken", message: status.message } }]
+          return [
+            read === detail || sinceAnswer === "stillOffered"
+              ? attempt
+              : { ...attempt, sinceAnswer: "stillOffered" },
+          ];
+        return status.kind === "rejected" && sinceAnswer === "unread"
+          ? [{ ...attempt, sinceAnswer: "withdrawn" }]
           : [];
       });
       if (
@@ -106,6 +110,7 @@ export function useRakazoTaskActions(
         key: attempts.find((attempt) => isLost(attempt, request))?.key ?? randomUUID(),
         read,
         status: { kind: "sending" } as const,
+        sinceAnswer: "unread" as const,
       }));
       setAttempts((shown) => [
         ...shown.filter(
@@ -287,7 +292,6 @@ export function RakazoTaskActions({
           ? gt`Rakazo didn't answer, so this run may still be going.`
           : gt`Rakazo didn't answer. A retry repeats the same request.`;
       case "rejected":
-      case "overtaken":
         return status.message;
       case "refused":
         return gt`Rakazo denied access to ${{ repository: projectName }}`;

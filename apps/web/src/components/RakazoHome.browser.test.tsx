@@ -1563,7 +1563,6 @@ it("retries a failed run, and says why when Rakazo won't", async () => {
   await expect.element(button("Stop run")).toBeVisible();
   await expect.element(button("Retry run")).not.toBeInTheDocument();
   await expect.element(screen.getByText(run.error)).not.toBeInTheDocument();
-  // The page has read no run here, and a stop must still work.
   await expect.element(button("Stop run")).not.toHaveAttribute("aria-disabled");
   await button("Stop run").click();
   await vi.waitFor(() => expect(rakazo.writes).toHaveLength(3));
@@ -1630,7 +1629,6 @@ it("recovers an interrupted task three ways, and starts over only once confirmed
   rakazo.signal("runs");
   await expect.element(confirm).not.toHaveAttribute("aria-disabled");
 
-  // The task moves on unseen, so only Rakazo can refuse, and its reason outlives the next read.
   task.version = 4;
   rakazo.controls.refuse = "This task has changed since you looked at it.";
   await userEvent.keyboard("{Enter}");
