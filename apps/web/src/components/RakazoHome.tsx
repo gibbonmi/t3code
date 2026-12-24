@@ -891,9 +891,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     if (retrying) retries.schedule(() => tryAgain());
     else retries.reset();
   });
-  const reach = useEffectEvent(() => {
-    retries.connected();
-    setOutage(null);
+  const receiveList = useEffectEvent((list: Parameters<typeof showList>[1]) => {
+    const next = showList(state, list);
+    const everyShownReadLanded = next.kind === "ready" && !next.data.outdated;
+    if (everyShownReadLanded) setOutage(null);
+    setState((shown) => showList(shown, list));
   });
   const receive = useEffectEvent(
     (next: RakazoState, chosen: RakazoSelection, entered: RakazoVisit | null) => {
@@ -932,7 +934,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         }
       }
       if (next.kind === "ready") {
-        reach();
+        setOutage(null);
+        if (signals.hasSpoken()) retries.connected();
         lastReadAt.current = new Date().toISOString();
         setJustAcceptedId(null);
       }
@@ -1003,10 +1006,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       },
       (next) => receive(next, request.selection, entered),
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
-      (list) => {
-        reach();
-        setState((shown) => showList(shown, list));
-      },
+      (list) => receiveList(list),
       setBroken,
       signals,
     );

@@ -1480,6 +1480,10 @@ type Watcher = {
   failed: (error: unknown) => void;
 };
 
+function untilOverdue(signal: AbortSignal) {
+  return AbortSignal.any([signal, AbortSignal.timeout(STREAM_SILENCE_MS)]);
+}
+
 function openSignals(client: Router, spaceId: string, silent: () => void) {
   const closed = new AbortController();
   const { signal } = closed;
@@ -1524,7 +1528,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
   const capabilities = coalescedReads(
     async () => {
       const last = known.get(spaceId);
-      const read = await readCapabilities(client, spaceId, signal);
+      const read = await readCapabilities(client, spaceId, untilOverdue(signal));
       if (signal.aborted) return;
       known.set(spaceId, { read, outdated: capabilities.isWaiting() || unannounced.size > 0 });
       if (last && (last.outdated || JSON.stringify(last.read) !== JSON.stringify(read)))
@@ -1570,6 +1574,7 @@ function openSignals(client: Router, spaceId: string, silent: () => void) {
       return silentNow;
     },
     outdateCapabilities,
+    hasSpoken: () => everSpoke,
     stillCovers: (nextClient: Router, nextSpaceId: string) =>
       !signal.aborted &&
       client === nextClient &&
@@ -1612,6 +1617,7 @@ export function workspaceSignals() {
     },
     close: () => open?.close(),
     replaceIfSilent: () => open?.replaceIfSilent() ?? false,
+    hasSpoken: () => open?.hasSpoken() ?? false,
   };
 }
 
@@ -1636,11 +1642,15 @@ export function watchProject(
     publish({ kind: "silent" });
   });
   // oxlint-disable-next-line effecttsgo/global-timers -- this reader is plain promises, without an Effect runtime
-  const untilStreamDeadline = setTimeout(
+  const readDeadline = setTimeout(
     () => void fail(new Error("Rakazo didn't answer")),
     STREAM_SILENCE_MS,
   );
-  signal.addEventListener("abort", () => clearTimeout(untilStreamDeadline));
+  signal.addEventListener("abort", () => clearTimeout(readDeadline));
+  function show(data: ProjectRead) {
+    clearTimeout(readDeadline);
+    publish({ kind: "ready", data });
+  }
   function end(error: unknown) {
     if (stopped.signal.aborted) return;
     signals.close();
@@ -1655,7 +1665,7 @@ export function watchProject(
     signals.close();
     if (!accessDenied(error)) return end(error);
     try {
-      if (await enter(stopped.signal)) end(error);
+      if (await enter(untilOverdue(stopped.signal))) end(error);
     } catch (enterError) {
       end(enterError);
     }
@@ -1669,7 +1679,6 @@ export function watchProject(
     let selection = { ...chosen, spaceId };
     if (signal.aborted) return;
     const space = signals.follow(client, spaceId);
-    clearTimeout(untilStreamDeadline);
     // Model connections change in Rakazo's settings; focus and reconnect read them again.
     const connections = readModelConnections(client, spaceId, signal);
     const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
@@ -1722,8 +1731,7 @@ export function watchProject(
         opening = null;
       }
       if (!task) {
-        const data = withTask(list, { ...unread, requestedId: selection.taskId });
-        publish({ kind: "ready", data });
+        show(withTask(list, { ...unread, requestedId: selection.taskId }));
         return;
       }
       showProject(list);
@@ -1741,8 +1749,7 @@ export function watchProject(
         if (current.aborted) return;
         opening = null;
         const readAgain = reading.list !== list;
-        if (read.evidence || !readAgain)
-          publish({ kind: "ready", data: withTask(reading.list, read) });
+        if (read.evidence || !readAgain) show(withTask(reading.list, read));
         if (readAgain) void openTask(reading.list, row);
       } catch (error) {
         if (!current.aborted) void fail(error);
@@ -1767,7 +1774,7 @@ export function watchProject(
   void enter(stopped.signal).then(
     (entered) => {
       if (entered) return start(entered).catch(fail);
-      clearTimeout(untilStreamDeadline);
+      clearTimeout(readDeadline);
       if (!stopped.signal.aborted) signals.close();
     },
     (error) => {

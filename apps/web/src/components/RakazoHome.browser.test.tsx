@@ -238,8 +238,8 @@ function serveRakazo({
   const computer = { state: "running", answers: true };
   let signals: ReadableStreamDefaultController<Uint8Array> | null = null;
   const reach = { state: "up" as "up" | "refusing" | "hanging" | "listing nothing" | "mute" };
-  const signal = (type: string) =>
-    signals?.enqueue(
+  const signal = (type: string, stream = signals) =>
+    stream?.enqueue(
       new TextEncoder().encode(`event: message\ndata: ${JSON.stringify({ json: { type } })}\n\n`),
     );
   // Whose cookies the browser holds, if anyone's.
@@ -593,21 +593,25 @@ function serveRakazo({
       case "/rpc/computer/status":
         if (!computer.answers) return unanswered(request);
         return Response.json({ json: { computerId: spaceId, state: computer.state } });
-      case "/rpc/notifications/subscribe":
+      case "/rpc/notifications/subscribe": {
+        let heartbeat: ReturnType<typeof setInterval> | undefined;
         return new Response(
           new ReadableStream<Uint8Array>({
             start: (stream) => {
               signals = stream;
               if (reach.state === "mute") return;
-              if (reach.state === "listing nothing") setInterval(() => signal("heartbeat"), 20_000);
+              if (reach.state === "listing nothing")
+                heartbeat = setInterval(() => signal("heartbeat", stream), 20_000);
               // Rakazo opens every stream by saying that anything may have changed.
               for (const type of ["roster", "capabilities", "runs", "projects"]) signal(type);
               for (const type of ["deploymentModel", "preferences"])
                 if (type !== neverAnnounced) signal(type);
             },
+            cancel: () => clearInterval(heartbeat),
           }),
           { headers: { "Content-Type": "text/event-stream" } },
         );
+      }
       default:
         throw new Error("Unexpected request " + request.url);
     }
