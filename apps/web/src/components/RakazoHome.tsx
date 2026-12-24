@@ -1173,6 +1173,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     own: ownModel,
     standingPick,
     reportsModels: data?.reportsModels ?? false,
+    unreachable,
   });
   // An unanswered switch that a later read shows was saved has nothing left to say.
   const switchFailure =

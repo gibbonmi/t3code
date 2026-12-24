@@ -2712,6 +2712,9 @@ it("keeps the open task and every draft while Rakazo restarts, and comes back by
   await expect
     .element(screen.getByRole("button", { name: /^Model for Chief/ }))
     .toHaveAccessibleName("Model for Chief: Loading…");
+  await expect
+    .element(screen.getByRole("button", { name: /^Model for the next turn/ }))
+    .toHaveAccessibleName("Model for the next turn: Loading…");
   for (const { field } of drafts) {
     await field.click();
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
