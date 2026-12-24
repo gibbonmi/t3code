@@ -23392,6 +23392,11 @@
   "487a742d61293764": ["Modell för ", ["bot"], ": ", ["model"]],
   "92b096990468b9f1": ["Rakazo erbjuder inte längre ", ["model"], "."],
   "b56a9f0d0b8ab63f": ["Modell för nästa omgång: ", ["model"]],
+  "6a37ce55cb66647d": [
+    "Rakazo svarade inte. Nästa omgång kanske inte körs på standardmodellen för ",
+    ["bot"],
+    "."
+  ],
   "a84ac765588d1857": ["Rakazo svarade inte. Nästa omgång kanske inte körs på ", ["model"], "."],
   "d32eca3e5fe3048d": "Nästa omgång",
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",

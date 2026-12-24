@@ -23258,6 +23258,11 @@
   "487a742d61293764": ["Model for ", ["bot"], ": ", ["model"]],
   "92b096990468b9f1": ["Rakazo no longer offers ", ["model"], "."],
   "b56a9f0d0b8ab63f": ["Model for the next turn: ", ["model"]],
+  "6a37ce55cb66647d": [
+    "Rakazo didn't answer. The next turn may not run on ",
+    ["bot"],
+    "'s default model."
+  ],
   "a84ac765588d1857": ["Rakazo didn't answer. The next turn may not run on ", ["model"], "."],
   "d32eca3e5fe3048d": "Next turn",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",

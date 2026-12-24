@@ -714,8 +714,9 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     if (outcome.kind === "refused") setSwitching(null);
     else if (outcome.kind === "saved") {
       setSwitching({ taskId, pick, status: { kind: "saved", version: outcome.version } });
-      if (!pick.followBot || !offer.defaultUnconfirmed)
-        warnOfSubstitute(pick, outcome.substitute, offer);
+      // Rakazo may report another default by now, and that one is still what was picked.
+      const reportsModels = state.kind === "ready" && state.data.reportsModels;
+      if (!pick.followBot || !reportsModels) warnOfSubstitute(pick, outcome.substitute, offer);
     } else {
       const message =
         outcome.kind === "rejected"
@@ -958,16 +959,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     !savesPick(nextTurn.own, heldSwitch.pick)
       ? { pick: heldSwitch.pick, status: heldSwitch.status }
       : null;
-  const failedName =
-    switchFailure &&
-    shownModelName(
-      {
-        kind:
-          switchFailure.pick.followBot && next.offer.defaultUnconfirmed ? "unconfirmed" : "runs",
-        model: switchFailure.pick,
-      },
-      task?.bot.name ?? "",
-    );
   const focusProjectId = focusAfter && "projectId" in focusAfter ? focusAfter.projectId : null;
   const focusRepositoryKey =
     focusAfter && "repositoryKey" in focusAfter ? focusAfter.repositoryKey : null;
@@ -1461,7 +1452,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                         {switchFailure && (
                           <WriteAction
                             status={switchFailure.status}
-                            failure={gt`Rakazo didn't answer. The next turn may not run on ${{ model: failedName }}.`}
+                            failure={
+                              switchFailure.pick.followBot
+                                ? gt`Rakazo didn't answer. The next turn may not run on ${{ bot: task.bot.name }}'s default model.`
+                                : gt`Rakazo didn't answer. The next turn may not run on ${{ model: modelName(t3Models, switchFailure.pick) }}.`
+                            }
                             offered={switchFailure.status.kind === "failed" && !running}
                             writing={writing}
                             idle={null}

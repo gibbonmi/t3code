@@ -151,8 +151,11 @@ export function nextTurnShown({
     model,
   });
   function show(): ShownModel | null {
-    if (standingPick)
-      return standingPick.followBot && byDefault ? byDefault : checkedHere(standingPick);
+    if (standingPick?.followBot)
+      return (
+        byDefault ?? (bot?.model ? checkedHere(bot.model) : { kind: "unnamed", follows: "bot" })
+      );
+    if (standingPick) return checkedHere(standingPick);
     if (!nextTurn) return null;
     const { runs } = nextTurn;
     const chosen = own ?? bot?.model ?? null;

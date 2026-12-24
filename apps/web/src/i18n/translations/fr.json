@@ -23659,6 +23659,11 @@
   "487a742d61293764": ["Modèle pour ", ["bot"], " : ", ["model"]],
   "92b096990468b9f1": ["Rakazo ne propose plus ", ["model"], "."],
   "b56a9f0d0b8ab63f": ["Modèle pour le prochain tour : ", ["model"]],
+  "6a37ce55cb66647d": [
+    "Rakazo n'a pas répondu. Le prochain tour n'utilisera peut-être pas le modèle par défaut de ",
+    ["bot"],
+    "."
+  ],
   "a84ac765588d1857": [
     "Rakazo n'a pas répondu. Le prochain tour n'utilisera peut-être pas ",
     ["model"],

@@ -23560,6 +23560,11 @@
   "487a742d61293764": ["Modelo para ", ["bot"], ": ", ["model"]],
   "92b096990468b9f1": ["O Rakazo não oferece mais ", ["model"], "."],
   "b56a9f0d0b8ab63f": ["Modelo para o próximo turno: ", ["model"]],
+  "6a37ce55cb66647d": [
+    "O Rakazo não respondeu. O próximo turno pode não usar o modelo padrão de ",
+    ["bot"],
+    "."
+  ],
   "a84ac765588d1857": ["O Rakazo não respondeu. O próximo turno pode não usar ", ["model"], "."],
   "d32eca3e5fe3048d": "Próximo turno",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
