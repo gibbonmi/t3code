@@ -152,7 +152,7 @@ function WriteAction({
   offered,
   writing,
   outdated = false,
-  repeatable = true,
+  repeatable = false,
   idle,
   busy,
   onPress,
@@ -1144,12 +1144,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       (evidence?.kind === "current" && accepting.candidateId === task.activeCandidateId))
       ? accepting
       : null;
-  const acceptTarget =
-    heldAccept && heldAccept.status.kind !== "rejected"
-      ? heldAccept
-      : evidence?.kind === "current" && evidence.accept?.candidateId !== justAcceptedId
-        ? evidence.accept
-        : null;
+  const acceptOffer =
+    evidence?.kind === "current" && evidence.accept?.candidateId !== justAcceptedId
+      ? evidence.accept
+      : null;
+  const acceptTarget = heldAccept?.status.kind === "sending" ? heldAccept : acceptOffer;
   const taskUrl =
     project && task
       ? `${origin}/app/projects/${encodeURIComponent(project.id)}/tasks/${encodeURIComponent(task.id)}`
@@ -1854,6 +1853,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                         )}
                         <WriteAction
                           status={heldAccept?.status}
+                          failure={
+                            acceptOffer ? undefined : (
+                              <T>Rakazo didn't answer. This change may not be accepted.</T>
+                            )
+                          }
                           offered={acceptTarget !== null}
                           writing={writing || unreachable}
                           outdated={data.outdated}
