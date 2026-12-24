@@ -1,4 +1,4 @@
-import type { Detail, rakazoClient } from "@t3tools/client-runtime/rakazo";
+import type { Detail, rakazoClient, RakazoTask } from "@t3tools/client-runtime/rakazo";
 import type { TaskRun } from "@t3tools/client-runtime/rakazo-chat";
 import {
   runTaskAction,
@@ -43,8 +43,16 @@ type Attempt = {
   /** The task as last read before the answer came. */
   read: Detail;
   status: { kind: "sending" | "failed" } | TaskActionOutcome;
-  sinceAnswer: "unread" | "stillOffered" | "withdrawn";
+  sinceAnswer: "unread" | "stillOffered" | { withdrawnIn: string };
 };
+
+function stageOf({
+  phase,
+  workspaceGeneration,
+  activePlanVersion,
+}: Pick<RakazoTask, "phase" | "workspaceGeneration" | "activePlanVersion">) {
+  return JSON.stringify([phase, workspaceGeneration, activePlanVersion]);
+}
 
 export function useRakazoTaskActions(
   client: ReturnType<typeof rakazoClient> | undefined,
@@ -64,24 +72,30 @@ export function useRakazoTaskActions(
       ),
     /**
      * Forgets every answer, and every lost request, about a state the task has left. A refusal that
-     * found the task already gone from that state stays, or the next read would hide its reason.
+     * found the task already gone from that state stays until the task moves on again, or the next
+     * read would hide its reason.
      */
-    settle(detail: Detail, actions: TaskActions) {
+    settle(rows: ReadonlyArray<RakazoTask>, detail: Detail | null, actions: TaskActions | null) {
       const current = attempts.flatMap((attempt): ReadonlyArray<Attempt> => {
         const { request, read, status, sinceAnswer } = attempt;
-        if (request.taskId !== detail.id || sinceAnswer === "withdrawn") return [attempt];
+        const open = detail?.id === request.taskId ? detail : null;
+        if (typeof sinceAnswer === "object") {
+          const seen = open ?? rows.find((row) => row.id === request.taskId);
+          return !seen || sinceAnswer.withdrawnIn === stageOf(seen) ? [attempt] : [];
+        }
+        if (!open || !actions) return [attempt];
         if (status.kind === "sending")
-          return [read === detail ? attempt : { ...attempt, read: detail }];
+          return [read === open ? attempt : { ...attempt, read: open }];
         const lostWhileAnotherRuns =
-          detail.phase === "checking" && request.kind === "check" && status.kind === "failed";
+          open.phase === "checking" && request.kind === "check" && status.kind === "failed";
         if (lostWhileAnotherRuns || stillOffered(actions, request))
           return [
-            read === detail || sinceAnswer === "stillOffered"
+            read === open || sinceAnswer === "stillOffered"
               ? attempt
               : { ...attempt, sinceAnswer: "stillOffered" },
           ];
         return status.kind === "rejected" && sinceAnswer === "unread"
-          ? [{ ...attempt, sinceAnswer: "withdrawn" }]
+          ? [{ ...attempt, sinceAnswer: { withdrawnIn: stageOf(open) } }]
           : [];
       });
       if (

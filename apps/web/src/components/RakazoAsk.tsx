@@ -4,8 +4,9 @@ import {
   T3_CODE_CONNECTION,
   type AskRequest,
   type ModelConnections,
-  type workspaceBots,
+  type WorkspaceBot,
 } from "@t3tools/client-runtime/rakazo";
+import { askModel } from "@t3tools/client-runtime/rakazo-models";
 import { T, useGT, Var } from "gt-react";
 import { ArrowUpRightIcon, CircleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -13,23 +14,19 @@ import { usePrimarySettings } from "../hooks/useSettings";
 import { randomUUID } from "../lib/utils";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
 import {
-  keptPick,
   liveT3Models,
   modelName,
-  offeredModel,
   replayOf,
   sentModel,
   settleAsk,
   type T3Catalog,
 } from "./RakazoAsk.logic";
-import { RakazoModelPicker, useSubstituteWarning } from "./RakazoModelPicker";
+import { RakazoModelPicker, useShownModelName, useSubstituteWarning } from "./RakazoModelPicker";
 import type { RakazoVisit, SavedAsk } from "./RakazoVisit";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
-
-type Bot = ReturnType<typeof workspaceBots>[number];
 
 /** The models this T3's own providers can run now. */
 export function useLiveT3Models() {
@@ -59,7 +56,7 @@ export function RakazoAsk({
   origin: string;
   workspace: { id: string };
   project: { id: string; name: string };
-  bots: ReadonlyArray<Bot>;
+  bots: ReadonlyArray<WorkspaceBot>;
   connections: ModelConnections | null;
   t3Models: T3Catalog;
   onCreated: (taskId: string) => void;
@@ -87,6 +84,7 @@ export function RakazoAsk({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a request for a project the person left must not land in the one they opened
   useEffect(() => () => sending.current?.abort(), []);
   const warnOfSubstitute = useSubstituteWarning(t3Models);
+  const shownModelName = useShownModelName(t3Models);
   function edit(change: SavedAsk) {
     save(change);
     if (status.kind === "rejected") setStatus({ kind: "idle" });
@@ -103,18 +101,18 @@ export function RakazoAsk({
   const botName = bot?.name ?? recipient.name;
   const offer = t3CodeModels(connections, t3Models, bot?.model ?? null);
   const { connected, models, notRunning, shared } = offer;
-  // Each bot starts on its own model. One Rakazo can't run now stays named, never swapped.
   const picked = saved.models?.[recipient.id] ?? sentModel(unsettled, recipient.id, prompt);
-  const wanted = picked ?? bot?.model ?? null;
-  const choice = picked ? keptPick(offer, picked) : offeredModel(offer, wanted);
+  const asks = askModel(offer, bot, picked);
+  const { shown, sends: choice } = asks;
+  const nothingToPick = !asks.offer.models.length && !asks.offer.botDefault;
   const request: AskRequest | null =
-    bot && choice && prompt
+    bot && prompt && asks.ready
       ? {
           spaceId: workspace.id,
           projectId: project.id,
           botId: bot.id,
           prompt,
-          model: {
+          model: choice && {
             provider: choice.provider,
             modelId: choice.modelId,
             thinkingLevel: choice.thinkingLevel,
@@ -129,7 +127,7 @@ export function RakazoAsk({
   const unanswered = replay !== null && !replay.answered && status.kind === "idle";
 
   async function ask() {
-    if (!request || !choice || sending.current) return;
+    if (!request || sending.current) return;
     const sent = replay ?? { request, clientNonce: `t3:${randomUUID()}` };
     // Until Rakazo answers, leaving the page counts as no answer.
     save({ unsettled: settleAsk(unsettled, sent, "failed") });
@@ -152,10 +150,11 @@ export function RakazoAsk({
     }
     if (outcome.kind === "unavailable") {
       // The new read names the model as unavailable until another is picked.
-      setStatus({
-        kind: "rejected",
-        message: gt`Rakazo no longer offers ${{ model: modelName(t3Models, choice) }}.`,
-      });
+      if (choice)
+        setStatus({
+          kind: "rejected",
+          message: gt`Rakazo no longer offers ${{ model: modelName(t3Models, choice) }}.`,
+        });
       onUnavailable();
       return;
     }
@@ -174,7 +173,7 @@ export function RakazoAsk({
     }
     save({ text: "" });
     setStatus({ kind: "idle" });
-    warnOfSubstitute(choice, outcome.substitute, offer);
+    if (choice) warnOfSubstitute(choice, outcome.substitute, offer);
     onCreated(outcome.taskId);
   }
 
@@ -297,15 +296,18 @@ export function RakazoAsk({
             </Select>
           </div>
         )}
+        {bot && nothingToPick && asks.followsRakazo && shown.kind !== "none" && (
+          <span className="wrap-anywhere text-sm">{shownModelName(shown, botName)}</span>
+        )}
         {bot && (
           <RakazoModelPicker
             // Another bot's models are another list, so an open picker never carries over.
             key={bot.id}
             t3Models={t3Models}
-            offer={offer}
+            offer={asks.offer}
             botName={botName}
-            value={wanted}
-            current={choice}
+            value={shown}
+            current={asks.current}
             disabled={busy}
             size="sm"
             popupAlign="start"
@@ -313,7 +315,8 @@ export function RakazoAsk({
             popupSide="bottom"
             labelFor={(model) => gt`Model for ${{ bot: botName }}: ${{ model }}`}
             onPick={(pick) => {
-              edit({ models: { ...saved.models, [bot.id]: pick } });
+              const next = asks.hasDefault && pick.followBot ? "default" : pick;
+              edit({ models: { ...saved.models, [bot.id]: next } });
             }}
           />
         )}

@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./rakazo": "./src/rakazo.ts",
+    "./rakazo-models": "./src/rakazoModels.ts",
     "./rakazo-task-actions": "./src/rakazoTaskActions.ts",
     "./rakazo-chat": "./src/rakazoChat.ts",
     "./rakazo-reply": "./src/rakazoReply.ts",

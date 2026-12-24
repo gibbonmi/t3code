@@ -11211,6 +11211,7 @@
   ],
   "fc3b6bf340ccc47b": "Ścieżka obszaru roboczego",
   "acd51e3666266cfb": "Wybierz model",
+  "782772e3ec937374": [["model"], " (niepotwierdzony)"],
   "f0f22d966c050355": "Zatrzymano uruchomienie",
   "6d512083f7ffb973": "Rakazo nie odpowiedziało, więc to uruchomienie może nadal trwać.",
   "e1f55ea3dcd176b6": "Rakazo nie odpowiedziało. Ponowna próba powtórzy to samo żądanie.",
@@ -25100,6 +25101,8 @@
   "980038ebe41189f1": ["Domyślny dla ", ["bot"], " · ", ["model"]],
   "37e0277d835b3ebf": ["Rakazo używa ", ["model"], ", nie ", ["chosen"]],
   "2cf97df03d3ad400": ["Rakazo nie zachowało ", ["chosen"], " dla tego zadania"],
+  "b0521e70e316e92c": ["Domyślny dla ", ["bot"], " (niepotwierdzony)"],
+  "8964b719021462e2": "Model niepotwierdzony",
   "423bb4b2ab5ce085": ["Zapytaj ", ["bot"]],
   "602e328339cd9567": ["Co ", ["bot"], " ma zmienić w ", ["project"], "?"],
   "fdb07d6509f37d90": "Bot",
@@ -25185,6 +25188,11 @@
   "487a742d61293764": ["Model dla ", ["bot"], ": ", ["model"]],
   "92b096990468b9f1": ["Rakazo nie oferuje już modelu ", ["model"], "."],
   "b56a9f0d0b8ab63f": ["Model na następną turę: ", ["model"]],
+  "6a37ce55cb66647d": [
+    "Rakazo nie odpowiedziało. Następna tura może nie użyć domyślnego modelu bota ",
+    ["bot"],
+    "."
+  ],
   "a84ac765588d1857": [
     "Rakazo nie odpowiedziało. Następna tura może nie użyć modelu ",
     ["model"],

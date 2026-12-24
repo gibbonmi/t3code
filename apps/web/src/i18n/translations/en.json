@@ -10070,6 +10070,7 @@
   ],
   "fc3b6bf340ccc47b": "Workspace path",
   "acd51e3666266cfb": "Choose model",
+  "782772e3ec937374": [["model"], " (not confirmed)"],
   "f0f22d966c050355": "Run stopped",
   "6d512083f7ffb973": "Rakazo didn't answer, so this run may still be going.",
   "e1f55ea3dcd176b6": "Rakazo didn't answer. A retry repeats the same request.",
@@ -23163,6 +23164,8 @@
   "980038ebe41189f1": [["bot"], " default · ", ["model"]],
   "37e0277d835b3ebf": ["Rakazo runs ", ["model"], ", not ", ["chosen"]],
   "2cf97df03d3ad400": ["Rakazo didn't keep ", ["chosen"], " for this task"],
+  "b0521e70e316e92c": [["bot"], " default (not confirmed)"],
+  "8964b719021462e2": "Model not confirmed",
   "423bb4b2ab5ce085": ["Ask ", ["bot"]],
   "602e328339cd9567": ["What should ", ["bot"], " change in ", ["project"], "?"],
   "fdb07d6509f37d90": "Bot",
@@ -23255,6 +23258,11 @@
   "487a742d61293764": ["Model for ", ["bot"], ": ", ["model"]],
   "92b096990468b9f1": ["Rakazo no longer offers ", ["model"], "."],
   "b56a9f0d0b8ab63f": ["Model for the next turn: ", ["model"]],
+  "6a37ce55cb66647d": [
+    "Rakazo didn't answer. The next turn may not run on ",
+    ["bot"],
+    "'s default model."
+  ],
   "a84ac765588d1857": ["Rakazo didn't answer. The next turn may not run on ", ["model"], "."],
   "d32eca3e5fe3048d": "Next turn",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",

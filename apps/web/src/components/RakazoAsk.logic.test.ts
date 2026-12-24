@@ -5,6 +5,7 @@ import {
   t3CodeModels,
   type TaskModel,
 } from "@t3tools/client-runtime/rakazo";
+import { keptPick, offeredModel } from "@t3tools/client-runtime/rakazo-models";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -15,11 +16,9 @@ import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contrac
 import { expect, it } from "vite-plus/test";
 import {
   effortModel,
-  keptPick,
   liveT3Models,
   modelName,
   offeredCatalog,
-  offeredModel,
   replayOf,
   sentModel,
   settleAsk,
@@ -238,6 +237,11 @@ it("replays a key only for the same ask, and calls it unanswered only when no re
   expect(sentModel(lost, "chief", "Fix the clock")).toEqual(onOpus.request.model);
   expect(sentModel(lost, "chief", "Fix the clock now")).toBeNull();
   expect(sentModel(lost, "builder", "Fix the clock")).toBeNull();
+  const leftToRakazo = { request: { ...onOpus.request, model: null }, clientNonce: "t3:default" };
+  const lostDefault = settleAsk([], leftToRakazo, "failed");
+  expect(sentModel(lostDefault, "chief", "Fix the clock")).toBe("default");
+  expect(replayOf(lostDefault, leftToRakazo.request)?.clientNonce).toBe("t3:default");
+  expect(replayOf(lostDefault, onOpus.request)).toBeNull();
 
   // Trying another model doesn't forget the first ask, which may have saved a task.
   expect(replayOf(lost, onGpt.request)).toBeNull();
@@ -271,7 +275,9 @@ it("sends a retry as it first went out, or waits for a new pick when its effort 
       model,
     };
     const unsettled = settleAsk([], { request, clientNonce: "t3:first" }, "failed");
-    return { request, unsettled, sent: sentModel(unsettled, "chief", "Fix the clock")! };
+    const sent = sentModel(unsettled, "chief", "Fix the clock");
+    if (!sent || sent === "default") throw new Error("Expected the model it was sent on");
+    return { request, unsettled, sent };
   };
 
   const onT3 = { provider: "openai-compatible", modelId: opus.modelId, thinkingLevel: null };

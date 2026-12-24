@@ -10294,6 +10294,7 @@
   ],
   "fc3b6bf340ccc47b": "Chemin de l’espace de travail",
   "acd51e3666266cfb": "Choisir un modèle",
+  "782772e3ec937374": [["model"], " (non confirmé)"],
   "f0f22d966c050355": "Exécution arrêtée",
   "6d512083f7ffb973": "Rakazo n'a pas répondu : cette exécution est peut-être encore en cours.",
   "e1f55ea3dcd176b6": "Rakazo n'a pas répondu. Réessayer renvoie la même requête.",
@@ -23571,6 +23572,8 @@
   "980038ebe41189f1": ["Par défaut de ", ["bot"], " · ", ["model"]],
   "37e0277d835b3ebf": ["Rakazo utilise ", ["model"], ", pas ", ["chosen"]],
   "2cf97df03d3ad400": ["Rakazo n'a pas conservé ", ["chosen"], " pour cette tâche"],
+  "b0521e70e316e92c": ["Par défaut de ", ["bot"], " (non confirmé)"],
+  "8964b719021462e2": "Modèle non confirmé",
   "423bb4b2ab5ce085": ["Demander à ", ["bot"]],
   "602e328339cd9567": ["Que doit modifier ", ["bot"], " dans ", ["project"], " ?"],
   "fdb07d6509f37d90": "Bot",
@@ -23656,6 +23659,11 @@
   "487a742d61293764": ["Modèle pour ", ["bot"], " : ", ["model"]],
   "92b096990468b9f1": ["Rakazo ne propose plus ", ["model"], "."],
   "b56a9f0d0b8ab63f": ["Modèle pour le prochain tour : ", ["model"]],
+  "6a37ce55cb66647d": [
+    "Rakazo n'a pas répondu. Le prochain tour n'utilisera peut-être pas le modèle par défaut de ",
+    ["bot"],
+    "."
+  ],
   "a84ac765588d1857": [
     "Rakazo n'a pas répondu. Le prochain tour n'utilisera peut-être pas ",
     ["model"],

@@ -6,7 +6,7 @@ import { createStore, type StoreApi } from "zustand";
 export type SavedAsk = {
   text?: string;
   bot?: { id: string; name: string };
-  models?: Readonly<Record<string, TaskModelPick>>;
+  models?: Readonly<Record<string, TaskModelPick | "default">>;
   /** Asks no created task has settled. Each may have saved one, so the same ask replays its key. */
   unsettled?: ReadonlyArray<{ request: AskRequest; clientNonce: string; answered: boolean }>;
 };
