@@ -2772,7 +2772,7 @@ function expectGrowingWaits(attempts: ReadonlyArray<number>, lostAt: number, ans
   const waits = later.map((at, index) => at - [first, ...later][index]! - answerTime);
   expect(waits.length).toBeGreaterThanOrEqual(7);
   for (const [index, wait] of waits.entries()) {
-    const longest = Math.min(300_000, 4_000 * 2 ** index);
+    const longest = Math.min(32_000, 4_000 * 2 ** index);
     expect(wait).toBeGreaterThanOrEqual(longest / 2 - lag);
     expect(wait).toBeLessThan(longest + lag);
   }
