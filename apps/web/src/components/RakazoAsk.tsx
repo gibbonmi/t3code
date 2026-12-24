@@ -47,6 +47,7 @@ export function RakazoAsk({
   project,
   bots,
   connections,
+  newTaskModelsOutdated,
   t3Models,
   onCreated,
   onDenied,
@@ -58,6 +59,7 @@ export function RakazoAsk({
   project: { id: string; name: string };
   bots: ReadonlyArray<WorkspaceBot>;
   connections: ModelConnections | null;
+  newTaskModelsOutdated: boolean;
   t3Models: T3Catalog;
   onCreated: (taskId: string) => void;
   onDenied: () => void;
@@ -102,7 +104,7 @@ export function RakazoAsk({
   const offer = t3CodeModels(connections, t3Models, bot?.model ?? null);
   const { connected, models, notRunning, shared } = offer;
   const picked = saved.models?.[recipient.id] ?? sentModel(unsettled, recipient.id, prompt);
-  const asks = askModel(offer, bot, picked);
+  const asks = askModel(offer, bot, picked, newTaskModelsOutdated);
   const { shown, sends: choice } = asks;
   const nothingToPick = !asks.offer.models.length && !asks.offer.botDefault;
   const request: AskRequest | null =

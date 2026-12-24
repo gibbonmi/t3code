@@ -23611,6 +23611,7 @@
   ],
   "400aaaf85b8201e2": "Ouvrir Rakazo",
   "301c361b5a75fbb9": "Demande en cours…",
+  "98be9ff77c150537": ["Vous avez approuvé le plan v", ["version"]],
   "91e0ff20ea80c1e4": ["Conversation avec ", ["bot"]],
   "c1823b57fcb63c04": ["Messages avec ", ["bot"]],
   "b1c9796c0d078985": ["Message à ", ["bot"]],
@@ -23624,6 +23625,14 @@
   "d807e2b1f5980cf0": ["Accepté sur ", ["branch"]],
   "1e3d0484912fe886": "Cette modification n'est pas acceptée dans Rakazo. Vérifiez-la avant de l'accepter à nouveau.",
   "28bbfdc488dba5a8": ["Approuver le plan v", ["version"]],
+  "0a892fe8498f1481": [
+    "Le plan v",
+    ["version"],
+    " est approuvé. ",
+    ["bot"],
+    " attend encore votre réponse pour continuer."
+  ],
+  "76dbc7cd2e4259d7": ["Le plan v", ["version"], " est approuvé. ", ["bot"], " démarre…"],
   "eafd43ccc01b3a32": "Rakazo n'a pas répondu. Réessayer renvoie la même requête.",
   "5012a6581e6c83ee": "Ouvrez l’ordinateur dans Rakazo et redémarrez-le. Si cela échoue, restaurez sa dernière sauvegarde.",
   "30ff41e82482fa32": "Approbation…",

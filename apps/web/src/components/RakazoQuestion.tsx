@@ -7,9 +7,12 @@ import {
   type QuestionField,
 } from "@t3tools/client-runtime/rakazo-chat";
 import type { Attempt, Refusal } from "@t3tools/client-runtime/rakazo-reply";
+import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { T, useGT } from "gt-react";
 import { ArrowUpRightIcon, CircleAlertIcon } from "lucide-react";
 import { useId, useRef } from "react";
+import ChatMarkdown from "./ChatMarkdown";
+import { MESSAGE_HEADING_LEVEL } from "./chat/TimelineRowParts";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
@@ -19,6 +22,19 @@ import { Textarea } from "./ui/textarea";
 
 const INPUT_TYPES = { email: "email", uri: "url", date: "date", "date-time": "datetime-local" };
 const OWN_WORDS = "words";
+
+export function BotText({ text }: { text: string }) {
+  return (
+    <ChatMarkdown
+      text={text}
+      // A Rakazo bot's paths name no folder T3 can open.
+      cwd={undefined}
+      parseRawHtml={false}
+      lineBreaks={shouldPreserveAssistantLineBreaks(text)}
+      headingLevelOffset={MESSAGE_HEADING_LEVEL}
+    />
+  );
+}
 
 export function RefusalWords({
   refusal,
@@ -132,7 +148,7 @@ export function RakazoQuestion({
   botName,
   project,
   taskUrl,
-  canAnswer,
+  waitsFor,
   draft,
   answer: status,
   onDraft,
@@ -143,7 +159,7 @@ export function RakazoQuestion({
   botName: string;
   project: { name: string };
   taskUrl: string;
-  canAnswer: boolean;
+  waitsFor: "chat" | "work" | null;
   draft: FormDraft | undefined;
   answer: Attempt | undefined;
   onDraft: (draft: FormDraft) => void;
@@ -155,7 +171,7 @@ export function RakazoQuestion({
   const card = useRef<HTMLElement>(null);
   const { asks } = question;
   const busy = status?.kind === "sending";
-  const off = busy || !canAnswer || question.state !== "open";
+  const off = busy || waitsFor !== null || question.state !== "open";
   const form = asks.kind === "form" ? (draft ?? formDraft(asks.fields)) : {};
   const words = typeof draft?.[OWN_WORDS] === "string" ? draft[OWN_WORDS] : "";
   function answer(next: Answer) {
@@ -176,7 +192,11 @@ export function RakazoQuestion({
         {gt`${{ bot: botName }} needs your answer`}
       </h3>
       {asks.kind === "form" && <p className="text-muted-foreground text-xs">{asks.source}</p>}
-      <p className="whitespace-pre-wrap">{question.text}</p>
+      {asks.kind === "form" ? (
+        <p className="whitespace-pre-wrap">{question.text}</p>
+      ) : (
+        <BotText text={question.text} />
+      )}
       {question.detail && (
         <pre
           tabIndex={0}
@@ -274,9 +294,13 @@ export function RakazoQuestion({
           <ArrowUpRightIcon className="size-3.5" />
         </a>
       )}
-      {!canAnswer && asks.kind !== "elsewhere" && (
+      {waitsFor && asks.kind !== "elsewhere" && (
         <p className="text-muted-foreground text-xs">
-          <T>Answers can be sent once the conversation is read.</T>
+          {waitsFor === "chat" ? (
+            <T>Answers can be sent once the conversation is read.</T>
+          ) : (
+            <T>Available when the current work ends.</T>
+          )}
         </p>
       )}
       {status && status.kind !== "sending" && status.kind !== "sent" && (

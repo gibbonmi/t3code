@@ -153,7 +153,11 @@ export function effortModel(model: T3Model, choice: ModelChoice): ServerProvider
 
 /** The model and effort in the words T3's picker uses, also for a model it no longer offers. */
 export function modelName(catalog: T3Catalog, model: TaskModel) {
-  if (model.provider !== COMPATIBLE_PROVIDER) return model.modelId;
+  if (model.provider !== COMPATIBLE_PROVIDER)
+    return (
+      catalog.entries.flatMap((entry) => entry.models).find((item) => item.slug === model.modelId)
+        ?.name ?? model.modelId
+    );
   const live = catalog.models.find((item) => item.modelId === model.modelId);
   if (live) {
     const effort = live.effort?.options.find((option) => option.id === model.thinkingLevel);

@@ -3,6 +3,7 @@ import {
   approvePlan,
   desktopSession,
   importRepository,
+  missingGrants,
   rakazoClient,
   readAccount,
   savesPick,
@@ -21,8 +22,13 @@ import {
   type ReadRequest,
   type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
+import type { TaskChat } from "@t3tools/client-runtime/rakazo-chat";
 import { type BotOffer, nextTurnShown } from "@t3tools/client-runtime/rakazo-models";
-import { taskActions, type TaskOffer } from "@t3tools/client-runtime/rakazo-task-actions";
+import {
+  planStanding,
+  taskActions,
+  type TaskOffer,
+} from "@t3tools/client-runtime/rakazo-task-actions";
 import { T, useGT, useLocale } from "gt-react";
 import {
   ArchiveRestoreIcon,
@@ -50,7 +56,14 @@ import { RakazoChat } from "./RakazoChat";
 import { RakazoModelPicker, useShownModelName, useSubstituteWarning } from "./RakazoModelPicker";
 import { RakazoPlan } from "./RakazoPlan";
 import { RakazoTaskActions, useRakazoTaskActions } from "./RakazoTaskActions";
-import { forgetVisit, openVisit, type RakazoVisit } from "./RakazoVisit";
+import {
+  changeReply,
+  forgetVisit,
+  openVisit,
+  replyKeyOf,
+  type RakazoVisit,
+  useMustWait,
+} from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -184,6 +197,57 @@ function WriteAction({
           </Button>
         </div>
       )}
+    </>
+  );
+}
+
+function PlanWriteAction({
+  visit,
+  replyKey,
+  phase,
+  chat,
+  approval,
+  status,
+  writing,
+  outdated,
+  repeatable,
+  onApprove,
+}: {
+  visit: RakazoVisit;
+  replyKey: string;
+  phase: string;
+  chat: TaskChat | null;
+  approval: PlanApproval | null;
+  status: WriteStatus | undefined;
+  writing: boolean;
+  outdated: boolean;
+  repeatable: boolean;
+  onApprove: (approval: PlanApproval) => void;
+}) {
+  const gt = useGT();
+  const mustWait = useMustWait("approve", visit, replyKey, phase, chat);
+  return (
+    <>
+      {approval && mustWait && status?.kind !== "sending" && (
+        <p className="text-muted-foreground text-sm">
+          <T>Available when the current work ends.</T>
+        </p>
+      )}
+      <WriteAction
+        status={status}
+        offered={approval !== null}
+        writing={writing || mustWait}
+        outdated={outdated}
+        repeatable={repeatable}
+        idle={
+          <>
+            <CheckIcon />
+            {gt`Approve plan v${{ version: approval?.planVersion ?? 0 }}`}
+          </>
+        }
+        busy={<T>Approving…</T>}
+        onPress={() => approval && onApprove(approval)}
+      />
     </>
   );
 }
@@ -617,12 +681,20 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   }
 
   function approve(spaceId: string, project: { name: string }, approval: PlanApproval) {
-    if (!client || pendingWrite.current) return;
+    if (!visit || pendingWrite.current) return;
     const run = new AbortController();
     pendingWrite.current = run;
     setApproving({ approval, status: { kind: "sending" } });
-    void approvePlan(client, spaceId, approval, run.signal).then(
+    // Kept with the visit, since a person can leave this page and come back to answer meanwhile.
+    const setInFlight = (inFlight: boolean) =>
+      changeReply(visit, replyKeyOf(spaceId, approval.taskId), (reply) => ({
+        ...reply,
+        approving: inFlight,
+      }));
+    setInFlight(true);
+    void approvePlan(visit.rakazo, spaceId, approval, run.signal).then(
       (outcome) => {
+        setInFlight(false);
         if (pendingWrite.current !== run) return;
         pendingWrite.current = null;
         const message = refusalOf(outcome, project);
@@ -631,6 +703,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         retry();
       },
       () => {
+        setInFlight(false);
         if (pendingWrite.current !== run) return;
         pendingWrite.current = null;
         setApproving({ approval, status: { kind: "failed" } });
@@ -799,6 +872,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     },
   );
 
+  const isShown = useEffectEvent(() => state.kind === "ready");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
   useEffect(() => {
     opened.current = request;
@@ -809,7 +883,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         const owner = session ? session.resumeId : await readAccount(connection, signal);
         signal.throwIfAborted();
         entered = enter(owner, entered);
-        return entered && { client: entered.rakazo, ...request };
+        return entered && { client: entered.rakazo, ...request, stillShown: isShown() };
       },
       (next) => receive(next, request.selection, entered),
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
@@ -841,7 +915,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const detail = evidence && "detail" in evidence ? evidence.detail : null;
   const actions = detail && taskActions(detail, run);
   taskControls.settle(data?.tasks ?? [], detail, actions);
-  const planned = evidence && "approval" in evidence ? evidence : null;
+  const planned = evidence && "runIsOpen" in evidence ? evidence : null;
   const tasks = data?.tasks ?? [];
   const term = query.trim().toLowerCase();
   const brokenComputers = broken && broken.spaceId === data?.workspace.id ? broken.computers : [];
@@ -884,12 +958,18 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     accepting?.status.kind === "sending" ||
     switching?.status.kind === "sending" ||
     taskControls.isSending(task?.id);
+  const standing = planned && planStanding(planned, approved);
+  const grantsMissing =
+    detail !== null &&
+    planned?.plan != null &&
+    missingGrants(detail, planned.plan).grants.length > 0;
   // Once a grant has landed the task reads "stopped", and only an unchanged newest prompt shows that
-  // nothing went on since.
+  // nothing went on since. Beside a question it still reads "asking".
   const retryStands =
     planned?.plan != null &&
     planned.plan.version === approving?.approval.planVersion &&
-    (planned.approval !== null ||
+    (standing?.kind === "offered" ||
+      (standing?.kind === "needs_answer" && approving.approval.besideQuestion && grantsMissing) ||
       (task?.status === "stopped" &&
         planned.promptSeq !== null &&
         planned.promptSeq === approving.approval.promptSeq));
@@ -899,20 +979,21 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     (approving.status.kind !== "failed" || retryStands)
       ? approving
       : null;
-  // Rakazo never takes an approval back to a draft, so a read that still offers it began before it.
-  const offeredApproval =
-    planned?.approval &&
-    (planned.approval.taskId !== approved?.taskId ||
-      planned.approval.continueNonce !== approved.continueNonce)
-      ? planned.approval
-      : null;
   const approval =
-    offeredApproval ??
-    (heldApproval && heldApproval.status.kind !== "rejected" ? heldApproval.approval : null);
-  // Beside a change, only a plan still to be approved says something the change doesn't.
+    standing?.kind === "offered"
+      ? standing.approval
+      : heldApproval && heldApproval.status.kind !== "rejected"
+        ? heldApproval.approval
+        : null;
+  // Beside a change, only a plan that is newer says something the change doesn't.
   const shownPlan =
-    planned?.kind === "plan" || planned?.plan?.status === "draft" || heldApproval
-      ? planned?.plan
+    planned &&
+    (planned.kind === "plan" ||
+      planned.plan?.status === "draft" ||
+      heldApproval ||
+      standing?.kind === "offered" ||
+      (standing && planned.planIsNew))
+      ? planned.plan
       : null;
   const heldAccept =
     accepting &&
@@ -1131,6 +1212,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                 project={project}
                 bots={data.bots.filter((bot) => !bot.archived)}
                 connections={data.modelConnections}
+                newTaskModelsOutdated={data.newTaskModelsOutdated}
                 t3Models={t3Models}
                 onCreated={(taskId) => {
                   setQuery("");
@@ -1499,25 +1581,28 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             outdated={data.outdated}
                           />
                         )}
-                        {shownPlan && (
+                        {visit && shownPlan && (
                           <RakazoPlan plan={shownPlan}>
-                            <WriteAction
+                            <PlanWriteAction
+                              visit={visit}
+                              replyKey={replyKeyOf(data.workspace.id, task.id)}
+                              phase={task.phase}
+                              chat={data.chat}
+                              approval={approval}
                               status={heldApproval?.status}
-                              offered={approval !== null}
                               writing={writing}
                               outdated={data.outdated}
                               repeatable={!data.wentOn}
-                              idle={
-                                <>
-                                  <CheckIcon />
-                                  {gt`Approve plan v${{ version: approval?.planVersion ?? 0 }}`}
-                                </>
-                              }
-                              busy={<T>Approving…</T>}
-                              onPress={() =>
-                                approval && approve(data.workspace.id, project, approval)
-                              }
+                              onApprove={(next) => approve(data.workspace.id, project, next)}
                             />
+                            {standing && standing.kind !== "offered" && !heldApproval && (
+                              <p className="flex items-start gap-1.5 text-sm">
+                                <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-success-foreground" />
+                                {standing.kind === "needs_answer"
+                                  ? gt`Plan v${{ version: shownPlan.version }} is approved. ${{ bot: task.bot.name }} still needs your answer to go on.`
+                                  : gt`Plan v${{ version: shownPlan.version }} is approved. ${{ bot: task.bot.name }} is starting…`}
+                              </p>
+                            )}
                           </RakazoPlan>
                         )}
                         {evidence?.kind === "changed" ? (
@@ -1649,7 +1734,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             task={task}
                             chat={data.chat}
                             errorShownWithRetry={Boolean(actions?.retry?.error)}
-                            mustWait={
+                            taskIsBusy={
                               switchSending || taskControls.isSending(task.id, HOLDS_MESSAGES)
                             }
                             taskUrl={taskUrl}

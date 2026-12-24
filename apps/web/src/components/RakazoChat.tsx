@@ -26,29 +26,30 @@ import {
   startSend,
 } from "@t3tools/client-runtime/rakazo-reply";
 import { T, useGT } from "gt-react";
-import { CircleAlertIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon } from "lucide-react";
 import { type RefObject, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { randomUUID } from "../lib/utils";
-import { RakazoQuestion, RefusalWords } from "./RakazoQuestion";
-import { changeReply, replyKeyOf, type RakazoVisit } from "./RakazoVisit";
+import { BotText, RakazoQuestion, RefusalWords } from "./RakazoQuestion";
+import { changeReply, replyKeyOf, type RakazoVisit, useMustWait } from "./RakazoVisit";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
 
-function Said({ name, text }: { name: string | null; text: string }) {
+function PlanApproved({ planVersion }: { planVersion: number }) {
+  const gt = useGT();
   return (
-    <>
-      {name && <p className="font-medium text-muted-foreground text-xs">{name}</p>}
-      <p className="whitespace-pre-wrap">{text}</p>
-    </>
+    <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
+      <CheckIcon className="size-3.5 shrink-0" />
+      {gt`You approved plan v${{ version: planVersion }}`}
+    </p>
   );
 }
 
 function AskedBefore({ question }: { question: Question }) {
   return (
     <div className="grid gap-1 border-s-2 ps-3">
-      <p className="whitespace-pre-wrap">{question.text}</p>
+      <BotText text={question.text} />
       <p className="text-muted-foreground">
         {question.state === "closed" ? (
           <T>No longer waiting for an answer</T>
@@ -72,7 +73,7 @@ function Composer({
   project,
   task,
   chat,
-  mustWait,
+  taskIsBusy,
   field,
   onChanged,
 }: {
@@ -82,7 +83,7 @@ function Composer({
   project: { name: string };
   task: OpenTask;
   chat: TaskChat | null;
-  mustWait: boolean;
+  taskIsBusy: boolean;
   field: RefObject<HTMLTextAreaElement | null>;
   onChanged: () => void;
 }) {
@@ -93,11 +94,12 @@ function Composer({
   const status = sendStatus(reply);
   const sending = status?.kind === "sending";
   const refusal = messageRefusal(task.phase, chat, text);
+  const mustWait = useMustWait("message", visit, replyKey, task.phase, chat) || taskIsBusy;
 
   async function send() {
     if (!chat || refusal || mustWait) return;
     const { before, after } = changeReply(visit, replyKey, (now) =>
-      startSend(now, `t3:${randomUUID()}`),
+      startSend(now, `t3:${randomUUID()}`, chat),
     );
     if (after === before || !after.send) return;
     const { clientNonce } = after.send;
@@ -186,8 +188,29 @@ function Composer({
 }
 
 function speakerOf(item: ChatItem | undefined) {
-  if (!item) return null;
-  return item.kind === "said" ? item.by : "bot";
+  switch (item?.kind) {
+    case "said":
+      return item.by;
+    case "question":
+      return "bot";
+    default:
+      return null;
+  }
+}
+
+function ItemBody({ item }: { item: ChatItem }) {
+  switch (item.kind) {
+    case "said":
+      return item.by === "bot" ? (
+        <BotText text={item.text} />
+      ) : (
+        <p className="whitespace-pre-wrap">{item.text}</p>
+      );
+    case "question":
+      return <AskedBefore question={item.question} />;
+    case "approval":
+      return <PlanApproved planVersion={item.planVersion} />;
+  }
 }
 
 function cardOf(item: ChatItem, answers: Reply["answers"]) {
@@ -213,14 +236,8 @@ function Messages({
     const name = by && by !== speakerOf(past[index - 1]) ? names[by] : null;
     return (
       <div key={item.key} className="grid grid-cols-1 gap-1">
-        {item.kind === "said" ? (
-          <Said name={name} text={item.text} />
-        ) : (
-          <>
-            {name && <p className="font-medium text-muted-foreground text-xs">{name}</p>}
-            <AskedBefore question={item.question} />
-          </>
-        )}
+        {name && <p className="font-medium text-muted-foreground text-xs">{name}</p>}
+        <ItemBody item={item} />
       </div>
     );
   });
@@ -238,7 +255,7 @@ export function RakazoChat({
   task,
   chat,
   errorShownWithRetry,
-  mustWait,
+  taskIsBusy,
   taskUrl,
   onChanged,
 }: {
@@ -249,7 +266,7 @@ export function RakazoChat({
   /** The newest read of this task's chat, or null when it failed or was not this chat. */
   chat: TaskChat | null;
   errorShownWithRetry: boolean;
-  mustWait: boolean;
+  taskIsBusy: boolean;
   taskUrl: string;
   onChanged: () => void;
 }) {
@@ -258,6 +275,7 @@ export function RakazoChat({
   const replyKey = replyKeyOf(workspaceId, task.id);
   const forms = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).forms);
   const answers = useStore(visit.replies, (replies) => (replies[replyKey] ?? noReply).answers);
+  const answerMustWait = useMustWait("answer", visit, replyKey, task.phase, chat);
   const [held, setHeld] = useState(() => ({ read: chat, pages: 1, ...withItems(chat) }));
   if (chat && chat !== held.read)
     setHeld({ ...held, read: chat, ...withItems(joinChat(held.shown, chat, held.pages)) });
@@ -385,7 +403,7 @@ export function RakazoChat({
             botName={botName}
             project={project}
             taskUrl={taskUrl}
-            canAnswer={chat !== null}
+            waitsFor={!chat ? "chat" : answerMustWait ? "work" : null}
             draft={forms[messageId]}
             answer={answers[messageId]}
             onDraft={(draft) =>
@@ -409,7 +427,7 @@ export function RakazoChat({
         project={project}
         task={task}
         chat={chat}
-        mustWait={mustWait}
+        taskIsBusy={taskIsBusy}
         field={composer}
         onChanged={onChanged}
       />

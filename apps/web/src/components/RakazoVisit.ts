@@ -1,6 +1,8 @@
 import type { AskRequest, rakazoClient, TaskModelPick } from "@t3tools/client-runtime/rakazo";
-import { noReply, type Reply } from "@t3tools/client-runtime/rakazo-reply";
-import { createStore, type StoreApi } from "zustand";
+import type { TaskChat } from "@t3tools/client-runtime/rakazo-chat";
+import { mustWaitFor, noReply, type Reply } from "@t3tools/client-runtime/rakazo-reply";
+import { createStore, type StoreApi, useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 
 /** The unsent words for one project, with the bot they are for. */
 export type SavedAsk = {
@@ -56,6 +58,23 @@ export function changeReply(
   const after = step(before);
   if (after !== before) replies.setState({ [replyKey]: after });
   return { before, after };
+}
+
+export function useMustWait(
+  act: Parameters<typeof mustWaitFor>[0],
+  visit: RakazoVisit,
+  replyKey: string,
+  phase: string,
+  chat: TaskChat | null,
+) {
+  const acts = useStore(
+    visit.replies,
+    useShallow((replies) => {
+      const { send, delivered, approving, answers } = replies[replyKey] ?? noReply;
+      return { send, delivered, approving, answers };
+    }),
+  );
+  return mustWaitFor(act, { asking: phase === "asking", chat }, acts);
 }
 
 export function forgetVisit() {

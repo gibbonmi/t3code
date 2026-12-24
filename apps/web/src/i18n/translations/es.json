@@ -23503,6 +23503,7 @@
   ],
   "400aaaf85b8201e2": "Abrir Rakazo",
   "301c361b5a75fbb9": "Preguntando…",
+  "98be9ff77c150537": ["Aprobaste el plan v", ["version"]],
   "91e0ff20ea80c1e4": ["Conversación con ", ["bot"]],
   "c1823b57fcb63c04": ["Mensajes con ", ["bot"]],
   "b1c9796c0d078985": ["Mensaje para ", ["bot"]],
@@ -23516,6 +23517,14 @@
   "d807e2b1f5980cf0": ["Aceptado en ", ["branch"]],
   "1e3d0484912fe886": "Este cambio no está aceptado en Rakazo. Revísalo antes de volver a aceptarlo.",
   "28bbfdc488dba5a8": ["Aprobar plan v", ["version"]],
+  "0a892fe8498f1481": [
+    "El plan v",
+    ["version"],
+    " está aprobado. ",
+    ["bot"],
+    " aún necesita tu respuesta para continuar."
+  ],
+  "76dbc7cd2e4259d7": ["El plan v", ["version"], " está aprobado. ", ["bot"], " está empezando…"],
   "eafd43ccc01b3a32": "Rakazo no respondió. Reintentar repite la misma solicitud.",
   "5012a6581e6c83ee": "Abre el equipo en Rakazo y reinícialo. Si no funciona, restaura su última copia guardada.",
   "30ff41e82482fa32": "Aprobando…",

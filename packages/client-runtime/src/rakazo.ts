@@ -5,6 +5,8 @@ import { Schema } from "effect";
 import {
   chatState,
   type FormValues,
+  goAhead,
+  newestPrompt,
   olderPage,
   type Question,
   taskChat,
@@ -100,6 +102,7 @@ const Detail = Schema.Struct({
   modelId: Schema.NullOr(Schema.String),
   thinkingLevel: Schema.NullOr(Schema.String),
   effectiveModel: ModelReport,
+  planApprovableWhileAsking: Schema.optional(Schema.Boolean),
   reconciliation: Schema.Struct({
     driftDetected: Schema.Boolean,
     interrupted: Schema.Boolean,
@@ -136,6 +139,7 @@ const Detail = Schema.Struct({
       id: Schema.String,
       taskId: Schema.String,
       sequence: Schema.Number,
+      planVersion: Schema.optional(Schema.Number),
       workspaceGeneration: Schema.Number,
       patchText: Schema.String,
       changedFiles: Schema.Array(Schema.Struct({ path: Schema.String })),
@@ -408,6 +412,10 @@ const ACCEPTABLE_PHASES = new Set([
   "failed",
 ]);
 
+export function branchName(ref: string) {
+  return ref.replace(/^refs\/heads\//, "");
+}
+
 export function recovering(detail: Detail) {
   return detail.reconciliation.driftDetected || detail.reconciliation.interrupted;
 }
@@ -441,8 +449,22 @@ export function missingGrants(detail: Detail, plan: Plan) {
   };
 }
 
+/** Rakazo lets the bot write only while an approved plan still has its write grant. */
+function isApproved(detail: Detail, plan: Plan) {
+  return (
+    plan.status === "approved" &&
+    !missingGrants(detail, plan).grants.some(({ operation }) => operation === "workspace.write")
+  );
+}
+
 function planApproval(detail: Detail, plan: Plan) {
-  if (detail.phase !== "plan_ready" || plan.status !== "draft" || recovering(detail)) return null;
+  const besideQuestion = detail.phase === "asking" && detail.planApprovableWhileAsking === true;
+  if (
+    (detail.phase !== "plan_ready" && !besideQuestion) ||
+    isApproved(detail, plan) ||
+    recovering(detail)
+  )
+    return null;
   const { grants, writeKey } = missingGrants(detail, plan);
   return {
     taskId: detail.id,
@@ -451,6 +473,7 @@ function planApproval(detail: Detail, plan: Plan) {
     workspaceGeneration: plan.workspaceGeneration,
     grants,
     continueNonce: `continue:${writeKey}`,
+    besideQuestion,
   };
 }
 export type PlanApproval = NonNullable<ReturnType<typeof planApproval>> & {
@@ -518,6 +541,8 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
       return {
         kind: "plan",
         plan,
+        planApproved: isApproved(detail, plan),
+        planIsNew: true,
         approval: planApproval(detail, plan),
         interruptionReason,
         hasAnswer,
@@ -550,6 +575,11 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
   return {
     kind: "current",
     plan: plan ?? null,
+    planApproved: plan !== undefined && isApproved(detail, plan),
+    planIsNew:
+      plan !== undefined &&
+      candidate.planVersion !== undefined &&
+      candidate.planVersion < plan.version,
     approval: plan ? planApproval(detail, plan) : null,
     threadId: detail.threadId,
     sequence: candidate.sequence,
@@ -568,7 +598,11 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
         : null,
     accepted:
       acceptedAt !== null && acceptedRef !== null
-        ? { branch: acceptedRef, commit: acceptedCommit, branchGone: acceptedRefState === "gone" }
+        ? {
+            branch: branchName(acceptedRef),
+            commit: acceptedCommit,
+            branchGone: acceptedRefState === "gone",
+          }
         : null,
   } as const;
 }
@@ -576,13 +610,11 @@ export function currentEvidence(row: RakazoTask, raw: unknown) {
 function withChat(evidence: ReturnType<typeof currentEvidence>, chat: TaskChat | null) {
   if (evidence.kind !== "plan" && evidence.kind !== "current") return evidence;
   const openRuns = chat?.activeRuns?.length;
-  const prompts = chat?.messages.filter((message) => message.role === "user") ?? [];
-  const promptSeq =
-    openRuns === 0 && prompts.length > 0 ? Math.max(...prompts.map(({ seq }) => seq)) : null;
-  const approval: PlanApproval | null =
-    evidence.approval && !openRuns ? { ...evidence.approval, promptSeq } : null;
-  return { ...evidence, approval, promptSeq };
+  const promptSeq = chat && openRuns === 0 ? newestPrompt(chat) : null;
+  const approval: PlanApproval | null = evidence.approval && { ...evidence.approval, promptSeq };
+  return { ...evidence, approval, promptSeq, runIsOpen: Boolean(openRuns) };
 }
+export type PlannedEvidence = Extract<ReturnType<typeof withChat>, { runIsOpen: boolean }>;
 
 // Rakazo keeps a task it only answered "new", so no other phase can read as answered.
 function taskStatus(
@@ -603,7 +635,12 @@ export type RakazoSelection = {
   projectId?: string;
   taskId?: string;
 };
-export type ReadRequest = { selection: RakazoSelection; skipTask?: boolean };
+export type ReadRequest = {
+  selection: RakazoSelection;
+  skipTask?: boolean;
+  /** Whether what the last watch read is still on screen. */
+  stillShown?: boolean;
+};
 
 // Projects is an optional lab. A viewer can still have access to the bot roster.
 function projectsRefused(error: unknown): null {
@@ -625,6 +662,24 @@ function readCapabilities(client: Router, spaceId: string, signal: AbortSignal) 
   return client.devWorkspace
     .capabilities(undefined, { signal, context: { spaceId } })
     .then(decodeCapabilities, projectsRefused);
+}
+
+type KnownCapabilities = {
+  read: Awaited<ReturnType<typeof readCapabilities>>;
+  /** Rakazo may have changed a new task's model since. */
+  outdated: boolean;
+};
+
+/**
+ * Rakazo inspects every checkout to list repositories, which can take seconds, so a task's reads
+ * use the last listing.
+ */
+const lastCapabilities = new WeakMap<Router, Map<string, KnownCapabilities>>();
+
+function capabilitiesReadBy(client: Router) {
+  const read = lastCapabilities.get(client) ?? new Map<string, KnownCapabilities>();
+  lastCapabilities.set(client, read);
+  return read;
 }
 
 function readModelConnections(client: Router, spaceId: string, signal: AbortSignal) {
@@ -754,6 +809,7 @@ async function readList(
       return { ...bot, newTaskModel: report ? reportedModel(report) : null };
     }),
     reportsModels: capabilities?.newTaskModels !== undefined,
+    newTaskModelsOutdated: false,
     projects,
     projectAccessDenied: savedProjects === null,
     availableRepositories,
@@ -786,7 +842,11 @@ async function readTask(
   ]);
   const chat =
     opened && opened.kind !== "changed"
-      ? taskChat({ spaceId, threadId: opened.threadId, botId: row.bot.id }, thread)
+      ? taskChat(
+          { spaceId, threadId: opened.threadId, botId: row.bot.id },
+          thread,
+          opened.detail.grants.map(({ planVersion }) => planVersion),
+        )
       : null;
   return { evidence: opened && withChat(opened, chat), chat, requestedId: row.id };
 }
@@ -1155,12 +1215,13 @@ export async function approvePlan(
         { taskId, planVersion, workspaceGeneration, ...grant },
         options,
       );
+    // Rakazo refuses a go-ahead while the bot asks; the answer resumes it.
+    if (approval.besideQuestion) return { kind: "approved" } as const;
     await client.threads.send(
       {
         devTaskId: taskId,
         expectedThreadId: approval.threadId,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- the bot reads it; Rakazo's own client sends the same words
-        text: `Plan v${planVersion} is approved. Continue implementing the approved plan.`,
+        text: goAhead(planVersion),
         clientNonce: approval.continueNonce,
       },
       options,
@@ -1270,7 +1331,7 @@ export async function acceptChange(
     return { kind: "unaccepted" } as const;
   return {
     kind: "accepted",
-    branch: candidate.acceptedRef,
+    branch: branchName(candidate.acceptedRef),
     commit: candidate.acceptedCommit,
     branchGone: candidate.acceptedRefState === "gone",
   } as const;
@@ -1382,50 +1443,81 @@ export function watchProject(
       end(enterError);
     }
   }
+  function coalescedReads(read: () => Promise<void>) {
+    let newest = Promise.resolve();
+    let waiting = false;
+    return {
+      newest: () => newest,
+      isWaiting: () => waiting,
+      request() {
+        if (!waiting) {
+          waiting = true;
+          newest = newest
+            .then(() => {
+              waiting = false;
+              return signal.aborted ? undefined : read();
+            })
+            .catch(fail);
+        }
+        return newest;
+      },
+    };
+  }
   // Settle the workspace before any other call, so every read and the stream act in the same one.
-  async function start({ client, selection: chosen, skipTask }: { client: Router } & ReadRequest) {
+  async function start({
+    client,
+    selection: chosen,
+    skipTask,
+    stillShown,
+  }: { client: Router } & ReadRequest) {
     const spaceId =
       chosen.spaceId ??
       decodeNavigation(await client.spaces.list(undefined, { signal, context: { spaceId: null } }))
         .current.id;
     let selection = { ...chosen, spaceId };
-    // Listing repositories inspects each checkout, so only what changes this answer asks again.
-    let capabilities: ReturnType<typeof readCapabilities> | undefined;
+    const known = capabilitiesReadBy(client);
     // Model connections change in Rakazo's settings; focus and reconnect read them again.
     const connections = readModelConnections(client, spaceId, signal);
-    let newestList = Promise.resolve();
-    let listWaiting = false;
     let bots: ProjectList["bots"] | null = null;
     const lastRead = new Map<string, ReturnType<typeof decodeComputer>>();
-    let newestCheck = Promise.resolve();
-    let checkWaiting = false;
     let opening: { list: ProjectList; row: RakazoTask; outdated: AbortController } | null = null;
-    function refresh() {
-      if (listWaiting) return;
-      listWaiting = true;
-      newestList = newestList.then(refreshList).catch(fail);
+    const lists = coalescedReads(refreshList);
+    const refresh = () => void lists.request();
+    const capabilities = coalescedReads(async () => {
+      const last = known.get(spaceId);
+      const read = await readCapabilities(client, spaceId, signal);
+      known.set(spaceId, { read, outdated: capabilities.isWaiting() });
+      if (last && (last.outdated || JSON.stringify(last.read) !== JSON.stringify(read))) refresh();
+    });
+    function outdateCapabilities() {
+      const last = known.get(spaceId);
+      if (last) last.outdated = true;
+      return capabilities.request();
     }
-    function checkComputers() {
-      if (checkWaiting) return;
-      checkWaiting = true;
-      newestCheck = newestCheck.then(async () => {
-        checkWaiting = false;
-        await newestList;
-        if (signal.aborted) return;
-        const computers = await readBrokenComputers(client, spaceId, bots ?? [], lastRead, signal);
-        if (!signal.aborted) showBroken({ spaceId, computers });
-      });
-    }
+    const computerChecks = coalescedReads(async () => {
+      await lists.newest();
+      if (signal.aborted) return;
+      const computers = await readBrokenComputers(client, spaceId, bots ?? [], lastRead, signal);
+      if (!signal.aborted) showBroken({ spaceId, computers });
+    });
     async function refreshList() {
-      listWaiting = false;
+      const listing = (known.has(spaceId) ? Promise.resolve() : capabilities.newest()).then(
+        () => known.get(spaceId) ?? null,
+      );
+      const read = await readList(
+        client,
+        selection,
+        signal,
+        listing.then((last) => last?.read ?? null),
+        connections,
+      );
+      const newTaskModelsOutdated = read.reportsModels && (await listing)?.outdated === true;
       if (signal.aborted) return;
-      capabilities ??= readCapabilities(client, spaceId, signal);
-      const list = await readList(client, selection, signal, capabilities, connections);
-      if (signal.aborted) return;
+      const list = { ...read, newTaskModelsOutdated };
       const reportOutdated = bots !== null && !sameBotModels(bots, list.bots);
       bots = list.bots;
       if (reportOutdated) {
-        capabilities = undefined;
+        await outdateCapabilities();
         refresh();
         return;
       }
@@ -1452,7 +1544,7 @@ export function watchProject(
       opening = reading;
       try {
         const read = await readTask(client, spaceId, row, current, withdraw);
-        await newestList;
+        await lists.newest();
         if (current.aborted) return;
         opening = null;
         const readAgain = reading.list !== list;
@@ -1471,18 +1563,19 @@ export function watchProject(
       if (signal.aborted) return;
       // Cover writes between the initial read and establishing the subscription.
       refresh();
-      checkComputers();
+      void computerChecks.request();
       for await (const frame of stream) {
         if (signal.aborted) return;
         const changesCapabilities = CAPABILITY_SIGNALS.has(frame.type);
-        if (changesCapabilities) capabilities = undefined;
+        if (changesCapabilities) void outdateCapabilities();
         if (changesCapabilities || frame.type === "runs" || frame.type === "roster") refresh();
         if (frame.type === "computerUpdates" || frame.type === "runs" || frame.type === "roster")
-          checkComputers();
+          void computerChecks.request();
       }
       void fail(null);
     }
     void follow().catch(fail);
+    void (stillShown ? capabilities.request() : outdateCapabilities());
     refresh();
   }
   void enter(stopped.signal).then((entered) => entered && start(entered).catch(fail), end);

@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
-import type { Detail } from "./rakazo.ts";
+import type { Detail, PlanApproval } from "./rakazo.ts";
 import type { TaskRun } from "./rakazoChat.ts";
-import { stillOffered, taskActions, withdrawal } from "./rakazoTaskActions.ts";
+import { planStanding, stillOffered, taskActions, withdrawal } from "./rakazoTaskActions.ts";
 
 const candidate = {
   id: "change",
@@ -79,6 +79,51 @@ const check = (candidateId: string, checkName: string, createdAt: string, status
   status,
   output: "",
   createdAt,
+});
+
+it("offers an approval until it lands, and calls a plan approved only while Rakazo does", () => {
+  const goesAhead: PlanApproval = {
+    taskId: "task",
+    threadId: "thread",
+    planVersion: 4,
+    workspaceGeneration: 3,
+    grants: [],
+    continueNonce: "continue:approve:v4:g3:write",
+    promptSeq: null,
+    besideQuestion: false,
+  };
+  const beside = { ...goesAhead, besideQuestion: true };
+  const regranted = { ...goesAhead, continueNonce: "continue:approve:v4:g3:write:1" };
+  const read = { approval: null as PlanApproval | null, planApproved: false, runIsOpen: false };
+  const cases: Array<[string, string, Partial<typeof read>, PlanApproval | null, string | null]> = [
+    ["a draft", "plan_ready", { approval: goesAhead }, null, "offered"],
+    [
+      "a draft while a run is open",
+      "plan_ready",
+      { approval: goesAhead, runIsOpen: true },
+      null,
+      null,
+    ],
+    ["a draft beside a question", "asking", { approval: beside, runIsOpen: true }, null, "offered"],
+    ["a late read", "plan_ready", { approval: goesAhead, runIsOpen: true }, goesAhead, "starting"],
+    ["a late read beside a question", "asking", { approval: beside }, beside, "needs_answer"],
+    [
+      "a landed approval that sent no go-ahead",
+      "plan_ready",
+      { approval: goesAhead },
+      beside,
+      null,
+    ],
+    ["a grant withdrawn since", "plan_ready", { approval: regranted }, goesAhead, "offered"],
+    ["a grant withdrawn while asking", "asking", {}, goesAhead, null],
+    ["an approved plan beside a question", "asking", { planApproved: true }, null, "needs_answer"],
+    ["an approved plan at work", "working", { planApproved: true }, goesAhead, null],
+  ];
+  for (const [name, phase, changes, landed, standing] of cases)
+    expect([
+      name,
+      planStanding({ ...read, ...changes, detail: { ...task, phase } }, landed)?.kind ?? null,
+    ]).toEqual([name, standing]);
 });
 
 it("offers each task action only where Rakazo does, and only for the state it was offered on", () => {

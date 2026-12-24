@@ -98,7 +98,9 @@ const isToolQuestionBlock = Schema.is(
   }),
 );
 
-export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId">;
+export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId"> & {
+  approvedPlanVersions: ReadonlyArray<number>;
+};
 export type TaskRun = typeof Run.Type;
 export type ChatOwner = { spaceId: string; threadId: string; botId: string };
 
@@ -106,7 +108,11 @@ function bySeq<Message extends { seq: number }>(messages: ReadonlyArray<Message>
   return [...messages].sort((left, right) => left.seq - right.seq);
 }
 
-export function taskChat(expected: ChatOwner, read: unknown): TaskChat | null {
+export function taskChat(
+  expected: ChatOwner,
+  read: unknown,
+  approvedPlanVersions: ReadonlyArray<number>,
+): TaskChat | null {
   if (
     !isThread(read) ||
     read.spaceId !== expected.spaceId ||
@@ -114,7 +120,7 @@ export function taskChat(expected: ChatOwner, read: unknown): TaskChat | null {
     read.botId !== expected.botId
   )
     return null;
-  return { ...read, messages: bySeq(read.messages) };
+  return { ...read, messages: bySeq(read.messages), approvedPlanVersions };
 }
 
 /** The most messages Rakazo sends in one read of a chat. */
@@ -163,6 +169,10 @@ function openRuns(chat: TaskChat) {
   return chat.activeRuns ?? [];
 }
 
+export function newestPrompt(chat: TaskChat) {
+  return chat.messages.findLast(({ role }) => role === "user")?.seq ?? null;
+}
+
 export function chatState(chat: TaskChat | null) {
   const runs = chat ? openRuns(chat) : [];
   if (runs.some(({ status }) => status === "waiting_input" || status === "waiting_takeover"))
@@ -196,7 +206,13 @@ export type Question = {
 export type ChatItem = { key: string } & (
   | { kind: "said"; by: "you" | "bot" | "system"; text: string }
   | { kind: "question"; question: Question }
+  | { kind: "approval"; planVersion: number }
 );
+
+export function goAhead(planVersion: number) {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- the bot reads it; Rakazo's own client sends the same words
+  return `Plan v${planVersion} is approved. Continue implementing the approved plan.`;
+}
 
 function speaker(role: string) {
   if (role === "user") return "you";
@@ -265,7 +281,16 @@ export function chatItems(chat: TaskChat): ChatItem[] {
       const key = `${message.id}:${index}`;
       if (isTextBlock(block)) {
         const text = block.text.trim();
-        return text ? [{ key, kind: "said", by: speaker(message.role), text }] : [];
+        if (!text) return [];
+        const by = speaker(message.role);
+        // Rakazo returns no nonce with a message, so match its exact words to a recorded approval.
+        const planVersion =
+          by === "you"
+            ? chat.approvedPlanVersions.find((version) => text === goAhead(version))
+            : undefined;
+        return planVersion === undefined
+          ? [{ key, kind: "said", by, text }]
+          : [{ key, kind: "approval", planVersion }];
       }
       const question = questionIn(block, message, runs);
       return question ? [{ key, kind: "question", question }] : [];
