@@ -1819,6 +1819,7 @@ it("stops the run on screen once, never repeats a lost stop, and says what comes
   await expect.element(button("Stop run")).toHaveAttribute("aria-disabled", "true");
   await button("Stop run").click({ force: true });
   task.run = { ...run, id: "second" };
+  rakazo.signal("runs");
   reread.resolve();
   await expect.element(lost).not.toBeInTheDocument();
   await expect.element(button("Stop run")).not.toHaveAttribute("aria-disabled");

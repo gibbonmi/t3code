@@ -13,6 +13,7 @@ import {
   taskGroup,
   watchProject,
   withdrawTask,
+  workspaceSignals,
   type AvailableRepository,
   type BrokenComputer,
   type BrokenComputers,
@@ -502,6 +503,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const select = (next: RakazoSelection) => setRequest({ selection: next });
   // What the selection opened, so a reread keeps a default project when Rakazo's order changes.
   const opened = useRef(request);
+  const [signals] = useState(workspaceSignals);
   const [broken, setBroken] = useState<BrokenComputers | null>(null);
   const [query, setQuery] = useState("");
   const [session, setSession] = useState<DesktopSession | null>();
@@ -600,6 +602,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   }
   function disconnectSession(resumeId: string) {
     forgetVisit();
+    signals.close();
     setVisit(null);
     setSession(undefined);
     setConnection(null);
@@ -889,8 +892,9 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     },
   );
 
-  const isShown = useEffectEvent(() => state.kind === "ready");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the selected Rakazo workspace and dispose the stream on navigation
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the stream outlives each selection, so leaving the page has to close it
+  useEffect(() => () => signals.close(), [signals]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the selected Rakazo project and stop its reads on navigation
   useEffect(() => {
     opened.current = request;
     if (!connection) return;
@@ -900,17 +904,19 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         const owner = session ? session.resumeId : await readAccount(connection, signal);
         signal.throwIfAborted();
         entered = enter(owner, entered);
-        return entered && { client: entered.rakazo, ...request, stillShown: isShown() };
+        return entered && { client: entered.rakazo, ...request };
       },
       (next) => receive(next, request.selection, entered),
       (taskId) => setState((shown) => withdrawTask(shown, taskId)),
       (list) => setState((shown) => showList(shown, list)),
       setBroken,
+      signals,
     );
     const refocus = () => setRequest({ ...opened.current });
     const reconnect = () => setRequest({ selection: opened.current.selection });
     const disconnect = () => {
       stop();
+      signals.close();
       receive({ kind: "offline" }, request.selection, entered);
     };
     window.addEventListener("focus", refocus);
@@ -922,7 +928,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       window.removeEventListener("offline", disconnect);
       stop();
     };
-  }, [connection, session, request]);
+  }, [connection, session, request, signals]);
 
   const data = state.kind === "ready" ? state.data : null;
   const project = data?.project;
@@ -1137,7 +1143,14 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
             </Button>
           )}
           {(!rakazoDesktopUrl || signedIn) && (
-            <Button variant="outline" size="sm" onClick={() => select(opened.current.selection)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                signals.close();
+                select(opened.current.selection);
+              }}
+            >
               <RefreshCwIcon className="hidden @max-lg/rakazo-header:block" />
               <span className="@max-lg/rakazo-header:sr-only">
                 <T>Refresh</T>
