@@ -3,7 +3,7 @@ import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
+import { fakeTimers, render, stubGlobal } from "../../test/render";
 import { createWorkspaceFocusController } from "../lib/workspaceFocus";
 import { liveT3Models } from "./RakazoAsk.logic";
 import { RakazoHome } from "./RakazoHome";
@@ -221,6 +221,7 @@ function serveRakazo({
   botModel = { provider: "openai-compatible", modelId: opus } as ServedTask["botModel"],
   extraBot = false,
   reported = { chief: null as Record<string, unknown> | null },
+  neverAnnounced = null as string | null,
 } = {}) {
   // Drafts and picks outlive the page on purpose, so each case starts as a fresh sign-in does.
   forgetVisit();
@@ -590,7 +591,8 @@ function serveRakazo({
               signals = stream;
               // Rakazo opens every stream by saying that anything may have changed.
               for (const type of ["roster", "capabilities", "runs", "projects"]) signal(type);
-              for (const type of ["deploymentModel", "preferences"]) signal(type);
+              for (const type of ["deploymentModel", "preferences"])
+                if (type !== neverAnnounced) signal(type);
             },
           }),
           { headers: { "Content-Type": "text/event-stream" } },
@@ -1338,6 +1340,83 @@ it("keeps the reported default through an import, an ask, an approval and an acc
   using _silentStream = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
   window.dispatchEvent(new Event("focus"));
   await loading();
+});
+
+it.each([
+  { when: "the stream falls silent", asleepFor: 0, happen: () => vi.advanceTimersByTime(30_000) },
+  {
+    when: "a focused desktop window wakes from sleep",
+    asleepFor: 60_000,
+    happen: () => window.dispatchEvent(new Event("test-resume")),
+  },
+  {
+    when: "the network changes without going offline",
+    asleepFor: 0,
+    happen: () => window.dispatchEvent(new Event("online")),
+  },
+])(
+  "outdates the default and follows a new stream as soon as $when",
+  async ({ asleepFor, happen }) => {
+    const report = (modelId: string) => ({ provider: "openai-compatible", modelId });
+    const reported = { chief: report(opus) as Record<string, unknown> };
+    const rakazo = serveRakazo({
+      projectIn: ["home"],
+      connections: [t3CodeConnection],
+      botModel: { provider: null, modelId: null },
+      reported,
+    });
+    using _bridge = stubGlobal("desktopBridge", {
+      getClientSettings: async () => null,
+      onSystemResume: (listener: () => void) => {
+        window.addEventListener("test-resume", listener);
+        return () => window.removeEventListener("test-resume", listener);
+      },
+    });
+    const reads = (path: string) =>
+      rakazo.requests.filter((request) => request.path.endsWith(path)).length;
+    await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+    const model = screen.getByRole("button", { name: /^Model for Chief/ });
+    const ask = screen.getByRole("button", { name: "Ask Chief" });
+    await screen.getByRole("textbox", { name: "Ask Chief" }).fill("Fix the clock");
+    await expect.element(model).toHaveAccessibleName(/Claude Opus 5.5/);
+    await expect.element(ask).not.toHaveAttribute("aria-disabled");
+
+    using _timers = fakeTimers();
+    // The frame starts the stream's deadline on the fake clock.
+    const listsBefore = reads("/tasks/list");
+    rakazo.signal("roster");
+    await expect.poll(() => reads("/tasks/list")).toBeGreaterThan(listsBefore);
+    expect(reads("/notifications/subscribe")).toBe(1);
+
+    reported.chief = report(gpt);
+    const answered = Promise.withResolvers<void>();
+    rakazo.controls.holdLists = answered.promise;
+    vi.setSystemTime(Date.now() + asleepFor);
+    happen();
+    await expect.element(model).toHaveAccessibleName("Model for Chief: Loading…");
+    await expect.element(ask).toHaveAttribute("aria-disabled", "true");
+    await expect.poll(() => reads("/notifications/subscribe")).toBe(2);
+    answered.resolve();
+    await expect.element(model).toHaveAccessibleName(/GPT-5.5/);
+    await expect.element(ask).not.toHaveAttribute("aria-disabled");
+    expect(reads("/notifications/subscribe")).toBe(2);
+  },
+);
+
+it("shows the default once a stream has outlived an announcement that never comes, and not before", async () => {
+  const rakazo = serveRakazo({
+    projectIn: ["home"],
+    connections: [t3CodeConnection],
+    botModel: { provider: null, modelId: null },
+    reported: { chief: { provider: "openai-compatible", modelId: opus } },
+    neverAnnounced: "preferences",
+  });
+  await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
+  const model = screen.getByRole("button", { name: /^Model for Chief/ });
+  await expect.element(model).toHaveAccessibleName("Model for Chief: Loading…");
+  using _later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 40_000);
+  rakazo.signal("heartbeat");
+  await expect.element(model).toHaveAccessibleName(/Claude Opus 5.5/);
 });
 
 it("names a model T3 or Rakazo can't run now and asks nothing until another is picked", async () => {
