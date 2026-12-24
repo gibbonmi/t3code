@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import type { Detail, PlanApproval } from "./rakazo.ts";
-import type { TaskRun } from "./rakazoChat.ts";
+import { goAhead, hasGoAhead, type TaskChat, type TaskRun } from "./rakazoChat.ts";
 import {
   planStanding,
   startingStatuses,
@@ -295,4 +295,14 @@ it("offers each task action only where Rakazo does, and only for the state it wa
   expect(undoneFrom({ acceptedAt: "2026-12-21T00:00:00Z" })).toBe(false);
   expect(undoneFrom({ acceptedCommit: "def5678" })).toBe(false);
   expect(undoneFrom({ acceptedAt: null })).toBe(false);
+});
+
+it("takes a go-ahead as this approval's only when it follows the prompt the approval was made on", () => {
+  const chat = {
+    messages: [{ role: "user", seq: 7, blocks: [{ kind: "text", text: goAhead(4) }] }],
+  } as unknown as TaskChat;
+
+  expect(hasGoAhead(chat, { planVersion: 4, promptSeq: 6 })).toBe(true);
+  expect(hasGoAhead(chat, { planVersion: 4, promptSeq: 7 })).toBe(false);
+  expect(hasGoAhead(chat, { planVersion: 4, promptSeq: null })).toBe(false);
 });

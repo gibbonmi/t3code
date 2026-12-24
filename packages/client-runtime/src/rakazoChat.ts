@@ -216,7 +216,10 @@ export function goAhead(planVersion: number) {
   return `Plan v${planVersion} is approved. Continue implementing the approved plan.`;
 }
 
-/** Whether a chat holds the go-ahead of an approval made when `promptSeq` was its newest prompt. */
+/**
+ * Whether a chat holds the go-ahead of an approval made when `promptSeq` was its newest prompt.
+ * With no prompt known, an older go-ahead for the same version can't be told from this one.
+ */
 export function hasGoAhead(
   chat: TaskChat,
   { planVersion, promptSeq }: { planVersion: number; promptSeq: number | null },
@@ -224,7 +227,8 @@ export function hasGoAhead(
   return chat.messages.some(
     ({ role, seq, blocks }) =>
       role === "user" &&
-      seq > (promptSeq ?? -1) &&
+      promptSeq !== null &&
+      seq > promptSeq &&
       blocks.some((block) => isTextBlock(block) && block.text.trim() === goAhead(planVersion)),
   );
 }
