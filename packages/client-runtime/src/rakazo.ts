@@ -1363,10 +1363,18 @@ export async function readAccount(client: Router, signal: AbortSignal) {
 }
 
 export type RakazoState =
-  | { kind: "loading" | "offline" | "dropped" }
+  | { kind: "loading" | "offline" | "dropped" | "silent" }
   /** Rakazo also refuses a session that is still valid, such as one in a paused workspace. */
   | { kind: "denied"; sessionEnded: boolean }
   | { kind: "ready"; data: ProjectRead };
+
+export function outdateNewTaskModels(shown: RakazoState): RakazoState {
+  if (shown.kind !== "ready") return shown;
+  return {
+    kind: "ready",
+    data: { ...shown.data, newTaskModelsOutdated: shown.data.reportsModels },
+  };
+}
 
 export function withdrawTask(shown: RakazoState, taskId: string): RakazoState {
   if (shown.kind !== "ready" || shown.data.task?.id !== taskId) return shown;
@@ -1447,6 +1455,9 @@ function coalescedReads(
 const STREAM_SILENCE_MS = 30_000;
 // When Rakazo can't follow its own changes, it stays quiet for 30 seconds before it ends the stream.
 const ANNOUNCEMENT_TIMEOUT_MS = 1_000;
+// Signals of a kind Rakazo can't follow are lost until then. A stream that lives longer has a kind
+// this Rakazo never sends.
+const FAILED_KIND_MS = 35_000;
 
 function wallClock() {
   // oxlint-disable-next-line effecttsgo/global-date -- plain promises, and a monotonic clock can stop while the computer sleeps
@@ -1460,7 +1471,7 @@ type Watcher = {
   failed: (error: unknown) => void;
 };
 
-function openSignals(client: Router, spaceId: string) {
+function openSignals(client: Router, spaceId: string, silent: () => void) {
   const closed = new AbortController();
   const { signal } = closed;
   const known = capabilitiesReadBy(client);
@@ -1470,7 +1481,20 @@ function openSignals(client: Router, spaceId: string) {
   let watcher: Watcher | null = null;
   let streamIsOpen = false;
   let listed: ProjectList | null = null;
-  let heardAt = wallClock();
+  let heardAt = 0;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  function heard() {
+    heardAt = wallClock();
+    clearTimeout(deadline);
+    // oxlint-disable-next-line effecttsgo/global-timers -- this reader is plain promises, without an Effect runtime
+    deadline = setTimeout(replace, STREAM_SILENCE_MS);
+  }
+  const isSilent = () => wallClock() - heardAt >= STREAM_SILENCE_MS;
+  function replace() {
+    if (signal.aborted) return;
+    close();
+    silent();
+  }
   function markOutdated() {
     const last = known.get(spaceId);
     if (last) last.outdated = true;
@@ -1478,6 +1502,7 @@ function openSignals(client: Router, spaceId: string) {
   function close() {
     if (signal.aborted) return;
     markOutdated();
+    clearTimeout(deadline);
     closed.abort();
   }
   function fail(error: unknown) {
@@ -1509,27 +1534,34 @@ function openSignals(client: Router, spaceId: string) {
     });
     if (signal.aborted) return;
     streamIsOpen = true;
+    const openedAt = wallClock();
     watcher?.streamOpened();
     for await (const { type } of stream) {
       if (signal.aborted) return;
-      heardAt = wallClock();
-      if (CAPABILITY_SIGNALS.has(type)) void outdateCapabilities();
+      heard();
+      const neverSent = unannounced.size > 0 && heardAt - openedAt >= FAILED_KIND_MS;
+      if (neverSent) unannounced.clear();
+      if (neverSent || CAPABILITY_SIGNALS.has(type)) void outdateCapabilities();
       unannounced.delete(type);
       if (!unannounced.size) announced.resolve();
       watcher?.signalled(type);
     }
     fail(null);
   }
+  heard();
   void follow().catch(fail);
   return {
     close,
+    replaceIfSilent() {
+      if (isSilent()) replace();
+    },
     outdateCapabilities,
     stillCovers: (nextClient: Router, nextSpaceId: string) =>
       !signal.aborted &&
       client === nextClient &&
       spaceId === nextSpaceId &&
       listed !== null &&
-      wallClock() - heardAt < STREAM_SILENCE_MS,
+      !isSilent(),
     knownCapabilities: () =>
       (known.has(spaceId) ? Promise.resolve() : capabilities.newest()).then(
         () => known.get(spaceId) ?? null,
@@ -1552,15 +1584,20 @@ function openSignals(client: Router, spaceId: string) {
  */
 export function workspaceSignals() {
   let open: ReturnType<typeof openSignals> | null = null;
+  let silent = () => {};
   return {
+    whenSilent(next: () => void) {
+      silent = next;
+    },
     follow(client: Router, spaceId: string) {
       if (!open?.stillCovers(client, spaceId)) {
         open?.close();
-        open = openSignals(client, spaceId);
+        open = openSignals(client, spaceId, () => silent());
       }
       return open;
     },
     close: () => open?.close(),
+    replaceIfSilent: () => open?.replaceIfSilent(),
   };
 }
 
@@ -1579,6 +1616,11 @@ export function watchProject(
   const stopped = new AbortController();
   const failed = new AbortController();
   const signal = AbortSignal.any([stopped.signal, failed.signal]);
+  signals.whenSilent(() => {
+    if (signal.aborted) return;
+    failed.abort();
+    publish({ kind: "silent" });
+  });
   function end(error: unknown) {
     if (stopped.signal.aborted) return;
     signals.close();

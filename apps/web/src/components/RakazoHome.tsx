@@ -4,6 +4,7 @@ import {
   desktopSession,
   importRepository,
   missingGrants,
+  outdateNewTaskModels,
   rakazoClient,
   readAccount,
   savesPick,
@@ -569,6 +570,11 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const reviewLabelId = useId();
   const signedIn = Boolean(rakazoDesktopUrl && connection);
   const retry = () => setRequest({ ...opened.current });
+  function reconnect(next: ReadRequest) {
+    signals.close();
+    setState(outdateNewTaskModels);
+    setRequest(next);
+  }
   const taskControls = useRakazoTaskActions(client, retry);
   function dropPending() {
     pendingImport.current?.abort();
@@ -837,6 +843,10 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         setRequest(opened.current);
         return;
       }
+      if (next.kind === "silent") {
+        reconnect({ ...opened.current });
+        return;
+      }
       if (next.kind === "offline") opened.current = { selection: opened.current.selection };
       if (next.kind === "denied") {
         // Rakazo can refuse a task it lists and still allow its project. Membership of a chosen
@@ -892,8 +902,17 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     },
   );
 
+  const reopen = useEffectEvent(() => reconnect({ selection: opened.current.selection }));
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the stream outlives each selection, so leaving the page has to close it
-  useEffect(() => () => signals.close(), [signals]);
+  useEffect(() => {
+    // Timers can stop while the computer sleeps, and a window that kept focus gets no focus event.
+    const stopResume = window.desktopBridge?.onSystemResume?.(signals.replaceIfSilent);
+    return () => {
+      stopResume?.();
+      signals.close();
+    };
+  }, [signals]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the selected Rakazo project and stop its reads on navigation
   useEffect(() => {
     opened.current = request;
@@ -913,18 +932,17 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
       signals,
     );
     const refocus = () => setRequest({ ...opened.current });
-    const reconnect = () => setRequest({ selection: opened.current.selection });
     const disconnect = () => {
       stop();
       signals.close();
       receive({ kind: "offline" }, request.selection, entered);
     };
     window.addEventListener("focus", refocus);
-    window.addEventListener("online", reconnect);
+    window.addEventListener("online", reopen);
     window.addEventListener("offline", disconnect);
     return () => {
       window.removeEventListener("focus", refocus);
-      window.removeEventListener("online", reconnect);
+      window.removeEventListener("online", reopen);
       window.removeEventListener("offline", disconnect);
       stop();
     };
@@ -1146,10 +1164,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                signals.close();
-                select(opened.current.selection);
-              }}
+              onClick={() => reconnect({ selection: opened.current.selection })}
             >
               <RefreshCwIcon className="hidden @max-lg/rakazo-header:block" />
               <span className="@max-lg/rakazo-header:sr-only">
