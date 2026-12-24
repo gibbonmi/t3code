@@ -691,6 +691,7 @@ it("approves exactly the reviewed plan under Rakazo's keys and offers nothing on
     workspaceGeneration: 2,
     operation,
     status,
+    grantedAt: "2026-01-01T00:00:00Z",
   });
   expect(approvalOf({})).toEqual({
     taskId: "task",
@@ -1128,7 +1129,13 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     threadId: "thread",
     botId: "chief",
     messages: [
-      { id: "reply", seq: 0, role: "bot", blocks: [{ kind: "text", text: "It drifts." }] },
+      {
+        id: "reply",
+        seq: 0,
+        role: "bot",
+        createdAt: "2026-01-01T00:00:00Z",
+        blocks: [{ kind: "text", text: "It drifts." }],
+      },
     ],
     olderCursor: null,
     run: null,
@@ -1216,6 +1223,7 @@ it("reads only a selected task's own chat, keeps what it can when a read fails, 
     id: "later",
     seq: 1,
     role: "user",
+    createdAt: "2026-01-01T00:01:00Z",
     blocks: [{ kind: "text", text: "And the fix?" }],
   };
   const unanswered = { ...chat, messages: [...chat.messages, later] };
@@ -1632,13 +1640,14 @@ it("keeps a page of messages for the newest read and each older page asked for, 
       id: `message-${from + index}`,
       seq: from + index,
       role: "bot",
+      createdAt: "2026-01-01T00:00:00Z",
       blocks: [],
     }));
   const latest = (to: number) => ({
     threadId: "thread",
     messages: messages(to - 99, to),
     olderCursor: to - 99,
-    approvedPlanVersions: [],
+    approvals: [],
     run: null,
   });
   const span = (chat: { messages: ReadonlyArray<{ seq: number }>; olderCursor: number | null }) => [

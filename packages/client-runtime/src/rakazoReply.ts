@@ -97,17 +97,28 @@ export function dropAnswer(reply: Reply, messageId: string): Reply {
 
 type Acts = Pick<Reply, "send" | "delivered" | "approving" | "answers">;
 
-function isAnswering(chat: TaskChat | null, answers: Reply["answers"]) {
-  const isSome = (kind: Attempt["kind"]) =>
-    Object.values(answers).some((answer) => answer.kind === kind);
-  if (isSome("sending")) return true;
-  if (!chat || !isSome("sent")) return false;
-  return chatItems(chat).some(
-    (item) =>
-      item.kind === "question" &&
-      item.question.state === "open" &&
-      answers[item.question.messageId]?.kind === "sent",
+function isSome(answers: Reply["answers"], kind: Attempt["kind"]) {
+  return Object.values(answers).some((answer) => answer.kind === kind);
+}
+
+/** For each question `chat` still shows as open, whether Rakazo has taken its answer. */
+function openQuestionsTaken(chat: TaskChat | null, answers: Reply["answers"]) {
+  if (!chat || !isSome(answers, "sent")) return [];
+  return chatItems(chat).flatMap((item) =>
+    item.kind === "question" && item.question.state === "open"
+      ? [answers[item.question.messageId]?.kind === "sent"]
+      : [],
   );
+}
+
+/** Whether the bot has every answer that `chat` still shows it waiting for. */
+export function hasAnswers(chat: TaskChat | null, answers: Reply["answers"]) {
+  const taken = openQuestionsTaken(chat, answers);
+  return taken.length > 0 && taken.every(Boolean);
+}
+
+function isAnswering(chat: TaskChat | null, answers: Reply["answers"]) {
+  return isSome(answers, "sending") || openQuestionsTaken(chat, answers).some(Boolean);
 }
 
 function isMessaging(chat: TaskChat | null, { send, delivered }: Acts) {

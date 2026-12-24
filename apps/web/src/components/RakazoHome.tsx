@@ -16,6 +16,7 @@ import {
   type AvailableRepository,
   type BrokenComputer,
   type BrokenComputers,
+  type Detail,
   type PlanApproval,
   type RakazoSelection,
   type RakazoState,
@@ -62,6 +63,7 @@ import {
   openVisit,
   replyKeyOf,
   type RakazoVisit,
+  useHasAnswers,
   useMustWait,
 } from "./RakazoVisit";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
@@ -89,6 +91,7 @@ function useLabels(): Record<string, string> {
     active: gt`In progress`,
     closed: gt`Closed`,
     planning: gt`Planning`,
+    starting: gt`Starting`,
     working: gt`Working`,
     idle: gt`Idle`,
     computer_broken: gt`Computer not working`,
@@ -118,9 +121,9 @@ type WriteStatus =
   | { kind: "sending" | "failed" }
   | { kind: "rejected"; message: string; revision?: number };
 
-const AGENT_STATUSES = new Set(["planning", "working", "checking"]);
+const AGENT_STATUSES = new Set(["starting", "planning", "working", "checking"]);
 // A run is open and keeps its model, so the next turn's model waits until it ends.
-const RUN_STATUSES = new Set(["planning", "working", "asking"]);
+const RUN_STATUSES = new Set(["starting", "planning", "working", "asking"]);
 
 /**
  * Rakazo drops a message that arrives just before a stop, and refuses the bot's writes while a check
@@ -535,6 +538,8 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     status: WriteStatus;
   } | null>(null);
   const [approved, setApproved] = useState<PlanApproval | null>(null);
+  // The task as last read before Rakazo took an approval's go-ahead.
+  const [readBeforeGoAhead, setReadBeforeGoAhead] = useState<Detail | null>(null);
   const [justAcceptedId, setJustAcceptedId] = useState<string | null>(null);
   const [accepting, setAccepting] = useState<{
     taskId: string;
@@ -916,7 +921,29 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
   const actions = detail && taskActions(detail, run);
   taskControls.settle(data?.tasks ?? [], detail, actions);
   const planned = evidence && "runIsOpen" in evidence ? evidence : null;
-  const tasks = data?.tasks ?? [];
+  const goingAhead =
+    approving?.status.kind === "sending" &&
+    !approving.approval.besideQuestion &&
+    approving.approval.taskId === detail?.id;
+  if (goingAhead && readBeforeGoAhead !== detail) setReadBeforeGoAhead(detail);
+  const answered = useHasAnswers(
+    visit,
+    replyKeyOf(data?.workspace.id ?? "", task?.id ?? ""),
+    data?.chat ?? null,
+  );
+  const standing =
+    planned &&
+    planStanding(planned, approved, {
+      goAhead: goingAhead || (approving === null && readBeforeGoAhead === detail),
+      answered,
+    });
+  const starting = standing?.kind === "starting" || (answered && task?.status === "asking");
+  const shownStatus = starting ? "starting" : (task?.status ?? "");
+  const tasks = (data?.tasks ?? []).map((row) =>
+    starting && row.id === task?.id && row.status === task.status
+      ? { ...row, status: shownStatus }
+      : row,
+  );
   const term = query.trim().toLowerCase();
   const brokenComputers = broken && broken.spaceId === data?.workspace.id ? broken.computers : [];
   const withoutComputer = new Set(
@@ -958,7 +985,6 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
     accepting?.status.kind === "sending" ||
     switching?.status.kind === "sending" ||
     taskControls.isSending(task?.id);
-  const standing = planned && planStanding(planned, approved);
   const grantsMissing =
     detail !== null &&
     planned?.plan != null &&
@@ -975,6 +1001,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
         planned.promptSeq === approving.approval.promptSeq));
   const heldApproval =
     task &&
+    standing?.kind !== "starting" &&
     approving?.approval.taskId === task.id &&
     (approving.status.kind !== "failed" || retryStands)
       ? approving
@@ -1481,7 +1508,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                       <>
                         <h2 className="wrap-anywhere font-medium text-lg">{task.title}</h2>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-sm">
-                          {AGENT_STATUSES.has(task.status) && (
+                          {AGENT_STATUSES.has(shownStatus) && (
                             <CircleDotIcon className="size-3.5 text-primary" />
                           )}
                           <span
@@ -1491,7 +1518,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                                 : "text-foreground"
                             }
                           >
-                            {labels[task.status] ?? gt`Unknown`}
+                            {labels[shownStatus] ?? gt`Unknown`}
                           </span>
                           <span className="wrap-anywhere">{task.bot.name}</span>
                           {next.shown && task.phase !== "archived" && (
@@ -1577,6 +1604,7 @@ export function RakazoHome({ origin, t3Models }: { origin: string; t3Models: T3C
                             botName={task.bot.name}
                             detail={detail}
                             run={run}
+                            starting={starting}
                             writing={writing}
                             outdated={data.outdated}
                           />

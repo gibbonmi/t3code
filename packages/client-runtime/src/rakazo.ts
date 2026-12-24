@@ -114,6 +114,7 @@ const Detail = Schema.Struct({
       workspaceGeneration: Schema.Number,
       operation: Schema.String,
       status: Schema.String,
+      grantedAt: Schema.String,
     }),
   ),
   plans: Schema.Array(
@@ -390,6 +391,7 @@ export function taskGroup(status: string) {
     case "working":
     case "planning":
     case "checking":
+    case "starting":
       return "active";
     case "accepted":
     case "branch_removed":
@@ -845,7 +847,7 @@ async function readTask(
       ? taskChat(
           { spaceId, threadId: opened.threadId, botId: row.bot.id },
           thread,
-          opened.detail.grants.map(({ planVersion }) => planVersion),
+          opened.detail.grants.filter(({ operation }) => operation === "workspace.write"),
         )
       : null;
   return { evidence: opened && withChat(opened, chat), chat, requestedId: row.id };
@@ -1402,9 +1404,9 @@ function accessDenied(error: unknown) {
   return error instanceof ORPCError && [401, 403].includes(error.status);
 }
 
-// Rakazo sends the last three when a main model, a deployment's default or a workspace's fixed model
-// changes, each of which can change what a new task runs on.
-const CAPABILITY_SIGNALS = new Set(["projects", "preferences", "deploymentModel", "capabilities"]);
+// Rakazo sends these when a main model, a deployment's default or a workspace's fixed model changes,
+// each of which can change what a new task runs on. Nothing it signals as "projects" can.
+const CAPABILITY_SIGNALS = new Set(["preferences", "deploymentModel", "capabilities"]);
 
 function sameBotModels(before: ProjectList["bots"], now: ProjectList["bots"]) {
   const models = (bots: ProjectList["bots"]) =>
@@ -1568,7 +1570,7 @@ export function watchProject(
         if (signal.aborted) return;
         const changesCapabilities = CAPABILITY_SIGNALS.has(frame.type);
         if (changesCapabilities) void outdateCapabilities();
-        if (changesCapabilities || frame.type === "runs" || frame.type === "roster") refresh();
+        if (changesCapabilities || ["projects", "runs", "roster"].includes(frame.type)) refresh();
         if (frame.type === "computerUpdates" || frame.type === "runs" || frame.type === "roster")
           void computerChecks.request();
       }

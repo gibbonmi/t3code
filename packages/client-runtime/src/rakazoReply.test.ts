@@ -12,10 +12,10 @@ import {
 
 const chat: TaskChat = {
   threadId: "thread",
-  messages: [{ id: "prompt", seq: 1, role: "user", blocks: [] }],
+  messages: [{ id: "prompt", seq: 1, role: "user", createdAt: "2026-01-01T00:00:00Z", blocks: [] }],
   olderCursor: null,
   run: null,
-  approvedPlanVersions: [],
+  approvals: [],
 };
 const sent = { kind: "sent" } as const;
 const failed = { kind: "failed" } as const;

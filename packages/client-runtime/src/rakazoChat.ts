@@ -15,6 +15,7 @@ const pageFields = {
       seq: Schema.Number,
       role: Schema.String,
       runId: Schema.optional(Schema.String),
+      createdAt: Schema.String,
       blocks: Schema.Array(Schema.Unknown),
     }),
   ),
@@ -99,8 +100,9 @@ const isToolQuestionBlock = Schema.is(
 );
 
 export type TaskChat = Omit<typeof Thread.Type, "spaceId" | "botId"> & {
-  approvedPlanVersions: ReadonlyArray<number>;
+  approvals: ReadonlyArray<PlanApproved>;
 };
+type PlanApproved = { planVersion: number; grantedAt: string };
 export type TaskRun = typeof Run.Type;
 export type ChatOwner = { spaceId: string; threadId: string; botId: string };
 
@@ -111,7 +113,7 @@ function bySeq<Message extends { seq: number }>(messages: ReadonlyArray<Message>
 export function taskChat(
   expected: ChatOwner,
   read: unknown,
-  approvedPlanVersions: ReadonlyArray<number>,
+  approvals: ReadonlyArray<PlanApproved>,
 ): TaskChat | null {
   if (
     !isThread(read) ||
@@ -120,7 +122,7 @@ export function taskChat(
     read.botId !== expected.botId
   )
     return null;
-  return { ...read, messages: bySeq(read.messages), approvedPlanVersions };
+  return { ...read, messages: bySeq(read.messages), approvals };
 }
 
 /** The most messages Rakazo sends in one read of a chat. */
@@ -274,28 +276,42 @@ function questionIn(
   };
 }
 
+function itemsIn(message: TaskChat["messages"][number], chat: TaskChat): ChatItem[] {
+  return message.blocks.flatMap((block, index): ChatItem[] => {
+    const key = `${message.id}:${index}`;
+    if (isTextBlock(block)) {
+      const text = block.text.trim();
+      if (!text) return [];
+      const by = speaker(message.role);
+      // Rakazo returns no nonce with a message, so match its exact words to a recorded approval.
+      const approval =
+        by === "you"
+          ? chat.approvals.find(({ planVersion }) => text === goAhead(planVersion))
+          : undefined;
+      return approval
+        ? [{ key, kind: "approval", planVersion: approval.planVersion }]
+        : [{ key, kind: "said", by, text }];
+    }
+    const question = questionIn(block, message, openRuns(chat));
+    return question ? [{ key, kind: "question", question }] : [];
+  });
+}
+
 export function chatItems(chat: TaskChat): ChatItem[] {
-  const runs = openRuns(chat);
-  return chat.messages.flatMap((message) =>
-    message.blocks.flatMap((block, index): ChatItem[] => {
-      const key = `${message.id}:${index}`;
-      if (isTextBlock(block)) {
-        const text = block.text.trim();
-        if (!text) return [];
-        const by = speaker(message.role);
-        // Rakazo returns no nonce with a message, so match its exact words to a recorded approval.
-        const planVersion =
-          by === "you"
-            ? chat.approvedPlanVersions.find((version) => text === goAhead(version))
-            : undefined;
-        return planVersion === undefined
-          ? [{ key, kind: "said", by, text }]
-          : [{ key, kind: "approval", planVersion }];
-      }
-      const question = questionIn(block, message, runs);
-      return question ? [{ key, kind: "question", question }] : [];
-    }),
-  );
+  const byMessage = chat.messages.map((message) => itemsIn(message, chat));
+  // An approval beside a question sends no go-ahead, so only its grant says when it was made.
+  for (const { planVersion, grantedAt } of chat.approvals) {
+    const before = chat.messages.findLastIndex(
+      ({ createdAt }) => Date.parse(createdAt) <= Date.parse(grantedAt),
+    );
+    const saidSince = byMessage
+      .slice(before + 1)
+      .flat()
+      .some((item) => item.kind === "approval" && item.planVersion === planVersion);
+    if (!saidSince)
+      byMessage[before]?.push({ key: `approval:${grantedAt}`, kind: "approval", planVersion });
+  }
+  return byMessage.flat();
 }
 
 const MESSAGE_LIMIT = 100_000;

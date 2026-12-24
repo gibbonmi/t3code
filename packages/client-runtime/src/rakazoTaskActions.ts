@@ -30,7 +30,10 @@ const TURN_BY_PHASE: Readonly<Record<string, "agent" | "you" | "closed">> = {
   drifted: "you",
 };
 
-/** `landed` is an approval Rakazo has taken, which a read that began before it still offers. */
+/**
+ * `landed` is an approval Rakazo has taken, which a read that began before it still offers. `goneOn`
+ * says what else the read can't show yet: a go-ahead sent since, or an answer to all it asks.
+ */
 export function planStanding(
   {
     approval,
@@ -39,14 +42,19 @@ export function planStanding(
     runIsOpen,
   }: Pick<PlannedEvidence, "approval" | "detail" | "planApproved" | "runIsOpen">,
   landed: PlanApproval | null,
+  goneOn: { goAhead: boolean; answered: boolean },
 ) {
   const asking = detail.phase === "asking";
   const stillRead =
     approval !== null &&
     approval.taskId === landed?.taskId &&
     approval.continueNonce === landed.continueNonce;
-  if (asking && (stillRead || planApproved)) return { kind: "needs_answer" } as const;
+  if (asking && (stillRead || planApproved))
+    return { kind: goneOn.answered ? "starting" : "needs_answer" } as const;
   if (stillRead) return landed.besideQuestion ? null : ({ kind: "starting" } as const);
+  // Rakazo calls a task stopped from the moment its grant lands until the go-ahead opens a run.
+  if (detail.phase === "stopped" && planApproved && goneOn.goAhead)
+    return { kind: "starting" } as const;
   return approval && (approval.besideQuestion || !runIsOpen)
     ? ({ kind: "offered", approval } as const)
     : null;
