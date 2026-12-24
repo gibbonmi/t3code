@@ -967,6 +967,7 @@ it("names what a task's next turn runs on, from its own choice, its bot or a wor
       own: turn.own,
       standingPick: null,
       reportsModels,
+      unreachable: false,
     }).shown;
 
   const follows = nextTurn({ effectiveModel: sonnet });
