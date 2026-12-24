@@ -10,12 +10,10 @@ import {
 } from "./rakazo.ts";
 
 type T3Offer = ReturnType<typeof t3CodeModels<TaskModel>>;
-/** What Rakazo can run one bot on: T3's models, then the bot's default. */
 export type BotOffer = T3Offer & { defaultUnconfirmed?: boolean };
 
 export type ShownModel =
   | { kind: "runs" | "unconfirmed" | "unavailable"; model: TaskModel }
-  /** Rakazo could not say in time which model is due, by the bot's default or the task's choice. */
   | { kind: "unnamed"; follows: "bot" | "task" }
   | { kind: "none" };
 
@@ -52,7 +50,7 @@ export function keptPick(offer: BotOffer, pick: TaskModelPick) {
   return offered && samePick(offered, pick) ? offered : null;
 }
 
-/** Rakazo reports no effort, so one is named only when the report is the model `chosen` saved. */
+// Rakazo reports no effort.
 function withEffort(model: Omit<TaskModel, "thinkingLevel">, chosen: TaskModel | null): TaskModel {
   return {
     ...model,
@@ -71,10 +69,6 @@ function shownReport(
   return { kind: report.kind, model: withEffort(report.model, chosen) };
 }
 
-/**
- * The default Rakazo reports for a bot. Null without a report, or while it is the bot's own model
- * and on offer, which then goes out by name at the effort the picker shows.
- */
 function reportedDefault(
   offer: T3Offer,
   bot: WorkspaceBot | undefined,
@@ -132,7 +126,6 @@ export function askModel(
   };
 }
 
-/** What a task's next turn shows, with `shown` null when there is nothing to say. */
 export function nextTurnShown({
   t3Offer,
   bot,
@@ -145,7 +138,6 @@ export function nextTurnShown({
   bot: WorkspaceBot | undefined;
   nextTurn: NextTurn | null;
   own: TaskModel | null;
-  /** A pick newer than `nextTurn`. */
   standingPick: TaskModelPick | null;
   reportsModels: boolean;
 }) {

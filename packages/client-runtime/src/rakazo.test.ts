@@ -960,7 +960,6 @@ it("names what a task's next turn runs on, from its own choice, its bot or a wor
   expect(shows(follows, false)).toEqual({ kind: "unavailable", model: bot });
   expect(shows(none, false)).toBeNull();
 
-  // A bot's own model that T3 doesn't offer is still Rakazo's to run.
   const asks = (newTaskModel: WorkspaceBot["newTaskModel"]) => {
     const { shown, sends, ready } = askModel(t3Offer, { ...chief, newTaskModel }, null);
     return { shown, sends, ready };

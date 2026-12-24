@@ -73,7 +73,7 @@ export function useRakazoTaskActions(
     /**
      * Forgets every answer, and every lost request, about a state the task has left. A refusal that
      * found the task already gone from that state stays until the task moves on again, or the next
-     * read would hide its reason. `rows` show it moving while another task is open.
+     * read would hide its reason.
      */
     settle(rows: ReadonlyArray<RakazoTask>, detail: Detail | null, actions: TaskActions | null) {
       const current = attempts.flatMap((attempt): ReadonlyArray<Attempt> => {
