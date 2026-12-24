@@ -1490,7 +1490,7 @@ function openSignals(client: Router, spaceId: string) {
       const last = known.get(spaceId);
       const read = await readCapabilities(client, spaceId, signal);
       if (signal.aborted) return;
-      known.set(spaceId, { read, outdated: capabilities.isWaiting() });
+      known.set(spaceId, { read, outdated: capabilities.isWaiting() || unannounced.size > 0 });
       if (last && (last.outdated || JSON.stringify(last.read) !== JSON.stringify(read)))
         watcher?.capabilitiesChanged();
     },
