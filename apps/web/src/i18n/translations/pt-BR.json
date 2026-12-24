@@ -23474,6 +23474,7 @@
   "37e0277d835b3ebf": ["O Rakazo usa ", ["model"], ", não ", ["chosen"]],
   "2cf97df03d3ad400": ["O Rakazo não manteve ", ["chosen"], " para esta tarefa"],
   "b0521e70e316e92c": ["Padrão de ", ["bot"], " (não confirmado)"],
+  "8964b719021462e2": "Modelo não confirmado",
   "423bb4b2ab5ce085": ["Perguntar a ", ["bot"]],
   "602e328339cd9567": ["O que ", ["bot"], " deve mudar em ", ["project"], "?"],
   "fdb07d6509f37d90": "Bot",

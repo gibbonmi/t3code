@@ -4,20 +4,17 @@ import {
   type TaskModel,
   type TaskModelPick,
 } from "@t3tools/client-runtime/rakazo";
+import {
+  type BotOffer,
+  offeredModel,
+  type ShownModel,
+} from "@t3tools/client-runtime/rakazo-models";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { useClientSettings } from "../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import {
-  type BotOffer,
-  effortModel,
-  modelName,
-  offeredCatalog,
-  offeredModel,
-  type ShownModel,
-  type T3Catalog,
-} from "./RakazoAsk.logic";
+import { effortModel, modelName, offeredCatalog, type T3Catalog } from "./RakazoAsk.logic";
 import type { ComposerControlSize } from "./chat/ComposerControl";
 import { ComposerEffortColumn, describeComposerEffort } from "./chat/ComposerModelEffort";
 import { DockedPickerContext, ProviderModelPicker } from "./chat/ProviderModelPicker";
@@ -69,16 +66,21 @@ const rakazoEntries = deriveProviderInstanceEntries([
 
 export function useShownModelName(t3Models: T3Catalog) {
   const gt = useGT();
-  return ({ model, state }: ShownModel, botName: string) => {
-    if (!model)
-      return state === "unconfirmed"
-        ? gt`${{ bot: botName }} default (not confirmed)`
-        : gt`Choose model`;
-    const name = modelName(t3Models, model);
-    if (state === "runs") return name;
-    return state === "unconfirmed"
-      ? gt`${{ model: name }} (not confirmed)`
-      : gt`${{ model: name }} (Unavailable)`;
+  return (shown: ShownModel, botName: string) => {
+    switch (shown.kind) {
+      case "runs":
+        return modelName(t3Models, shown.model);
+      case "unconfirmed":
+        return gt`${{ model: modelName(t3Models, shown.model) }} (not confirmed)`;
+      case "unavailable":
+        return gt`${{ model: modelName(t3Models, shown.model) }} (Unavailable)`;
+      case "unnamed":
+        return shown.follows === "bot"
+          ? gt`${{ bot: botName }} default (not confirmed)`
+          : gt`Model not confirmed`;
+      case "none":
+        return gt`Choose model`;
+    }
   };
 }
 
@@ -119,9 +121,13 @@ export function RakazoModelPicker({
 
   const { entries, options } = offeredCatalog(t3Models, offer.models);
   const { botDefault } = offer;
-  const botDefaultName =
+  const plainDefaultName =
     botDefault &&
     gt`${{ bot: botName }} default · ${{ model: modelName(t3Models, { ...botDefault, thinkingLevel: null }) }}`;
+  const botDefaultName =
+    plainDefaultName && offer.defaultUnconfirmed
+      ? gt`${{ model: plainDefaultName }} (not confirmed)`
+      : plainDefaultName;
   const instanceEntries = botDefault ? [...entries, ...rakazoEntries] : entries;
   const modelOptionsByInstance =
     botDefault && botDefaultName
@@ -140,8 +146,9 @@ export function RakazoModelPicker({
         ])
       : options;
 
-  const value = shown.model;
-  const followsBot = current?.followBot ?? false;
+  const value = "model" in shown ? shown.model : null;
+  // Rakazo can report another default than the bot's model a person picked before.
+  const followsBot = current !== null && current.followBot && sameModel(current, botDefault);
   const choice = followsBot ? undefined : offer.models.find((model) => sameModel(model, current));
   const model = choice && t3Models.models.find((item) => item.modelId === choice.modelId);
   const wantedInstance = entries.find(
@@ -216,7 +223,7 @@ export function RakazoModelPicker({
       onOpenChange={setOpen}
       triggerClassName={"group/model-trigger " + SETTINGS_PICKER_TRIGGER_CLASSNAME + " shrink"}
       // Without a match the picker would show the first model it lists.
-      {...(current ? {} : { triggerLabel: name })}
+      {...(followsBot || model ? {} : { triggerLabel: name })}
       triggerAriaLabel={labelFor(name)}
       triggerSuffix={effort.suffix}
       triggerDetail={effort.detail}

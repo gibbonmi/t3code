@@ -6,6 +6,7 @@ import {
   type ModelConnections,
   type WorkspaceBot,
 } from "@t3tools/client-runtime/rakazo";
+import { askModel } from "@t3tools/client-runtime/rakazo-models";
 import { T, useGT, Var } from "gt-react";
 import { ArrowUpRightIcon, CircleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -13,7 +14,6 @@ import { usePrimarySettings } from "../hooks/useSettings";
 import { randomUUID } from "../lib/utils";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
 import {
-  askModel,
   liveT3Models,
   modelName,
   replayOf,
@@ -102,7 +102,7 @@ export function RakazoAsk({
   const offer = t3CodeModels(connections, t3Models, bot?.model ?? null);
   const { connected, models, notRunning, shared } = offer;
   const picked = saved.models?.[recipient.id] ?? sentModel(unsettled, recipient.id, prompt);
-  const asks = askModel(t3Models, offer, bot, picked);
+  const asks = askModel(offer, bot, picked);
   const { shown, sends: choice } = asks;
   const nothingToPick = !asks.offer.models.length && !asks.offer.botDefault;
   const request: AskRequest | null =
@@ -296,12 +296,9 @@ export function RakazoAsk({
             </Select>
           </div>
         )}
-        {bot &&
-          nothingToPick &&
-          asks.followsRakazo &&
-          (shown.model || shown.state === "unconfirmed") && (
-            <span className="wrap-anywhere text-sm">{shownModelName(shown, botName)}</span>
-          )}
+        {bot && nothingToPick && asks.followsRakazo && shown.kind !== "none" && (
+          <span className="wrap-anywhere text-sm">{shownModelName(shown, botName)}</span>
+        )}
         {bot && (
           <RakazoModelPicker
             // Another bot's models are another list, so an open picker never carries over.

@@ -1067,12 +1067,18 @@ it("shows the model Rakazo reports for a bot without its own, and leaves the cho
   await reads(null, "Choose model", false);
   await reads({ ...none, unconfirmed: none }, "Chief default (not confirmed)", true);
   await reads({ ...none, unconfirmed: names(gpt) }, "GPT-5.5 · Codex (not confirmed)", true);
+  await askModel.click();
+  await page.getByPlaceholder("Search models...").fill("default");
+  await expect
+    .element(page.getByRole("option", { name: /Chief default · GPT-5.5 · Codex/ }))
+    .toHaveAccessibleName(/\(not confirmed\)/);
+  await userEvent.keyboard("{Escape}");
   await reads(none, "Choose model", false);
-  await reads(names("claudeAgent/retired"), "retired · Claude (Unavailable)", false);
+  await reads(names("claudeAgent/retired"), "Chief default · retired · Claude", true);
   await reads(names(gpt), "Chief default · GPT-5.5 · Codex", true);
 
-  const pick = async (model: string) => {
-    await askModel.click();
+  const pick = async (model: string, picker = askModel) => {
+    await picker.click();
     await page.getByPlaceholder("Search models...").fill(model);
     await userEvent.keyboard("{Enter}{Escape}");
   };
@@ -1121,6 +1127,23 @@ it("shows the model Rakazo reports for a bot without its own, and leaves the cho
     { ...saved, effectiveModel: { provider: "anthropic", modelId: "claude-sonnet-4-5" } },
     "claude-sonnet-4-5",
   );
+  await nextTurnReads({ ...saved, effectiveModel: names("codex/retired") }, "retired · Codex");
+  await nextTurnReads(
+    { ...saved, effectiveModel: { ...none, unconfirmed: none } },
+    "Model not confirmed",
+  );
+
+  reported.chief = { ...none, unconfirmed: names(gpt) };
+  rakazo.signal("preferences");
+  await expect.element(askModel).toHaveAccessibleName(/GPT-5.5 · Codex \(not confirmed\)$/);
+  const update = Promise.withResolvers<void>();
+  rakazo.updates.hold = update.promise;
+  await pick("default", nextModel);
+  await next("GPT-5.5 · Codex (not confirmed)");
+  rakazo.moveTask({ detail: { effectiveModel: reported.chief } });
+  update.resolve();
+  await expect.poll(() => rakazo.writes.at(-1)?.input.modelId).toBeNull();
+  await next("GPT-5.5 · Codex (not confirmed)");
 });
 
 it("names a model T3 or Rakazo can't run now and asks nothing until another is picked", async () => {
@@ -1163,6 +1186,12 @@ it("names a model T3 or Rakazo can't run now and asks nothing until another is p
   await expect.poll(() => rakazo.writes.length).toBe(1);
   expect(rakazo.writes[0]?.input).toMatchObject({ modelId: opus, thinkingLevel: "xhigh" });
   rakazo.releaseTask();
+  const nextModel = screen.getByRole("button", { name: /^Model for the next turn/ });
+  await expect.element(nextModel).toHaveAccessibleName(/: Claude Opus 5.5 · Claude, Extra High$/);
+  // This Rakazo reports no default, so only the page can tell that a saved model is off.
+  rakazo.moveTask({ model: { provider: "openai-compatible", modelId: gpt, thinkingLevel: null } });
+  rakazo.signal("runs");
+  await expect.element(nextModel).toHaveAccessibleName(/: GPT-5.5 · Codex \(Unavailable\)$/);
 });
 
 it("holds the next turn's model while the bot is working", async () => {

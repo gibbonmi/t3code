@@ -5,6 +5,7 @@ import {
   t3CodeModels,
   type TaskModel,
 } from "@t3tools/client-runtime/rakazo";
+import { keptPick, offeredModel } from "@t3tools/client-runtime/rakazo-models";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -15,11 +16,9 @@ import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contrac
 import { expect, it } from "vite-plus/test";
 import {
   effortModel,
-  keptPick,
   liveT3Models,
   modelName,
   offeredCatalog,
-  offeredModel,
   replayOf,
   sentModel,
   settleAsk,

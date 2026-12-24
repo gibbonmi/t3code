@@ -110,13 +110,15 @@ The first line of an Ask becomes the task title. When you accept, the title also
 
 The open project shows a prompt for the workspace's bot (Chief unless another is picked) and T3's own model picker. The picker lists each model that a ready, signed-in T3 provider runs and that the account's OpenAI-compatible model connection named **T3 Code** enables in Rakazo. Both sides name a model `instanceId/slug`, such as `claudeAgent/claude-opus-5-5`, so two instances that run the same model stay separate, and a bare slug matches nothing. Models hidden or turned off in T3 stay out. An id that another OpenAI-compatible connection also enables is left out, because a task names a model and not a connection. The panel says when the connection enables models it leaves out, or when the connection is missing, and links to Rakazo.
 
-The bot's own model is picked first when it is on the list. A bot default that T3 would run never appears any other way, so it cannot get around a hidden, turned-off, unready or shared model. A default from another provider is offered last.
+The bot's own model is picked first when it is on the list. With a Rakazo too old to report a default, a bot default that T3 would run never appears any other way, so it cannot get around a hidden, turned-off, unready or shared model. A default from another provider is offered last.
 
-A bot without a model of its own starts on what Rakazo reports it would run, such as **Chief default · Claude Opus 5.5 · Claude**. So does a bot whose own model isn't the one Rakazo would run. **Ask** then names no model, so Rakazo applies its own choice when the task starts, at an effort the panel doesn't show. Pick any other model to name it instead, or pick the default again to go back. The label shows what Rakazo knows:
+A bot without a model of its own starts on what Rakazo reports it would run, such as **Chief default · Claude Opus 5.5 · Claude**. So does a bot whose own model isn't the one Rakazo would run, or isn't on the picker's list. **Ask** then names no model, so Rakazo applies its own choice when the task starts, at an effort the panel doesn't show. Pick any other model to name it instead, or pick the default again to go back. The label shows what Rakazo knows:
 
-- **(not confirmed)** means Rakazo could not find out in time whether that model starts. You can still ask. The label settles at the next read.
+- **(not confirmed)** means Rakazo could not find out in time whether that model starts. **Chief default (not confirmed)** means it could not even name the model. You can still ask. The label settles at the next read.
 - **Choose model** means Rakazo has no model that can start, or is too old to report one. **Ask** stays off until you pick one.
-- **(Unavailable)** on a default means Rakazo names a model that this T3 serves but can't run now, or a bot's own model that can't start.
+- **(Unavailable)** on a default means Rakazo reports that the bot's own model can't start.
+
+T3 doesn't check a model that Rakazo reports, because Rakazo may reach it through another machine or connection. If the run fails, the task shows the error and **Retry run**.
 
 The picker shows a model's effort levels only when the **T3 Code** connection has reasoning on for that model in Rakazo. It offers the levels that both T3's model and the connection support. A model left alone starts on the level saved for it on the connection, or **Medium** when none is saved. An effort you picked carries to the next model you pick if that model has it. Otherwise the next model starts on its own level.
 
@@ -139,7 +141,7 @@ If Rakazo runs a different model than the one picked, a warning says so.
 
 ### Change the model of a task's next turn
 
-An open task shows **Next turn** with the model Rakazo reports for it and the same picker. The label reads **(not confirmed)** or **(Unavailable)** as above, and **Choose model** when no model can start and none is saved. A pick saves the model and effort on that task and starts nothing. The bot's next turn in that task uses it. Earlier turns keep the model they ran on, and the bot's own model and other tasks do not change. The picker is locked while the bot is planning, working or asking, because a run keeps the model it started on. When the bot's own model comes from another provider, or Rakazo picks the bot's model, the picker lists it as the bot's default, and picking it puts the task back on that default. When the workspace sets one model for everyone, the task still saves your pick and a warning names the model Rakazo runs.
+An open task shows **Next turn** with the model Rakazo reports for it and the same picker. The label reads **(not confirmed)** or **(Unavailable)** as above, **Model not confirmed** when Rakazo can't name the model for a task with its own choice, and **Choose model** when no model can start and none is saved. With a Rakazo too old to report new-task models, **(Unavailable)** means that the **T3 Code** connection or T3 no longer offers the model. A pick saves the model and effort on that task and starts nothing. The bot's next turn in that task uses it. Earlier turns keep the model they ran on, and the bot's own model and other tasks do not change. The picker is locked while the bot is planning, working or asking, because a run keeps the model it started on. When the bot's own model comes from another provider, or Rakazo picks the bot's model, the picker lists it as the bot's default, and picking it puts the task back on that default. When the workspace sets one model for everyone, the task still saves your pick and a warning names the model Rakazo runs.
 
 ### When a model is unavailable
 

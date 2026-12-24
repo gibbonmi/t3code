@@ -2,20 +2,14 @@ import {
   type askBot,
   type AskRequest,
   COMPATIBLE_PROVIDER,
-  effortFor,
   EFFORTS,
   type LiveT3,
   type ModelChoice,
-  type ReportedModel,
-  reportShown,
-  sameModel,
-  stoppedInT3,
   t3ModelId,
   type TaskModel,
   type TaskModelPick,
-  type t3CodeModels,
-  type WorkspaceBot,
 } from "@t3tools/client-runtime/rakazo";
+import { samePick } from "@t3tools/client-runtime/rakazo-models";
 import {
   isReasoningSelect,
   selectableProviderOptionChoices,
@@ -172,73 +166,6 @@ export function modelName(catalog: T3Catalog, model: TaskModel) {
   return `${name} · ${entry.displayName}`;
 }
 
-/** The offered model as Rakazo would run it, or null when nothing on offer matches. */
-export function offeredModel(
-  offer: { models: ReadonlyArray<ModelChoice>; botDefault: TaskModel | null },
-  wanted: TaskModel | null,
-): TaskModelPick | null {
-  if (!wanted) return null;
-  const { botDefault } = offer;
-  if (botDefault && sameModel(botDefault, wanted)) return { ...botDefault, followBot: true };
-  const choice = offer.models.find((model) => sameModel(model, wanted));
-  if (!choice) return null;
-  return {
-    provider: choice.provider,
-    modelId: choice.modelId,
-    thinkingLevel: effortFor(choice, wanted.thinkingLevel),
-    followBot: false,
-  };
-}
-
-/** What Rakazo can run one bot on, from `t3CodeModels`. */
-export type BotOffer = ReturnType<typeof t3CodeModels<TaskModel>>;
-
-export type ShownModel = {
-  model: TaskModel | null;
-  state: "runs" | "unconfirmed" | "unavailable";
-};
-
-export function shownReport(
-  live: LiveT3,
-  report: ReportedModel,
-  chosen: TaskModel | null,
-): ShownModel {
-  const model = reportShown(report, chosen);
-  const unavailable = report.kind === "none" || (model && stoppedInT3(live, model));
-  return { model, state: unavailable ? "unavailable" : report.kind };
-}
-
-export function rakazoDefault(
-  live: LiveT3,
-  bot: WorkspaceBot | undefined,
-  leftToRakazo = false,
-): ShownModel | null {
-  const report = bot?.newTaskModel;
-  if (!report) return null;
-  if (!leftToRakazo && report.kind === "runs" && sameModel(report.model, bot.model)) return null;
-  return shownReport(live, report, bot.model);
-}
-
-export function offerWithDefault(offer: BotOffer, byDefault: ShownModel | null): BotOffer {
-  if (!byDefault) return offer;
-  return { ...offer, botDefault: byDefault.state === "unavailable" ? null : byDefault.model };
-}
-
-/** The picker never shows or sets a bot default's effort, so that effort is no part of a pick. */
-function samePick(left: TaskModelPick | null, right: TaskModelPick | null) {
-  if (!left || !right) return left === right;
-  return (
-    sameModel(left, right) &&
-    ((left.followBot && right.followBot) || left.thinkingLevel === right.thinkingLevel)
-  );
-}
-
-/** A pick exactly as it was made, or null while its model or effort is not on offer. */
-export function keptPick(offer: Parameters<typeof offeredModel>[0], pick: TaskModelPick) {
-  const offered = offeredModel(offer, pick);
-  return offered && samePick(offered, pick) ? offered : null;
-}
-
 type UnsettledAsk = NonNullable<SavedAsk["unsettled"]>[number];
 
 /** The unsettled ask this request repeats, at the effort it first went out with. */
@@ -271,40 +198,6 @@ export function sentModel(
     ({ request }) => request.botId === botId && request.prompt === prompt,
   );
   return sent ? (sent.request.model ?? "default") : null;
-}
-
-/** What an ask shows and sends. A pick or a bot's model that can't run stays named, never swapped. */
-export function askModel(
-  live: LiveT3,
-  offer: BotOffer,
-  bot: WorkspaceBot | undefined,
-  picked: TaskModelPick | "default" | null,
-) {
-  const byDefault = rakazoDefault(live, bot, picked === "default");
-  const named = picked === "default" ? null : picked;
-  const shared = { offer: offerWithDefault(offer, byDefault), hasDefault: byDefault !== null };
-  if (byDefault && !named) {
-    const { model, state } = byDefault;
-    return {
-      ...shared,
-      shown: byDefault,
-      current: state === "runs" && model ? { ...model, followBot: true } : null,
-      sends: null,
-      ready: state !== "unavailable",
-      followsRakazo: true,
-    };
-  }
-  const wanted = named ?? bot?.model ?? null;
-  const choice = named ? keptPick(offer, named) : offeredModel(offer, wanted);
-  const shown: ShownModel = { model: wanted, state: "unavailable" };
-  return {
-    ...shared,
-    shown,
-    current: choice,
-    sends: choice,
-    ready: choice !== null,
-    followsRakazo: false,
-  };
 }
 
 /** What stays unsettled after an ask. A refusal can follow a saved task, so it keeps the key. */

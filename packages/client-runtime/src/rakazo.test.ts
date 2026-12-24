@@ -10,7 +10,6 @@ import {
   rakazoClient,
   readAccount,
   readProject as readRakazoProject,
-  reportShown,
   savesPick,
   setTaskModel,
   showList,
@@ -22,8 +21,10 @@ import {
   type BrokenComputers,
   type PlanApproval,
   type RakazoState,
+  type WorkspaceBot,
 } from "./rakazo.ts";
 import { formValues, joinChat, withOlderPage } from "./rakazoChat.ts";
+import { askModel, nextTurnShown } from "./rakazoModels.ts";
 
 /** What a task detail carries besides the row, for a task nothing is blocking. */
 const detailFields = {
@@ -896,33 +897,87 @@ it("names what a task's next turn runs on, from its own choice, its bot or a wor
     thinkingLevel: "max",
   };
   const opus = { provider: "openai-compatible", modelId: "claudeAgent/opus" };
+  const t3Offer = t3CodeModels(
+    [{ provider: "openai-compatible", label: "T3 Code", enabledModelIds: [opus.modelId] }],
+    {
+      models: [{ modelId: opus.modelId, label: "Opus", levels: [] }],
+      instanceIds: ["claudeAgent"],
+    },
+    bot,
+  );
+  const chief = {
+    id: "bot",
+    name: "Chief",
+    state: "idle" as const,
+    archived: false,
+    model: bot,
+    newTaskModel: null,
+  };
+  const shows = (turn: ReturnType<typeof nextTurn>, reportsModels = true) =>
+    nextTurnShown({
+      t3Offer,
+      bot: chief,
+      nextTurn: turn,
+      own: turn.own,
+      standingPick: null,
+      reportsModels,
+    }).shown;
 
   const follows = nextTurn({ effectiveModel: sonnet });
-  expect(follows.runs).toEqual({ kind: "runs", model: sonnet });
-  expect(reportShown(follows.runs, bot)).toEqual(bot);
+  expect(shows(follows)).toEqual({ kind: "runs", model: bot });
   expect(savesPick(follows.own, { ...bot, followBot: true })).toBe(true);
   expect(savesPick(follows.own, { ...bot, followBot: false })).toBe(false);
 
   const pinned = nextTurn({ ...own, effectiveModel: opus });
-  expect(reportShown(pinned.runs, pinned.own)).toEqual({ ...opus, thinkingLevel: "max" });
+  expect(shows(pinned)).toEqual({ kind: "runs", model: { ...opus, thinkingLevel: "max" } });
   expect(savesPick(pinned.own, { ...opus, thinkingLevel: "max", followBot: false })).toBe(true);
   expect(savesPick(pinned.own, { ...opus, thinkingLevel: "high", followBot: false })).toBe(false);
 
   // The workspace's model runs, so neither saved effort is claimed for it.
   const fixed = { provider: "anthropic", modelId: "claude-sonnet-4-5" };
   const locked = nextTurn({ ...own, effectiveModel: fixed });
-  expect(reportShown(locked.runs, locked.own)).toEqual({ ...fixed, thinkingLevel: null });
+  expect(shows(locked)).toEqual({ kind: "runs", model: { ...fixed, thinkingLevel: null } });
 
   const unnamed = { provider: null, modelId: null };
-  const reported = (effectiveModel: object) => nextTurn({ ...own, effectiveModel }).runs;
-  expect(reported(unnamed)).toEqual({ kind: "none" });
-  expect(reported({ ...unnamed, unconfirmed: { ...sonnet, source: "member_default" } })).toEqual({
+  const none = nextTurn({ ...own, effectiveModel: unnamed });
+  expect(shows(none)).toEqual({ kind: "unavailable", model: none.own });
+  const backup = { ...unnamed, unconfirmed: { ...sonnet, source: "member_default" } };
+  expect(shows(nextTurn({ ...own, effectiveModel: backup }))).toEqual({
     kind: "unconfirmed",
-    model: sonnet,
+    model: { ...sonnet, thinkingLevel: null },
   });
-  expect(reported({ ...unnamed, unconfirmed: unnamed })).toEqual({
-    kind: "unconfirmed",
-    model: null,
+  const undecided = { ...unnamed, unconfirmed: unnamed };
+  expect(shows(nextTurn({ effectiveModel: undecided }))).toEqual({
+    kind: "unnamed",
+    follows: "bot",
+  });
+  expect(shows(nextTurn({ ...own, effectiveModel: undecided }))).toEqual({
+    kind: "unnamed",
+    follows: "task",
+  });
+
+  // An older Rakazo checks nothing, so only there does T3 say that a model is off.
+  expect(shows(follows, false)).toEqual({ kind: "unavailable", model: bot });
+  expect(shows(none, false)).toBeNull();
+
+  // A bot's own model that T3 doesn't offer is still Rakazo's to run.
+  const asks = (newTaskModel: WorkspaceBot["newTaskModel"]) => {
+    const { shown, sends, ready } = askModel(t3Offer, { ...chief, newTaskModel }, null);
+    return { shown, sends, ready };
+  };
+  const left = { sends: null, ready: true };
+  expect(asks({ kind: "runs", model: sonnet })).toEqual({
+    ...left,
+    shown: { kind: "runs", model: bot },
+  });
+  expect(asks({ kind: "unconfirmed", model: null })).toEqual({
+    ...left,
+    shown: { kind: "unnamed", follows: "bot" },
+  });
+  expect(asks(null)).toEqual({
+    shown: { kind: "unavailable", model: bot },
+    sends: null,
+    ready: false,
   });
 });
 

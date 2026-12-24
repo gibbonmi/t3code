@@ -488,15 +488,6 @@ function nextTurnModel(detail: Detail) {
 }
 export type NextTurn = ReturnType<typeof nextTurnModel>;
 
-export function reportShown(report: ReportedModel, chosen: TaskModel | null): TaskModel | null {
-  const model = report.kind === "none" ? null : report.model;
-  if (!model) return chosen;
-  return {
-    ...model,
-    thinkingLevel: sameModel(chosen, model) ? (chosen?.thinkingLevel ?? null) : null,
-  };
-}
-
 export function currentEvidence(row: RakazoTask, raw: unknown) {
   const detail = decodeDetail(raw);
   const candidate = detail.activeCandidate;
@@ -762,6 +753,7 @@ async function readList(
       const report = capabilities?.newTaskModels?.find(({ botId }) => botId === bot.id);
       return { ...bot, newTaskModel: report ? reportedModel(report) : null };
     }),
+    reportsModels: capabilities?.newTaskModels !== undefined,
     projects,
     projectAccessDenied: savedProjects === null,
     availableRepositories,
@@ -910,20 +902,6 @@ export type LiveT3 = {
   instanceIds: ReadonlyArray<string>;
 };
 
-function onT3Instance(live: LiveT3, model: ModelRef) {
-  const instanceEnd = model.modelId.indexOf("/");
-  return (
-    model.provider === COMPATIBLE_PROVIDER &&
-    instanceEnd > 0 &&
-    live.instanceIds.includes(model.modelId.slice(0, instanceEnd))
-  );
-}
-
-/** Rakazo can't see when T3 stops serving a model, so it may still name it. */
-export function stoppedInT3(live: LiveT3, model: ModelRef) {
-  return onT3Instance(live, model) && !live.models.some((item) => item.modelId === model.modelId);
-}
-
 type ModelConnection = ModelConnections[number];
 
 function servedModels(connection: ModelConnection) {
@@ -998,9 +976,11 @@ export function t3CodeModels<BotModel extends ModelRef>(
       : [],
   );
   const botChoice = models.find((model) => sameModel(model, botModel));
+  const instanceEnd = botModel?.modelId.indexOf("/") ?? -1;
   const botRunsOnT3 =
     botModel?.provider === COMPATIBLE_PROVIDER &&
-    (exposed.has(botModel.modelId) || onT3Instance(live, botModel));
+    (exposed.has(botModel.modelId) ||
+      (instanceEnd > 0 && live.instanceIds.includes(botModel.modelId.slice(0, instanceEnd))));
   return {
     connected: bridge.length > 0,
     models,
