@@ -8,6 +8,7 @@ import { createWorkspaceFocusController } from "../lib/workspaceFocus";
 import { liveT3Models } from "./RakazoAsk.logic";
 import { RakazoHome } from "./RakazoHome";
 import { forgetVisit } from "./RakazoVisit";
+import { toastManager } from "./ui/toast";
 
 const origin = "http://127.0.0.1:5173";
 const opus = "claudeAgent/claude-opus-5-5";
@@ -1000,11 +1001,12 @@ it("keeps the task's real model on screen when a switch fails or Rakazo dropped 
 });
 
 it("offers a bot's own model from another provider, and lets a task go back to following it", async () => {
+  const botModel = { provider: "anthropic", modelId: "claude-opus-4-5" };
   const rakazo = serveRakazo({
     projectIn: ["home"],
     connections: [t3CodeConnection],
     askedPhase: "new",
-    botModel: { provider: "anthropic", modelId: "claude-opus-4-5" },
+    botModel,
   });
   await using screen = await render(<RakazoHome origin={origin} t3Models={t3Models} />);
   const askModel = screen.getByRole("button", { name: /^Model for Chief/ });
@@ -1021,6 +1023,8 @@ it("offers a bot's own model from another provider, and lets a task go back to f
 
   const nextModel = screen.getByRole("button", { name: /^Model for the next turn/ });
   await expect.element(nextModel).toHaveAccessibleName(/GPT-5.5 · Codex, Medium$/);
+  const update = Promise.withResolvers<void>();
+  rakazo.updates.hold = update.promise;
   await nextModel.click();
   await page.getByPlaceholder("Search models...").fill("default");
   await userEvent.keyboard("{Enter}");
@@ -1028,6 +1032,12 @@ it("offers a bot's own model from another provider, and lets a task go back to f
   await expect
     .element(nextModel)
     .toHaveAccessibleName("Model for the next turn: Chief default · claude-opus-4-5");
+  botModel.modelId = "claude-opus-4-6";
+  rakazo.signal("roster");
+  await expect
+    .element(nextModel)
+    .toHaveAccessibleName("Model for the next turn: Chief default · claude-opus-4-6");
+  update.resolve();
   await expect.poll(() => rakazo.writes.length).toBe(2);
   expect(rakazo.writes[1]).toEqual({
     path: "/rpc/devWorkspace/tasks/update",
@@ -1144,6 +1154,30 @@ it("shows the model Rakazo reports for a bot without its own, and leaves the cho
   update.resolve();
   await expect.poll(() => rakazo.writes.at(-1)?.input.modelId).toBeNull();
   await next("GPT-5.5 · Codex (not confirmed)");
+
+  // The default changes after a pick of it was lost, so the alert can't name what was picked.
+  await nextTurnReads({ ...saved, effectiveModel: names(opus) }, "Claude Opus 5.5 · Claude, Max");
+  rakazo.updates.lose = true;
+  await pick("default", nextModel);
+  const alert = screen.getByRole("alert");
+  await expect.element(alert).toBeVisible();
+  reported.chief = names(opus);
+  rakazo.signal("preferences");
+  await expect
+    .element(askModel)
+    .toHaveAccessibleName(/: Chief default · Claude Opus 5.5 · Claude$/);
+  await expect
+    .element(alert)
+    .toHaveTextContent("Rakazo didn't answer. The next turn may not run on Chief's default model.");
+  using toast = vi.spyOn(toastManager, "add");
+  rakazo.updates.lose = false;
+  rakazo.moveTask({ detail: { effectiveModel: names(opus) } });
+  await tryAgain.click();
+  await expect
+    .poll(() => rakazo.requests.findLast(({ path }) => /tasks\/(get|update)$/.test(path))?.path)
+    .toBe("/rpc/devWorkspace/tasks/get");
+  await next("Chief default · Claude Opus 5.5 · Claude");
+  expect(toast).not.toHaveBeenCalled();
 });
 
 it("names a model T3 or Rakazo can't run now and asks nothing until another is picked", async () => {
