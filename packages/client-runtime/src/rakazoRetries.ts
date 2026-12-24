@@ -5,6 +5,9 @@ import {
 } from "./connection/retryDelay.ts";
 import { wallClock } from "./rakazo.ts";
 
+// A person watches this page for Rakazo to come back, so waits stop growing at about half a minute.
+const SLOWEST_STEP = 4;
+
 export function rakazoRetries() {
   let failures = 0;
   let connectedAt: number | null = null;
@@ -26,7 +29,9 @@ export function rakazoRetries() {
       const firstLoss = connectedAt !== null && failures === 0;
       // oxlint-disable-next-line effecttsgo/global-random -- this reader is plain promises, without an Effect runtime
       const random = Math.random();
-      const delay = firstLoss ? sessionLossRetryDelayMs(random) : retryDelayMs(failures, random);
+      const delay = firstLoss
+        ? sessionLossRetryDelayMs(random)
+        : retryDelayMs(Math.min(failures, SLOWEST_STEP), random);
       connectedAt = null;
       failures += 1;
       // oxlint-disable-next-line effecttsgo/global-timers -- this reader is plain promises, without an Effect runtime
